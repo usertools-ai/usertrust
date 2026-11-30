@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version bump type"
+        description: "Version bump type. premajor starts a release candidate (X.Y.Z to X+1.0.0-rc.1) and prerelease continues one (rc.N to rc.N+1); a candidate publishes under the npm dist-tag next, never latest. major finishes a major candidate (X.0.0-rc.N to X.0.0)"
         required: true
         default: "patch"
         type: choice
@@ -29,6 +29,8 @@ on:
           - patch
           - minor
           - major
+          - premajor
+          - prerelease
       dry_run:
         description: "Dry run: every step up to `npm publish --dry-run`; nothing is pushed, published or released"
         required: false
@@ -202,6 +204,9 @@ jobs:
         run: bash scripts/release.sh assert-published
 
       # ── Version bump (all packages in lockstep; skipped in republish mode) ──
+      # The version is `release.sh expected-version`: the dispatched commit's committed version and
+      # the bump input alone, the same computation the publish job checks the release commit
+      # against. A release candidate (premajor, prerelease) is X.Y.Z-rc.N, its rc number from 1.
       # `npm version` sets each package's own version; `release.sh pin-siblings` then sets every
       # lockstep package a manifest depends on to that same version, so each published package
       # requires exactly the siblings it is released with. --no-workspaces-update: run inside a
@@ -216,8 +221,9 @@ jobs:
           if [ "$REPUBLISH" = true ]; then
             echo "Republish mode: using the committed versions, no bump"
           else
+            NEXT=$(bash scripts/release.sh expected-version "$BUMP")
             for dir in $(bash scripts/release.sh dirs); do
-              (cd "packages/${dir}" && npm version "$BUMP" --no-git-tag-version --no-workspaces-update)
+              (cd "packages/${dir}" && npm version "$NEXT" --no-git-tag-version --no-workspaces-update)
             done
             bash scripts/release.sh pin-siblings
           fi
@@ -516,7 +522,8 @@ jobs:
       # A republish creates it only if the failed run never got this far. Latest is always an
       # explicit decision (gh's default would make it Latest): only the newest semver release,
       # by the v* tags on master and every package's versions on npm (the check that chose the npm
-      # dist-tag), so finishing an older version never takes Latest from a newer one.
+      # dist-tag), so finishing an older version never takes Latest from a newer one. A release
+      # candidate is created as a prerelease and never Latest (latest-flag is false for it).
       - name: Create GitHub Release
         if: ${{ !inputs.dry_run }}
         env:
@@ -528,7 +535,12 @@ jobs:
             exit 0
           fi
           latest=$(bash scripts/release.sh latest-flag "$VERSION")
-          echo "Latest: ${latest}"
+          prerelease=$(bash scripts/release.sh prerelease-flag "$VERSION")
+          echo "Latest: ${latest}; prerelease: ${prerelease}"
+          if [ "$prerelease" = true ] && [ "$latest" != false ]; then
+            echo "::error::v${VERSION} is a release candidate, but latest-flag answered '${latest}'. Refusing to create its Release."
+            exit 1
+          fi
           # An early major's reason leads the notes. It is read from the tag on origin, which the
           # push step annotated, so a republish (which refuses allow_early_major) keeps it.
           git fetch --quiet --no-tags --force origin "+refs/tags/v${VERSION}:refs/tags/v${VERSION}"
@@ -542,6 +554,7 @@ jobs:
             --title "v${VERSION}" \
             --generate-notes \
             "${notes[@]}" \
+            "--prerelease=${prerelease}" \
             "--latest=${latest}"
 
       - name: Dry run summary

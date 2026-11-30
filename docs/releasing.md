@@ -69,6 +69,47 @@ one) and on a republish, so a reason is never given and then silently unused.
 A republish skips the check: it publishes a version already tagged, whose bump was checked when
 it was released.
 
+## Release candidates (`next`)
+
+A release candidate is a version such as `6.0.0-rc.1`, published to npm under the dist-tag
+`next`, so `npm install usertrust@next` gets it and a plain `npm install usertrust` does not. It
+is dispatched like any release, on `master`, with one of two more `version` inputs:
+
+| Input | From | To |
+|---|---|---|
+| **premajor** | a release, `X.Y.Z` | `X+1.0.0-rc.1` |
+| **prerelease** | a candidate, `X.Y.Z-rc.N` | `X.Y.Z-rc.N+1` |
+
+The preid is always `rc`, and the number starts at 1. Only a major has candidates. From a
+candidate, **major** finishes it as the release itself (`6.0.0-rc.2` to `6.0.0`), through every
+check a normal major goes through; any other bump is refused, as `premajor` is from a candidate
+and `prerelease` is from a release. While a candidate is the committed version, every release
+from `master` is either the next candidate or the major itself.
+
+A candidate does not cut the CHANGELOG: its entries stay under `[Unreleased]`, and
+`assert-bump` reads `[Unreleased]` under the same deny-by-default rules, requiring its highest
+class to be major. `allow_early_major` is refused on a candidate. The 90-day rule applies to the
+major that finishes the candidates, and a `v6.0.0-rc.N` tag is not a `v<N>.0.0` tag, so a
+candidate never restarts the 90 days.
+
+A candidate can never take `latest`, at four layers:
+
+1. `release.sh dist-tag` answers `next` for an `X.Y.Z-rc.N` version from the version alone,
+   before reading any tag or registry, and refuses any other prerelease.
+2. `release.sh publish` refuses, before any npm call, a candidate whose dist-tag is anything but
+   `next`, and a release whose dist-tag is `next`. It passes `--tag next`; it never passes
+   `--tag latest` or `--force`.
+3. npm 11 itself refuses a prerelease published with no `--tag` (`You must specify a tag using
+   --tag when publishing a prerelease version`, `lib/commands/publish.js` at 11.19.0).
+4. A released `package.json` may not have a top-level `"tag"` (nor `publishConfig`), which npm
+   would publish under instead of `--tag` (`libnpmpublish`'s `manifest.tag || defaultTag`).
+
+Its GitHub Release is created as a prerelease, never Latest. A candidate is never the newest
+release for that decision either: prereleases on npm and among the tags are skipped, so the
+release that finishes it becomes `latest` and Latest by the usual rule. npm's `next` keeps naming
+the last candidate after that; move or remove it by hand (`npm dist-tag rm <name> next`, for each
+of the six) if it should not.
+
 ## Cutting the CHANGELOG
 
 Entries collect under `## [Unreleased]`, each under its class heading, as pull requests merge.
@@ -172,7 +213,7 @@ repository or mint an OIDC token for provenance:
       `release.sh compare-builds`). Both legs' tarballs are read as data.
    3. **Assembles the tarball npm will publish**, for each package, and verifies it (see "The
       publish tarball is assembled, not taken from the build" below). Then runs
-      `npm publish <assembled tarball> --access public [--tag backfill] --provenance
+      `npm publish <assembled tarball> --access public [--tag backfill | --tag next] --provenance
       --ignore-scripts --registry https://registry.npmjs.org/ --dry-run` for each, from an
       empty directory, with a user config the script writes and a fresh npm cache.
       **The dist-tag is decided once for all six**, before any is published, by the same
@@ -215,8 +256,8 @@ repository or mint an OIDC token for provenance:
       v10.9.2), which is why the publish job runs Node 24 and refuses an older npm. npm's
       check runs per package, and treats a registry it cannot read as holding nothing, so
       alone it could stop a release part-way; the check above runs for all six first.
-      Versions are major.minor.patch only: this workflow does not support prereleases (one
-      would publish under `backfill`).
+      A release candidate (`X.Y.Z-rc.N`) is published under `next`, as `--tag next`, and under
+      nothing else; any other prerelease is refused (see "Release candidates").
       **Then it proves the npm token, before anything is pushed** (`release.sh preflight-token`,
       the step "Prove the npm token before anything is pushed", in every mode: a dry run
       included). `npm whoami` must answer, and for each of the six packages `npm access list
@@ -555,9 +596,9 @@ reviewer is added.
 
 | Mode | Runs | Pushes | Publishes | GitHub Release |
 |---|---|---|---|---|
-| normal | every step | release commit + tag, before publishing | all six, under the dist-tag `latest`; refused, before the push, if any is already on npm | created, marked latest |
+| normal | every step | release commit + tag, before publishing | all six, under the dist-tag `latest` (`next` for a release candidate); refused, before the push, if any is already on npm | created, marked latest (a release candidate: a prerelease, never latest) |
 | `dry_run` | every step through the publish dry run, including the local commit and tag, the artifact and its checks | nothing | nothing (`npm publish --dry-run` only) | none |
-| `republish` | ci-gate; build without bump, commit or tag; publish without the release-commit check or the push | nothing | each package not yet on npm (one already there is skipped only if npm holds this run's exact tarball, else refused), under `latest` if it is the newest release, else `backfill` | created only if missing (Latest only if it is the newest release) |
+| `republish` | ci-gate; build without bump, commit or tag; publish without the release-commit check or the push | nothing | each package not yet on npm (one already there is skipped only if npm holds this run's exact tarball, else refused), under `latest` if it is the newest release, else `backfill` (`next` for a release candidate) | created only if missing (Latest only if it is the newest release; a release candidate's as a prerelease) |
 
 `dry_run` and `republish` can be combined: a republish rehearsal that pushes and publishes
 nothing.

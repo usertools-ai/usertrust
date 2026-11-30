@@ -121,7 +121,10 @@ interface Job {
 interface Workflow {
 	on?: {
 		workflow_dispatch?: {
-			inputs?: Record<string, { type?: string; default?: unknown; required?: boolean }>;
+			inputs?: Record<
+				string,
+				{ type?: string; default?: unknown; required?: boolean; options?: string[] }
+			>;
 		};
 	};
 	env?: Record<string, string>;
@@ -461,6 +464,29 @@ describe("publish.yml", () => {
 		expect(rel).not.toMatch(/--latest(?!=\$\{latest\})/);
 	});
 
+	it("a release candidate's GitHub Release is a prerelease, and its creation refuses Latest", () => {
+		const rel = step("publish", "Create GitHub Release").run ?? "";
+		const lines = rel.split("\n").map((l) => l.trim());
+		const flag = lines.indexOf('prerelease=$(bash scripts/release.sh prerelease-flag "$VERSION")');
+		const guard = lines.indexOf('if [ "$prerelease" = true ] && [ "$latest" != false ]; then');
+		expect(flag).toBeGreaterThan(lines.findIndex((l) => l.startsWith("latest=$(")));
+		expect(guard).toBeGreaterThan(flag);
+		expect(lines[guard + 2]).toBe("exit 1");
+		expect(guard).toBeLessThan(lines.findIndex((l) => l.startsWith("gh release create")));
+		expect(rel).toMatch(/"--prerelease=\$\{prerelease\}" \\\n\s*"--latest=\$\{latest\}"\n?$/);
+		expect(rel).not.toMatch(/--prerelease(?!=\$\{prerelease\})/);
+	});
+
+	it("the version input is a fixed choice: three releases and two release-candidate bumps, no free text", () => {
+		const input = publish.on?.workflow_dispatch?.inputs?.version;
+		expect(input?.type).toBe("choice");
+		expect(input?.options).toEqual(["patch", "minor", "major", "premajor", "prerelease"]);
+		// It reaches a shell only through env, never interpolated into a command.
+		for (const [where, s] of allSteps()) {
+			expect(s.run ?? "", where).not.toContain("inputs.version");
+		}
+	});
+
 	it("the publish job never executes, checks out or configures from the build's output", () => {
 		for (const s of jobSteps("publish")) {
 			expect(s.run ?? "", `publish: ${s.name}`).not.toMatch(
@@ -650,9 +676,15 @@ describe("publish.yml", () => {
 		const lines = (step("build", "Bump versions").run ?? "").split("\n").map((l) => l.trim());
 		const bumps = lines.filter((l) => /\bnpm\s+version\b/.test(l));
 		expect(bumps.length).toBe(1);
+		// The version is the one the publish job checks the release commit against: computed by
+		// expected-version from the committed version and the bump, never npm version's own pick
+		// (which would start a candidate at rc.0).
 		expect(bumps[0]).toMatch(
-			/^\(cd "packages\/\$\{dir\}" && npm version "\$BUMP" --no-git-tag-version --no-workspaces-update\)$/,
+			/^\(cd "packages\/\$\{dir\}" && npm version "\$NEXT" --no-git-tag-version --no-workspaces-update\)$/,
 		);
+		const next = lines.indexOf('NEXT=$(bash scripts/release.sh expected-version "$BUMP")');
+		expect(next).toBeGreaterThan(lines.indexOf("else"));
+		expect(next).toBeLessThan(lines.indexOf(bumps[0] as string));
 		const pin = lines.indexOf("bash scripts/release.sh pin-siblings");
 		// After every package's version is bumped, in the branch a republish never takes, and
 		// before the version the release commit and tag are made for is read.
@@ -705,8 +737,8 @@ const FAKE_NPM = `#!/usr/bin/env bash
 # publish <tgz> ...: records what it was given, and where, in $FAKE_LOG, and keeps a copy of the
 #   tarball as $FAKE_LOG.<tarball name>. With no --tag, refuses as npm 11 does when
 #   $FAKE_REGISTRY has a "<name> refuses-latest <version>" line (npm's own check finds a
-#   version at least as high, which npm view did not show), and records any npm_config_tag
-#   in its environment in $FAKE_LOG.tagenv.
+#   version at least as high, which npm view did not show), and, as npm 11 does, refuses a
+#   prerelease version outright; records any npm_config_tag in its environment in $FAKE_LOG.tagenv.
 echo "$1" >> "$FAKE_CALLS"
 case "$1" in
 --version) echo "\${FAKE_NPM_VERSION-11.19.0}" ;;
@@ -849,6 +881,12 @@ publish)
 	case " $flags " in
 	*" --tag "*) ;;
 	*)
+		case "$(basename "$tgz")" in
+		*-[0-9]*.[0-9]*.[0-9]*-*.tgz)
+			echo "npm error You must specify a tag using --tag when publishing a prerelease version." >&2
+			exit 1
+			;;
+		esac
 		name=$(basename "$tgz" | sed 's/-[0-9][0-9.]*\\.tgz$//')
 		higher=$(awk -v s="$name" '$1 == s && $2 == "refuses-latest" { print $3 }' "$FAKE_REGISTRY")
 		if [ -n "$higher" ]; then
@@ -1671,6 +1709,203 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 	});
 });
 
+// A release candidate (X.Y.Z-rc.N) publishes under next and nothing else. Three layers, each
+// proven here on its own by breaking the ones before it in this row's copy of release.sh:
+// dist-tag answers next from the version alone; publish refuses a candidate whose tag is not
+// next (and a release whose tag is); npm 11 refuses a prerelease with no --tag (the fake npm
+// does as npm 11.19.0's lib/commands/publish.js does).
+describe("release.sh publish: a release candidate is next, never latest", {
+	timeout: 30_000,
+}, () => {
+	const RC = "2.0.0-rc.1";
+	const copy = () => join(repo, "scripts/release.sh");
+	/** Rewrites this row's copy of release.sh, and proves the rewrite took. */
+	const mutate = (from: string, to: string) => {
+		const text = readFileSync(copy(), "utf8");
+		expect(text.split(from).length - 1, from).toBe(1);
+		writeFileSync(copy(), text.replace(from, to));
+		expect(readFileSync(copy(), "utf8")).toContain(to);
+	};
+	const DIST_TAG_RC = 'if is_rc "$version"; then\n\t\techo next\n\t\treturn 0\n\tfi';
+	const GUARD_RC = 'if is_rc "$version" && [ "$tag" != next ]; then';
+	const GUARD_RELEASE = 'if ! is_rc "$version" && [ "$tag" = next ]; then';
+	const publishCalls = () =>
+		existsSync(join(dir, "calls"))
+			? readFileSync(join(dir, "calls"), "utf8")
+					.split("\n")
+					.filter((l) => l === "publish").length
+			: 0;
+
+	it("dist-tag is next from the version alone: no tag is fetched and npm is never asked", () => {
+		gitIn(join(dir, "origin.git"), "tag", "v9.0.0", "master");
+		git("remote", "set-url", "origin", join(dir, "nowhere.git"));
+		for (const v of [RC, "2.0.0-rc.2", "10.0.0-rc.123456789"]) {
+			const r = run(["dist-tag", v]);
+			expect(r.status, `${v}: ${r.err}`).toBe(0);
+			expect(r.out.trim()).toBe("next");
+		}
+		expect(existsSync(join(dir, "calls"))).toBe(false);
+	});
+
+	it("a candidate publishes all six under --tag next, dry run and real, whatever the tags and npm hold", () => {
+		releaseCommit(RC);
+		const out = packAll();
+		// Nothing about these makes a candidate latest, or backfill.
+		gitIn(join(dir, "origin.git"), "tag", "v9.0.0", "master");
+		setRegistry(DIRS.map((d) => `${NAMES[d]} versions 1.0.0,3.0.0`));
+		const dry = run(["publish", out, "HEAD", "--dry-run"]);
+		expect(dry.status, dry.err).toBe(0);
+		expect(dry.out).toContain(`npm dist-tag for ${RC}: next`);
+		expect(log()).toEqual(published(RC, DIRS, true, "next"));
+		const real = run(["publish", out, "HEAD"]);
+		expect(real.status, real.err).toBe(0);
+		expect(log().slice(DIRS.length)).toEqual(published(RC, DIRS, false, "next"));
+		expect(log().join("\n")).not.toMatch(/--tag latest|--force/);
+	});
+
+	it("a republish of a candidate publishes under next too", () => {
+		releaseCommit(RC);
+		const out = packAll();
+		const r = run(["publish", out, "HEAD", "--dry-run"], { REPUBLISH: "true" });
+		expect(r.status, r.err).toBe(0);
+		expect(log()).toEqual(published(RC, DIRS, true, "next"));
+	});
+
+	for (const wrong of ["latest", "backfill"]) {
+		it(`publish refuses a candidate whose dist-tag came out ${wrong}, before any npm publish`, () => {
+			releaseCommit(RC);
+			const out = packAll();
+			mutate(DIST_TAG_RC, DIST_TAG_RC.replace("echo next", `echo ${wrong}`));
+			expect(run(["dist-tag", RC]).out.trim()).toBe(wrong);
+			for (const args of [
+				["publish", out, "HEAD", "--dry-run"],
+				["publish", out, "HEAD"],
+			]) {
+				const r = run(args);
+				expect(r.status, args.join(" ")).not.toBe(0);
+				expect(r.err).toContain(
+					`${RC} is a release candidate, but its dist-tag came out '${wrong}': a release candidate publishes only under next. Refusing to publish anything.`,
+				);
+			}
+			expect(log()).toEqual([]);
+			expect(publishCalls()).toBe(0);
+		});
+	}
+
+	it("with both of ours broken, npm 11 still refuses a prerelease with no --tag", () => {
+		releaseCommit(RC);
+		const out = packAll();
+		mutate(DIST_TAG_RC, DIST_TAG_RC.replace("echo next", "echo latest"));
+		mutate(GUARD_RC, "if false; then");
+		const r = run(["publish", out, "HEAD", "--dry-run"]);
+		expect(r.status).not.toBe(0);
+		expect(r.err).toContain(
+			"You must specify a tag using --tag when publishing a prerelease version.",
+		);
+		// It reached npm, which refused the first package; nothing was published.
+		expect(publishCalls()).toBe(1);
+		expect(log()).toEqual([]);
+	});
+
+	it("publish refuses a release whose dist-tag came out next", () => {
+		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+		const out = packAll();
+		mutate("true) echo latest ;;", "true) echo next ;;");
+		const r = run(["publish", out, "HEAD", "--dry-run"]);
+		expect(r.status).not.toBe(0);
+		expect(r.err).toContain(
+			"1.0.0 is not a release candidate, but its dist-tag came out next. Refusing to publish anything.",
+		);
+		expect(log()).toEqual([]);
+		// The control: the guard is what refused it.
+		mutate(GUARD_RELEASE, "if false; then");
+		expect(run(["publish", out, "HEAD", "--dry-run"]).status).toBe(0);
+		expect(log()).toEqual(published("1.0.0", DIRS, true, "next"));
+	});
+
+	it("publish's npm command never carries --tag latest or --force", () => {
+		const fn = /^publish\(\) \{\n([\s\S]*?)\n\}$/m.exec(readFileSync(SCRIPT, "utf8"))?.[1] ?? "";
+		expect(fn).toContain("npm dist-tag for");
+		const sets = fn.split("\n").filter((l) => /\bset -- /.test(l));
+		expect(sets.length).toBeGreaterThanOrEqual(3);
+		// The tag reaches npm only as one of two literals; the variable never does.
+		for (const l of sets) expect(l).not.toMatch(/latest|--force|\$tag|\$\{tag/);
+		expect([...sets.join("\n").matchAll(/--tag \S+/g)].map((m) => m[0]).sort()).toEqual([
+			"--tag backfill",
+			"--tag next",
+		]);
+		expect(fn).not.toMatch(/--force/);
+	});
+
+	it("dist-tag refuses any other prerelease, never deciding latest for it", () => {
+		for (const v of ["2.0.0-beta.1", "2.0.0-rc.0", "2.0.0-rc", "2.0.0-next.1"]) {
+			const r = run(["dist-tag", v]);
+			expect(r.status, v).not.toBe(0);
+			expect(r.out, v).toBe("");
+			expect(r.err, v).toContain("is a prerelease this workflow does not make");
+		}
+	});
+
+	it("a manifest with a top-level tag is refused before anything is read as a version", () => {
+		writePackages("1.0.0", { tag: "latest" });
+		const r = run(["version"]);
+		expect(r.status).not.toBe(0);
+		expect(r.err).toContain('has a top-level "tag", which npm would publish under');
+	});
+
+	it("the GitHub Release: a candidate is a prerelease and never Latest; the major after it takes both", () => {
+		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+		releaseCommit(RC);
+		releaseCommit("2.0.0-rc.2");
+		git("push", "-q", "origin", "master", "--tags");
+		setRegistry(DIRS.map((d) => `${NAMES[d]} versions 1.0.0,${RC},2.0.0-rc.2`));
+		for (const v of [RC, "2.0.0-rc.2", "2.0.0-rc.3"]) {
+			expect(run(["latest-flag", v]).out.trim(), v).toBe("false");
+			expect(run(["prerelease-flag", v]).out.trim(), v).toBe("true");
+		}
+		// The release that finishes them: the candidates do not hold Latest or latest from it.
+		releaseCommit("2.0.0");
+		expect(run(["latest-flag", "2.0.0"]).out.trim()).toBe("true");
+		expect(run(["prerelease-flag", "2.0.0"]).out.trim()).toBe("false");
+		expect(run(["dist-tag", "2.0.0"]).out.trim()).toBe("latest");
+		const out = packAll();
+		const r = run(["publish", out, "HEAD", "--dry-run"]);
+		expect(r.status, r.err).toBe(0);
+		expect(log()).toEqual(published("2.0.0", DIRS, true, "latest"));
+		for (const bad of ["", "v2.0.0", "2.0.0-beta.1", "2.0.0-rc.0", "2.0"]) {
+			const f = run(["prerelease-flag", bad]);
+			expect(f.status, bad).not.toBe(0);
+			expect(f.out, bad).toBe("");
+		}
+	});
+
+	it("tag-release and release-note take a candidate's version", () => {
+		releaseCommit(RC);
+		const r = run(["tag-release", RC, git("rev-parse", "HEAD")]);
+		expect(r.status, r.err).toBe(0);
+		expect(git("for-each-ref", "--format=%(contents:subject)", `refs/tags/v${RC}`)).toBe(`v${RC}`);
+		const note = run(["release-note", RC]);
+		expect(note.status, note.err).toBe(0);
+		expect(note.out.trim()).toBe("");
+	});
+
+	it("assert-unreleased and assert-published read a candidate as any version", () => {
+		writePackages(RC);
+		git("add", ...DIRS.map((d) => `packages/${d}/package.json`));
+		git("commit", "-q", "-m", `release: v${RC}`);
+		const u = run(["assert-unreleased"]);
+		expect(u.status, u.err).toBe(0);
+		expect(u.out).toContain(`v${RC}: no tag, and none of the six packages is on npm.`);
+		const p = run(["assert-published"]);
+		expect(p.status).not.toBe(0);
+		expect(p.err).toContain(`dispatch this workflow with republish on the tag v${RC}`);
+		git("tag", "-a", `v${RC}`, "-m", `v${RC}`);
+		expect(run(["assert-unreleased"]).err).toContain(`Tag v${RC} already exists`);
+		setRegistry(DIRS.map((d) => `${NAMES[d]}@${RC} yes`));
+		expect(run(["assert-published"]).status).toBe(0);
+	});
+});
+
 // timing: 30 s budget per row; the slowest of the 26 rows took 0.86 s on an 8-core test host (3 runs, otherwise
 // idle), nearly all under 0.5 s: each row is two or three bash and fake-npm processes
 describe("release.sh preflight-token", { timeout: 30_000 }, () => {
@@ -2037,11 +2272,70 @@ describe("release.sh expected-version", { timeout: 30_000 }, () => {
 		expect(r.out.trim()).toBe("1.0.1");
 	});
 
-	for (const bump of ["", "prerelease", "PATCH", "1.0.1"]) {
+	for (const bump of [
+		"",
+		"preminor",
+		"prepatch",
+		"rc",
+		"PATCH",
+		"1.0.1",
+		"prerelease --preid=beta",
+	]) {
 		it(`refuses the bump ${JSON.stringify(bump)}`, () => {
 			const r = run(["expected-version", bump]);
 			expect(r.status).not.toBe(0);
-			expect(r.err).toContain("not patch, minor or major");
+			expect(r.err).toContain("not patch, minor, major, premajor or prerelease");
+		});
+	}
+
+	it("premajor starts a release candidate at rc.1; prerelease has none to continue from a release", () => {
+		const r = run(["expected-version", "premajor"]);
+		expect(r.status, r.err).toBe(0);
+		expect(r.out.trim()).toBe("2.0.0-rc.1");
+		releaseCommit("4.9.9");
+		expect(run(["expected-version", "premajor"]).out.trim()).toBe("5.0.0-rc.1");
+		const p = run(["expected-version", "prerelease"]);
+		expect(p.status).not.toBe(0);
+		expect(p.out).toBe("");
+		expect(p.err).toContain(
+			"HEAD records 4.9.9, a release, so there is no release candidate to continue",
+		);
+	});
+
+	it("from a candidate: prerelease continues it, major finishes it, every other bump is refused", () => {
+		releaseCommit("2.0.0-rc.1");
+		expect(run(["expected-version", "prerelease"]).out.trim()).toBe("2.0.0-rc.2");
+		expect(run(["expected-version", "major"]).out.trim()).toBe("2.0.0");
+		for (const bump of ["patch", "minor", "premajor"]) {
+			const r = run(["expected-version", bump]);
+			expect(r.status, bump).not.toBe(0);
+			expect(r.out, bump).toBe("");
+			expect(r.err, bump).toContain(
+				`HEAD records the release candidate 2.0.0-rc.1, which only a major bump finishes (as 2.0.0) and only prerelease continues; this dispatch is ${bump}.`,
+			);
+		}
+		// The rc number is a number: rc.9 is followed by rc.10.
+		releaseCommit("2.0.0-rc.9");
+		expect(run(["expected-version", "prerelease"]).out.trim()).toBe("2.0.0-rc.10");
+	});
+
+	for (const committed of [
+		"2.0.0-beta.1",
+		"2.0.0-rc.0",
+		"2.0.0-rc.01",
+		"2.0.0-rc",
+		"2.0.0-rc.1.1",
+	]) {
+		it(`refuses a committed version ${committed}, a prerelease this workflow does not make`, () => {
+			releaseCommit(committed);
+			for (const bump of ["prerelease", "major", "patch"]) {
+				const r = run(["expected-version", bump]);
+				expect(r.status, bump).not.toBe(0);
+				expect(r.out, bump).toBe("");
+				expect(r.err, bump).toContain(
+					`The version '${committed}' in HEAD is not a release version`,
+				);
+			}
 		});
 	}
 });
@@ -2344,13 +2638,115 @@ describe("release.sh assert-bump", { timeout: 30_000 }, () => {
 		expect(r.err).toContain("allow_early_major is set, but this is a patch release");
 	});
 
-	it("refuses a bump that is not patch, minor or major", () => {
+	it("refuses a bump that is not patch, minor, major, premajor or prerelease", () => {
 		changelog("1.0.1", entries("Fixed"));
-		for (const bump of ["", "PATCH", "1.0.1"]) {
+		for (const bump of ["", "PATCH", "1.0.1", "preminor"]) {
 			const r = run(["assert-bump", bump]);
 			expect(r.status).not.toBe(0);
-			expect(r.err).toContain("not patch, minor or major");
+			expect(r.err).toContain("not patch, minor, major, premajor or prerelease");
 		}
+	});
+
+	// ── Release candidates: nothing is cut; [Unreleased] is read under the same rules ──
+
+	/** Commits CHANGELOG.md with <unreleased> under [Unreleased] and no section cut from it. */
+	const uncut = (unreleased: string) => {
+		writeFileSync(
+			join(repo, "CHANGELOG.md"),
+			`# Changelog\n\n## [Unreleased]\n\n${unreleased}\n## [1.0.0] - 2026-01-01\n\n### Added\n\n- The first release.\n`,
+		);
+		git("add", "CHANGELOG.md");
+		git("commit", "-q", "-m", "changelog");
+	};
+
+	it("a candidate cuts nothing: premajor and prerelease pass on a major [Unreleased]", () => {
+		uncut(entries("Fixed", "Added", "Removed"));
+		const r = run(["assert-bump", "premajor"]);
+		expect(r.status, r.err).toBe(0);
+		expect(r.out).toContain("Removed: 1 entry (major)");
+		expect(r.out).toContain(
+			"2.0.0-rc.1: a release candidate for the major release 2.0.0, as [Unreleased] requires. It publishes under the npm dist-tag next, never latest.",
+		);
+		releaseCommit("2.0.0-rc.1");
+		const p = run(["assert-bump", "prerelease"]);
+		expect(p.status, p.err).toBe(0);
+		expect(p.out).toContain("2.0.0-rc.2: a release candidate for the major release 2.0.0");
+	});
+
+	it("a candidate is refused unless [Unreleased] requires its major", () => {
+		for (const [headings, cls] of [
+			[["Added", "Fixed"], "minor"],
+			[["Fixed"], "patch"],
+		] as const) {
+			uncut(entries(...headings));
+			const r = run(["assert-bump", "premajor"]);
+			expect(r.status, cls).not.toBe(0);
+			expect(r.err, cls).toContain(
+				`[Unreleased] requires a ${cls} release (its highest class), but 2.0.0-rc.1 is a candidate for the major release 2.0.0`,
+			);
+		}
+		for (const body of ["", "### Removed\n", entries("Read before upgrading", "Known issues")]) {
+			uncut(body);
+			const r = run(["assert-bump", "premajor"]);
+			expect(r.status).not.toBe(0);
+			expect(r.err).toContain("[Unreleased] is empty");
+		}
+	});
+
+	it("a candidate's [Unreleased] is read deny-by-default, as a release section is", () => {
+		for (const [shape, reason] of [
+			["#### Removed\n\n- Remove an export.\n", "reads as a heading but is not a ### heading"],
+			["**Removed**\n\n- Remove an export.\n", "names a heading but is not one"],
+			[
+				"## Removed\n\n- Remove an export.\n",
+				'is followed by "## Removed", which is not a version',
+			],
+			["### Removed\n\nThe export is removed.\n", "under ### Removed that is not an entry"],
+			["- A stray entry.\n", "an entry under no ### heading"],
+		] as const) {
+			uncut(`${shape}\n${entries("Fixed")}`);
+			const r = run(["assert-bump", "premajor"]);
+			expect(r.status, shape).not.toBe(0);
+			expect(r.err, shape).toContain(reason);
+		}
+	});
+
+	it("a candidate refuses allow_early_major, and the 90-day rule waits for the major itself", () => {
+		majorTag("v1.0.0", 10);
+		uncut(entries("Removed"));
+		// No 90-day check on a candidate, so a reason given to one would go unused.
+		expect(run(["assert-bump", "premajor"]).status).toBe(0);
+		const r = run(["assert-bump", "premajor"], { ALLOW_EARLY_MAJOR: "x" });
+		expect(r.status).not.toBe(0);
+		expect(r.err).toContain(
+			"allow_early_major is set, but 2.0.0-rc.1 is a release candidate: the 90-day rule applies to 2.0.0 itself",
+		);
+		// The major that finishes the candidates is checked in full, 90 days included.
+		releaseCommit("2.0.0-rc.1");
+		git("push", "-q", "origin", "master", "--tags");
+		changelog("2.0.0", entries("Removed"));
+		const early = run(["assert-bump", "major"]);
+		expect(early.status).not.toBe(0);
+		expect(early.err).toContain("v1.0.0 was released 10 days ago");
+	});
+
+	it("finishing a candidate is a normal major: cut, every check, and an -rc tag is not the last major", () => {
+		majorTag("v1.0.0", 200);
+		releaseCommit("2.0.0-rc.1");
+		releaseCommit("2.0.0-rc.2");
+		git("push", "-q", "origin", "master", "--tags");
+		// Not cut: refused as any release is.
+		uncut(entries("Removed"));
+		expect(run(["assert-bump", "major"]).err).toContain("[Unreleased] still holds 1 entry");
+		changelog("2.0.0", entries("Removed"));
+		const r = run(["assert-bump", "major"]);
+		expect(r.status, r.err).toBe(0);
+		expect(r.out).toContain(
+			"2.0.0: a major release, as its CHANGELOG section requires, 200 days after v1.0.0.",
+		);
+		// The class must still be major: a minor cannot finish a major candidate.
+		changelog("2.0.0", entries("Added"));
+		expect(run(["assert-bump", "major"]).err).toContain("requires a minor release");
 	});
 });
 
@@ -3489,20 +3885,21 @@ describe("release.sh treats build output as data", { timeout: 30_000 }, () => {
 		/** The build job's work, in a clone: bump, commit, tag, bundle on top of the base. */
 		const bundleFrom = (
 			arrange: (clone: string) => void = () => {},
-			commitArgs: string[] = ["-s", "-m", "release: v1.0.1"],
+			commitArgs?: string[],
+			version = "1.0.1",
 		) => {
 			const clone = join(dir, "build");
 			gitIn(dir, "clone", "-q", repo, clone);
 			const base = gitIn(clone, "rev-parse", "HEAD");
 			const saved = repo;
 			repo = clone;
-			writePackages("1.0.1");
+			writePackages(version);
 			arrange(clone);
 			git("add", "-A");
-			git("commit", "-q", ...commitArgs);
-			git("tag", "-a", "v1.0.1", "-m", "v1.0.1");
+			git("commit", "-q", ...(commitArgs ?? ["-s", "-m", `release: v${version}`]));
+			git("tag", "-a", `v${version}`, "-m", `v${version}`);
 			const bundle = join(dir, "release.bundle");
-			git("bundle", "create", "-q", bundle, "refs/tags/v1.0.1", `^${base}`);
+			git("bundle", "create", "-q", bundle, `refs/tags/v${version}`, `^${base}`);
 			repo = saved;
 			return bundle;
 		};
@@ -3514,12 +3911,53 @@ describe("release.sh treats build output as data", { timeout: 30_000 }, () => {
 			expect(r.out.trim()).toBe(git("rev-parse", "refs/tags/v1.0.1^{commit}"));
 		});
 
-		for (const bad of ["1.0.1;touch x", "../../x", "1.0", "1.0.1-rc.1", "v1.0.1", ""]) {
+		// A release candidate's version is the one other shape accepted (and checked against the
+		// release commit like any other): -rc.<N>, N from 1, no leading zero, nothing after it.
+		for (const bad of [
+			"1.0.1;touch x",
+			"../../x",
+			"1.0",
+			"1.0.1-beta.1",
+			"1.0.1-rc.0",
+			"1.0.1-rc.01",
+			"1.0.1-rc",
+			"1.0.1-rc.1;x",
+			"1.0.1-rc.1+build",
+			"v1.0.1",
+			"",
+		]) {
 			it(`refuses the reported version ${JSON.stringify(bad)} before using it`, () => {
 				const bundle = bundleFrom();
 				const r = run(["verify-release", bundle, bad]);
 				expect(r.status).not.toBe(0);
-				expect(r.err).toContain("is not major.minor.patch");
+				expect(r.err).toContain("is not major.minor.patch or major.minor.patch-rc.N");
+			});
+		}
+
+		it("a release candidate's bump on this run's commit is accepted, and only at its own version", () => {
+			const bundle = bundleFrom(undefined, undefined, "2.0.0-rc.1");
+			const r = run(["verify-release", bundle, "2.0.0-rc.1"]);
+			expect(r.status, r.err).toBe(0);
+			expect(r.out.trim()).toBe(git("rev-parse", "refs/tags/v2.0.0-rc.1^{commit}"));
+			// Another expected version finds no such tag in the bundle.
+			expect(run(["verify-release", bundle, "2.0.0-rc.2"]).status).not.toBe(0);
+			expect(run(["verify-release", bundle, "2.0.0"]).status).not.toBe(0);
+		});
+
+		for (const d of ["core", "ui"]) {
+			it(`refuses a release commit whose ${d} manifest adds a top-level tag, which npm would publish under`, () => {
+				const bundle = bundleFrom(
+					(clone) =>
+						writeFileSync(
+							join(clone, "packages", d, "package.json"),
+							manifestFor(d, "2.0.0-rc.1", { tag: "latest" }),
+						),
+					undefined,
+					"2.0.0-rc.1",
+				);
+				const r = run(["verify-release", bundle, "2.0.0-rc.1"]);
+				expect(r.status).not.toBe(0);
+				expect(r.err).toContain('has a top-level "tag", which npm would publish under');
 			});
 		}
 
