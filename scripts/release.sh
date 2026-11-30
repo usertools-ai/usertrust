@@ -470,12 +470,14 @@ version_at() {
 # commit against it, so the version is never the build job's word: it follows from the
 # dispatched commit and the dispatch input alone.
 #
-# Release candidates (docs/releasing.md, "Release candidates"). premajor starts one from a release:
-# X.Y.Z becomes (X+1).0.0-rc.1. prerelease continues one: X.Y.Z-rc.N becomes X.Y.Z-rc.<N+1>. From
-# a candidate, the bump of its class (core_class: major for X.0.0) finishes it, as npm version
-# does: X.Y.Z-rc.N becomes X.Y.Z. Every other bump from a candidate is refused (npm version would
-# give a minor or a patch the candidate's major number), and so are premajor from a candidate and
-# prerelease from a release.
+# Release candidates (docs/releasing.md, "Release candidates"). The workflow only starts candidates
+# of a major: premajor, X.Y.Z becomes (X+1).0.0-rc.1. prerelease continues any candidate, one
+# committed by hand included: X.Y.Z-rc.N becomes X.Y.Z-rc.<N+1>. From a candidate, the bump of its
+# own class (core_class: major for X.0.0, minor for X.Y.0, patch otherwise) finishes it, as npm
+# version does: X.Y.Z-rc.N becomes X.Y.Z. Every other bump from a candidate is refused, although
+# npm version would give the same X.Y.Z for it, so that the bump dispatched is always the class of
+# the release it makes (the class assert-bump checks against the CHANGELOG). So are premajor from
+# a candidate and prerelease from a release.
 expected_version() {
 	local bump="${1:-}" v major minor patch core class
 	case "$bump" in

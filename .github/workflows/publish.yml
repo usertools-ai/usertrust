@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version bump type. premajor starts a release candidate (X.Y.Z to X+1.0.0-rc.1) and prerelease continues one (rc.N to rc.N+1); a candidate publishes under the npm dist-tag next, never latest. major finishes a major candidate (X.0.0-rc.N to X.0.0)"
+        description: "Version bump type. premajor starts a release candidate (X.Y.Z to X+1.0.0-rc.1) and prerelease continues one (rc.N to rc.N+1); a candidate publishes under the npm dist-tag next, never latest. The bump of a candidate's own class finishes it: major for X.0.0-rc.N (to X.0.0)"
         required: true
         default: "patch"
         type: choice

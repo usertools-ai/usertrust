@@ -1715,6 +1715,9 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 // next (and a release whose tag is); npm 11 refuses a prerelease with no --tag (the fake npm
 // does as npm 11.19.0's lib/commands/publish.js does).
 describe("release.sh publish: a release candidate is next, never latest", {
+	// timing: 30 s budget per row; the slowest of the 13 rows (the GitHub Release row: nine
+	// latest-flag and prerelease-flag runs, a pack and a dry-run publish) took 8.8, 9.2 and 15.4 s
+	// in 3 runs on a 14-core test host under a load average of 5 to 8; the next slowest, 5.0 to 9.7 s
 	timeout: 30_000,
 }, () => {
 	const RC = "2.0.0-rc.1";

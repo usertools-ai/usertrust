@@ -80,17 +80,20 @@ is dispatched like any release, on `master`, with one of two more `version` inpu
 | **premajor** | a release, `X.Y.Z` | `X+1.0.0-rc.1` |
 | **prerelease** | a candidate, `X.Y.Z-rc.N` | `X.Y.Z-rc.N+1` |
 
-The preid is always `rc`, and the number starts at 1. Only a major has candidates. From a
-candidate, **major** finishes it as the release itself (`6.0.0-rc.2` to `6.0.0`), through every
-check a normal major goes through; any other bump is refused, as `premajor` is from a candidate
-and `prerelease` is from a release. While a candidate is the committed version, every release
-from `master` is either the next candidate or the major itself.
+The preid is always `rc`, and the number starts at 1. The workflow only starts candidates of a
+major (`premajor`). A candidate is finished by the bump of its own class, as the release itself:
+**major** for `X.0.0-rc.N` (`6.0.0-rc.2` to `6.0.0`), through every check a normal major goes
+through. A candidate committed by hand, `X.Y.0-rc.N` or `X.Y.Z-rc.N` (which the workflow never
+makes), is treated the same way: `prerelease` continues it, and **minor** or **patch** finishes it.
+Any other bump is refused, as `premajor` is from a candidate and `prerelease` is from a release.
+While a candidate is the committed version, every release from `master` is either the next
+candidate or the release it is a candidate for.
 
 A candidate does not cut the CHANGELOG: its entries stay under `[Unreleased]`, and
 `assert-bump` reads `[Unreleased]` under the same deny-by-default rules, requiring its highest
-class to be major. `allow_early_major` is refused on a candidate. The 90-day rule applies to the
-major that finishes the candidates, and a `v6.0.0-rc.N` tag is not a `v<N>.0.0` tag, so a
-candidate never restarts the 90 days.
+class to be the candidate's own (major for `X.0.0-rc.N`). `allow_early_major` is refused on a
+candidate. The 90-day rule applies to the major that finishes the candidates, and a
+`v6.0.0-rc.N` tag is not a `v<N>.0.0` tag, so a candidate never restarts the 90 days.
 
 A candidate can never take `latest`, at four layers:
 
