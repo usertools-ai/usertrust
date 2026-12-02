@@ -18,11 +18,14 @@
 #   release.sh names                     the lockstep npm names, in publish order
 #   release.sh version-at <commit>       the lockstep version recorded in <commit> (git blobs)
 #   release.sh expected-version <bump>   the version a release dispatched on HEAD makes: HEAD's
-#                                        committed version bumped by patch, minor or major
+#                                        committed version bumped by patch, minor or major, or,
+#                                        for a release candidate, by premajor or prerelease
+#                                        (see expected_version)
 #   release.sh assert-bump <bump>        fails unless <bump> is the class the CHANGELOG's release
 #                                        section requires (docs/releasing.md, "Choosing the
 #                                        version"), and refuses an early major unless
-#                                        ALLOW_EARLY_MAJOR gives the reason
+#                                        ALLOW_EARLY_MAJOR gives the reason; a release
+#                                        candidate is checked against [Unreleased] instead
 #   release.sh verify-release <bundle> <version>
 #                                        imports the release tag from the build job's bundle,
 #                                        verifies the commit, and prints it
@@ -30,7 +33,10 @@
 #                                        on master, and no version of any package on npm, is
 #                                        higher)
 #   release.sh dist-tag <version>        the npm dist-tag v<version> publishes under, from
-#                                        latest-flag: latest if true, backfill if false
+#                                        latest-flag: latest if true, backfill if false; next
+#                                        for a release candidate, always
+#   release.sh prerelease-flag <version> true for a release candidate (X.Y.Z-rc.N), false for
+#                                        a release (X.Y.Z); fails on anything else
 #   release.sh assert-npm                prints node's and npm's versions; fails unless npm is
 #                                        11.5.1 or later and node 22.14.0 or later (trusted
 #                                        publishing, and npm's implicit-latest refusal; see
@@ -50,7 +56,8 @@
 #                                        <commit>'s files and the build tarball in <dir> (see
 #                                        scripts/release-tarball.py), then publishes them
 #                                        under the dist-tag above (latest as npm's default,
-#                                        with no --tag). A new release refuses if any is on npm
+#                                        with no --tag; a release candidate only under next).
+#                                        A new release refuses if any is on npm
 #                                        already; a republish skips one only if npm holds this
 #                                        run's exact bytes. See publish.
 #
@@ -134,7 +141,7 @@ name_of() {
 #       the candidate's "version" must be <version>, and each sibling it names must be at
 #       exactly <version>; it must equal the base in everything else (the same fields, and
 #       in each dependency field the same names, with every non-sibling spec unchanged). Its
-#       name must be <name>; neither may have publishConfig.
+#       name must be <name>; neither may have publishConfig or a top-level "tag".
 #   roots <file> <name> <version>
 #       prints the root files "files" names besides dist, one per line; refuses any entry
 #       that is not "dist" or a plain file name at the package root, and any sibling that is
@@ -186,6 +193,13 @@ const siblings = (m, name) => {
 	}
 	return found;
 };
+// A top-level "tag" in a published manifest is the dist-tag npm publishes it under, above any
+// --tag: libnpmpublish (npm 11.19.0, lib/publish.js) sets dist-tags[manifest.tag || --tag]. It
+// would put a release candidate on latest whatever --tag next says, so no released manifest may
+// carry one. (No apostrophe anywhere in this program: it is a single-quoted shell string.)
+const refuseTag = (m, where) => {
+	if (has(m, "tag")) fail(where + " has a top-level \"tag\", which npm would publish under instead of the dist-tag the release decides");
+};
 const requirePinned = (m, name, version) => {
 	for (const [f, k] of siblings(m, name)) {
 		if (m[f][k] !== version) {
@@ -199,6 +213,7 @@ if (mode === "read") {
 	const m = load(file);
 	if (m.name !== name) fail(file + " names " + JSON.stringify(m.name) + ", not " + name);
 	if (has(m, "publishConfig")) fail(file + " has publishConfig");
+	refuseTag(m, file);
 	if (typeof m.version !== "string") fail(file + " has no version");
 	console.log(m.version);
 } else if (mode === "compare") {
@@ -208,6 +223,8 @@ if (mode === "read") {
 	if (has(base, "publishConfig") || has(cand, "publishConfig")) {
 		fail(name + ": publishConfig is not allowed in a released manifest");
 	}
+	refuseTag(base, name);
+	refuseTag(cand, name);
 	if (cand.name !== name || base.name !== name) {
 		fail(name + ": the manifest names " + JSON.stringify(cand.name) + ", not " + name);
 	}
@@ -241,6 +258,7 @@ if (mode === "read") {
 	if (m.name !== name) fail(file + " names " + JSON.stringify(m.name) + ", not " + name);
 	if (m.version !== version) fail(name + ": version is " + JSON.stringify(m.version) + ", not " + version);
 	if (has(m, "publishConfig")) fail(name + ": publishConfig is not allowed in a released manifest");
+	refuseTag(m, name);
 	requirePinned(m, name, version);
 	if (!Array.isArray(m.files) || !m.files.every((f) => typeof f === "string")) {
 		fail(name + ": the manifest has no \"files\" list of strings; a release ships only what it names");
@@ -282,8 +300,8 @@ if (mode === "read") {
 # The checker reads the lockstep names from its environment, one per line.
 manifest() { LOCKSTEP_NAMES="$(names)" node -e "$MANIFEST_JS" "$@"; }
 
-# A strict release version: three numbers, nothing else (the bump makes no prereleases). Any
-# version string that came from the build job is checked against this before it is used.
+# A strict release version: three numbers, nothing else. Any version string that came from the
+# build job is checked against this, or against valid_release, before it is used.
 valid_version() {
 	case "$1" in
 	'' | *[!0-9.]* | .* | *. | *..*)
@@ -301,6 +319,33 @@ valid_version() {
 	[ "$parts" -eq 3 ]
 }
 
+# A release candidate: a strict release version, then -rc.<N>, N a whole number from 1 with no
+# leading zero and at most nine digits. The only prerelease this workflow makes (expected_version,
+# from premajor or prerelease), and the only one it accepts: no other identifier, no build metadata.
+is_rc() {
+	[[ "${1:-}" =~ ^([0-9.]+)-rc\.([1-9][0-9]{0,8})$ ]] && valid_version "${BASH_REMATCH[1]}"
+}
+
+# A version this workflow releases: a strict release version, or a release candidate.
+valid_release() {
+	valid_version "${1:-}" || is_rc "${1:-}"
+}
+
+# The class of release a strict version is: X.0.0 a major, X.Y.0 a minor, anything else a patch.
+# A release candidate's version without its -rc.<N> is the release it is a candidate for, and
+# only a bump of that class finishes it (expected_version).
+core_class() {
+	local major minor patch
+	IFS=. read -r major minor patch <<<"$1"
+	if [ "$((10#$minor))" -eq 0 ] && [ "$((10#$patch))" -eq 0 ]; then
+		echo major
+	elif [ "$((10#$patch))" -eq 0 ]; then
+		echo minor
+	else
+		echo patch
+	fi
+}
+
 # The version every lockstep package carries in the working tree (the build job, before the
 # bump is committed). Fails if they differ: a lockstep release publishes one number.
 lockstep_version() {
@@ -315,8 +360,8 @@ lockstep_version() {
 			return 1
 		fi
 	done
-	if ! valid_version "$first"; then
-		err "The lockstep version '${first}' is not a release version (major.minor.patch)."
+	if ! valid_release "$first"; then
+		err "The lockstep version '${first}' is not a release version (major.minor.patch, or major.minor.patch-rc.N)."
 		return 1
 	fi
 	echo "$first"
@@ -412,8 +457,8 @@ version_at() {
 		fi
 	done
 	rm -rf "$tmp"
-	if ! valid_version "$first"; then
-		err "The version '${first}' in ${commit} is not a release version (major.minor.patch)."
+	if ! valid_release "$first"; then
+		err "The version '${first}' in ${commit} is not a release version (major.minor.patch, or major.minor.patch-rc.N)."
 		return 1
 	fi
 	echo "$first"
@@ -421,12 +466,58 @@ version_at() {
 
 # The version a new release dispatched on HEAD makes: HEAD's committed lockstep version (read
 # from git blobs) bumped by <bump>, as `npm version <bump>` bumps a major.minor.patch version.
-# The publish job checks the build's release commit against this, so the version is never the
-# build job's word: it follows from the dispatched commit and the dispatch input alone.
+# The build job bumps to exactly this version, and the publish job checks the build's release
+# commit against it, so the version is never the build job's word: it follows from the
+# dispatched commit and the dispatch input alone.
+#
+# Release candidates (docs/releasing.md, "Release candidates"). The workflow only starts candidates
+# of a major: premajor, X.Y.Z becomes (X+1).0.0-rc.1. prerelease continues any candidate, one
+# committed by hand included: X.Y.Z-rc.N becomes X.Y.Z-rc.<N+1>. From a candidate, the bump of its
+# own class (core_class: major for X.0.0, minor for X.Y.0, patch otherwise) finishes it, as npm
+# version does: X.Y.Z-rc.N becomes X.Y.Z. Every other bump from a candidate is refused. npm version
+# would accept it: for a candidate of a major it gives the same X.Y.Z for each bump; for a
+# candidate of a lower class a higher bump gives a higher version (5.6.3-rc.2: minor gives 5.7.0,
+# major 6.0.0) and a lower one the same X.Y.Z (5.6.0-rc.1: patch gives 5.6.0). Only the bump of the
+# candidate's own class is accepted, so that the bump dispatched is always the class of the
+# release it makes (the class assert-bump checks against the CHANGELOG). So are premajor from a
+# candidate and prerelease from a release refused.
 expected_version() {
-	local bump="${1:-}" v major minor patch
+	local bump="${1:-}" v major minor patch core class
+	case "$bump" in
+	patch | minor | major | premajor | prerelease) ;;
+	*)
+		err "The bump is '${bump}', not patch, minor, major, premajor or prerelease."
+		return 1
+		;;
+	esac
 	v=$(version_at HEAD) || return 1
+	if is_rc "$v"; then
+		core="${v%%-*}"
+		class=$(core_class "$core")
+		case "$bump" in
+		prerelease)
+			echo "${core}-rc.$((10#${v##*.} + 1))"
+			return 0
+			;;
+		"$class")
+			echo "$core"
+			return 0
+			;;
+		esac
+		err "HEAD records the release candidate ${v}, which only a ${class} bump finishes (as ${core}) and only prerelease continues; this dispatch is ${bump}."
+		return 1
+	fi
 	IFS=. read -r major minor patch <<<"$v"
+	case "$bump" in
+	premajor)
+		echo "$((10#$major + 1)).0.0-rc.1"
+		return 0
+		;;
+	prerelease)
+		err "HEAD records ${v}, a release, so there is no release candidate to continue. Start one with premajor."
+		return 1
+		;;
+	esac
 	case "$bump" in
 	patch) patch=$((10#$patch + 1)) ;;
 	minor)
@@ -437,10 +528,6 @@ expected_version() {
 		major=$((10#$major + 1))
 		minor=0
 		patch=0
-		;;
-	*)
-		err "The bump is '${bump}', not patch, minor or major."
-		return 1
 		;;
 	esac
 	echo "$((10#$major)).$((10#$minor)).$((10#$patch))"
@@ -463,6 +550,8 @@ expected_version() {
 #   those lines; an entry under a note counts as no class, and one under no heading is refused.
 #   A link reference definition (`[1.0.0]: <url>`) is accepted anywhere.
 #   The classes are docs/releasing.md's "Choosing the version".
+# With "candidate" as argv[2] (a release candidate, which cuts nothing), [Unreleased] is read under
+# exactly these rules in place of the release's section, and "[Unreleased] <class>" is printed.
 CHANGELOG_PY='
 import re, sys
 CLASSES = {
@@ -495,6 +584,9 @@ def refuse_disguised(where, line):
     if not ENTRY.match(line) and not line.startswith("### ") and bare(line) in NAMES:
         fail("%s has a line that names a heading but is not one: \"%s\". Use \"### <class>\"." % (where, line.strip()))
 
+mode = sys.argv[2] if len(sys.argv) > 2 else "release"
+if mode not in ("release", "candidate"):
+    fail("CHANGELOG check: unknown mode %s" % mode)
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
 sections = []
 for line in lines:
@@ -504,25 +596,30 @@ for line in lines:
         sections[-1][1].append(line)
 if not sections or sections[0][0] != "[Unreleased]":
     fail("CHANGELOG.md does not begin with a ## [Unreleased] section.")
-left = [l for l in sections[0][1] if ENTRY.match(l) or NESTED.match(l)]
-if left:
-    fail("[Unreleased] still holds %d entr%s. Cut every entry into the release section before dispatching (docs/releasing.md, \"Cutting the CHANGELOG\")." % (len(left), "y" if len(left) == 1 else "ies"))
-for line in sections[0][1]:
-    if line.strip() == "":
-        continue
-    refuse_disguised("[Unreleased]", line)
-    if not line.startswith("### ") or line[4:].strip() not in CLASSES and line[4:].strip() not in NOTES:
-        fail("[Unreleased] holds a line that is not a class or note heading: \"%s\". Cut it into the release section, or remove it." % line.strip())
-if len(sections) < 2:
-    fail("CHANGELOG.md has no section under [Unreleased] to release.")
-m = VERSION.fullmatch(sections[1][0])
-if not m:
-    fail("The section under [Unreleased] is \"## %s\", not \"## [major.minor.patch] - YYYY-MM-DD\"." % sections[1][0])
-where = "The %s section" % m.group(1)
-if len(sections) > 2 and not VERSION.fullmatch(sections[2][0]):
-    fail("%s is followed by \"## %s\", which is not a version\x27s section. A ## line ends the section, so its entries would not be counted; use \"### <class>\"." % (where, sections[2][0]))
+if mode == "candidate":
+    # A release candidate cuts nothing: its entries are those under [Unreleased], read as a
+    # release section is read, and the section under that is the last release.
+    label, where, body, after = "[Unreleased]", "[Unreleased]", sections[0][1], sections[1:2]
+else:
+    left = [l for l in sections[0][1] if ENTRY.match(l) or NESTED.match(l)]
+    if left:
+        fail("[Unreleased] still holds %d entr%s. Cut every entry into the release section before dispatching (docs/releasing.md, \"Cutting the CHANGELOG\")." % (len(left), "y" if len(left) == 1 else "ies"))
+    for line in sections[0][1]:
+        if line.strip() == "":
+            continue
+        refuse_disguised("[Unreleased]", line)
+        if not line.startswith("### ") or line[4:].strip() not in CLASSES and line[4:].strip() not in NOTES:
+            fail("[Unreleased] holds a line that is not a class or note heading: \"%s\". Cut it into the release section, or remove it." % line.strip())
+    if len(sections) < 2:
+        fail("CHANGELOG.md has no section under [Unreleased] to release.")
+    m = VERSION.fullmatch(sections[1][0])
+    if not m:
+        fail("The section under [Unreleased] is \"## %s\", not \"## [major.minor.patch] - YYYY-MM-DD\"." % sections[1][0])
+    label, where, body, after = m.group(1), "The %s section" % m.group(1), sections[1][1], sections[2:3]
+if after and not VERSION.fullmatch(after[0][0]):
+    fail("%s is followed by \"## %s\", which is not a version\x27s section. A ## line ends the section, so its entries would not be counted; use \"### <class>\"." % (where, after[0][0]))
 heading, best, counts, under = None, None, [], False
-for line in sections[1][1]:
+for line in body:
     if line.strip() == "":
         continue
     refuse_disguised(where, line)
@@ -555,7 +652,7 @@ for h, n in counts:
         fail("%s has a ### %s heading with no entry under it. Remove the heading, or write its entries as list items at the line\x27s start." % (where, h))
 for h, n in counts:
     print("%s: %d entr%s (%s)" % (h, n, "y" if n == 1 else "ies", CLASSES[h]), file=sys.stderr)
-print(m.group(1), best)
+print(label, best)
 '
 
 # The policy's cap on majors: at most one a quarter.
@@ -569,16 +666,24 @@ EARLY_MAJOR_DAYS=90
 # ALLOW_EARLY_MAJOR (the dispatch's allow_early_major input) gives a reason, which the release
 # notes carry; a reason given to any other release is refused, so it is never silently unused.
 # CHANGELOG.md is read from HEAD's blob, as every file this script releases is.
+#
+# A release candidate (premajor, prerelease) cuts nothing: [Unreleased] is read under the same
+# rules, and its highest class must be the class of the release the candidate is for (major for
+# X.0.0-rc.N). allow_early_major is refused on it: the 90-day rule is applied to the release that
+# finishes the candidates, X.0.0, which goes through every check above (an -rc tag is not a
+# v<N>.0.0 tag, so a candidate never restarts the 90 days).
 assert_bump() {
-	local bump="${1:-}" reason="${ALLOW_EARLY_MAJOR:-}" expected tmp out section required
+	local bump="${1:-}" reason="${ALLOW_EARLY_MAJOR:-}" expected tmp out section required mode class
 	local tags last="" last_n=-1 t n when now age
 	expected=$(expected_version "$bump") || return 1
+	mode=release
+	if is_rc "$expected"; then mode=candidate; fi
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/release.XXXXXX") || return 1
 	if ! blob_to HEAD CHANGELOG.md "${tmp}/CHANGELOG.md"; then
 		rm -rf "$tmp"
 		return 1
 	fi
-	if ! out=$(python3 -c "$CHANGELOG_PY" "${tmp}/CHANGELOG.md" 2>"${tmp}/err"); then
+	if ! out=$(python3 -c "$CHANGELOG_PY" "${tmp}/CHANGELOG.md" "$mode" 2>"${tmp}/err"); then
 		err "$(cat "${tmp}/err")"
 		rm -rf "$tmp"
 		return 1
@@ -586,6 +691,20 @@ assert_bump() {
 	cat "${tmp}/err"
 	rm -rf "$tmp"
 	read -r section required <<<"$out"
+	reason="$(printf '%s' "$reason" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+	if [ "$mode" = candidate ]; then
+		class=$(core_class "${expected%%-*}")
+		if [ "$required" != "$class" ]; then
+			err "[Unreleased] requires a ${required} release (its highest class), but ${expected} is a candidate for the ${class} release ${expected%%-*}. Refusing (docs/releasing.md, \"Release candidates\")."
+			return 1
+		fi
+		if [ -n "$reason" ]; then
+			err "allow_early_major is set, but ${expected} is a release candidate: the 90-day rule applies to ${expected%%-*} itself. Clear it and dispatch again."
+			return 1
+		fi
+		echo "${expected}: a release candidate for the ${class} release ${expected%%-*}, as [Unreleased] requires. It publishes under the npm dist-tag next, never latest."
+		return 0
+	fi
 	if [ "$required" != "$bump" ]; then
 		err "The CHANGELOG's ${section} section requires a ${required} release (its highest class), but this dispatch is ${bump}. Refusing (docs/releasing.md, \"Choosing the version\")."
 		return 1
@@ -594,7 +713,6 @@ assert_bump() {
 		err "A ${bump} release of $(version_at HEAD) is ${expected}, but the CHANGELOG's newest section is ${section}. Refusing."
 		return 1
 	fi
-	reason="$(printf '%s' "$reason" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 	if [ "$bump" != major ]; then
 		if [ -n "$reason" ]; then
 			err "allow_early_major is set, but this is a ${bump} release. Clear it and dispatch again."
@@ -876,6 +994,14 @@ compare_builds() {
 # npm 11.0.0, lib/commands/publish.js; the publish job requires npm 11, see assert-npm) stays
 # active as a backstop; an explicit --tag latest would bypass it. backfill is passed as --tag
 # backfill.
+#
+# A release candidate (X.Y.Z-rc.N) publishes under next, as --tag next, and under nothing else:
+# dist_tag answers next for it before reading anything, and this function refuses, before any
+# npm call, a candidate whose tag is anything but next and a release whose tag is next. Should
+# both fail, npm 11 itself refuses to publish a prerelease with no --tag ("You must specify a tag
+# using --tag when publishing a prerelease version", lib/commands/publish.js at 11.19.0), so it
+# cannot reach latest as npm's default either. Nothing here ever passes --tag latest or --force,
+# the two ways past that refusal.
 publish() {
 	local tardir="${1:-}" commit="${2:-}" dry=0 dir pkg version tag state tmp cfg empty work cache skip present
 	if [ -z "$tardir" ] || [ ! -d "$tardir" ] || [ -z "$commit" ]; then
@@ -893,6 +1019,14 @@ publish() {
 	tardir=$(cd "$tardir" && pwd) || return 1
 	version=$(version_at "$commit") || return 1
 	tag=$(dist_tag "$version") || return 1
+	if is_rc "$version" && [ "$tag" != next ]; then
+		err "${version} is a release candidate, but its dist-tag came out '${tag}': a release candidate publishes only under next. Refusing to publish anything."
+		return 1
+	fi
+	if ! is_rc "$version" && [ "$tag" = next ]; then
+		err "${version} is not a release candidate, but its dist-tag came out next. Refusing to publish anything."
+		return 1
+	fi
 	echo "npm dist-tag for ${version}: ${tag}"
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/release.XXXXXX") || return 1
 	assemble_all "$tardir" "$commit" "$version" "$tmp" "the build" || return 1
@@ -951,6 +1085,7 @@ publish() {
 		case "$tag" in
 		latest) ;;
 		backfill) set -- "$@" --tag backfill ;;
+		next) set -- "$@" --tag next ;;
 		*)
 			err "Unknown dist-tag '${tag}'. Refusing to publish."
 			return 1
@@ -1298,8 +1433,8 @@ verify_release_commit() {
 # ref.
 verify_release() {
 	local bundle="${1:-}" version="${2:-}" commit ident message
-	if ! valid_version "$version"; then
-		err "The version to verify, '${version}', is not major.minor.patch; refusing."
+	if ! valid_release "$version"; then
+		err "The version to verify, '${version}', is not major.minor.patch or major.minor.patch-rc.N; refusing."
 		return 1
 	fi
 	if [ -L "$bundle" ] || [ ! -f "$bundle" ]; then
@@ -1618,8 +1753,25 @@ latest_flag() {
 # to it. latest_flag reads every package's versions on npm as well as the tags, so the decision
 # is made for all six before any is published (see publish). Fails if latest_flag cannot tell: it never
 # defaults to latest.
+#
+# A release candidate is "next", decided from its version alone, before anything is read: no tag
+# and no version on npm can make one latest or backfill. Any other prerelease is refused.
+# Republishing an older candidate cannot move next back past a newer one in practice: a new
+# release refuses to bump past a version not fully on npm (assert-published), so while a
+# candidate is unfinished nothing newer is released from master, and a republish publishes only
+# the packages npm lacks.
 dist_tag() {
 	local version="${1:-}" flag
+	if is_rc "$version"; then
+		echo next
+		return 0
+	fi
+	case "$version" in
+	*-*)
+		err "${version} is a prerelease this workflow does not make (only major.minor.patch-rc.N). Refusing to publish."
+		return 1
+		;;
+	esac
 	if ! flag=$(latest_flag "$version"); then
 		err "Could not tell whether v${version} is the newest release, so its npm dist-tag is unknown. Refusing to publish."
 		return 1
@@ -1632,6 +1784,20 @@ dist_tag() {
 		return 1
 		;;
 	esac
+}
+
+# Whether the GitHub Release for v<version> is a prerelease: true for a release candidate, false
+# for a release. Anything else fails, so a version it cannot read is never released as either.
+prerelease_flag() {
+	local version="${1:-}"
+	if is_rc "$version"; then
+		echo true
+	elif valid_version "$version"; then
+		echo false
+	else
+		err "prerelease-flag: '${version}' is not major.minor.patch or major.minor.patch-rc.N."
+		return 1
+	fi
 }
 
 # Whether release version <a> (major.minor.patch, digits only) is at least <b>. Fails on
@@ -1703,7 +1869,7 @@ code_span() {
 tag_release() {
 	local version="${1:-}" commit="${2:-}" reason
 	local message=(-m "v${version}")
-	if ! valid_version "$version" || [ -z "$commit" ]; then
+	if ! valid_release "$version" || [ -z "$commit" ]; then
 		err "usage: tag-release <version> <commit>"
 		return 1
 	fi
@@ -1721,7 +1887,7 @@ tag_release() {
 # reason can never be lost by reading the wrong object.
 release_note() {
 	local version="${1:-}"
-	if ! valid_version "$version"; then
+	if ! valid_release "$version"; then
 		err "usage: release-note <version>"
 		return 1
 	fi
@@ -1762,6 +1928,7 @@ latest-flag) latest_flag "${2:-}" ;;
 tag-release) tag_release "${2:-}" "${3:-}" ;;
 release-note) release_note "${2:-}" ;;
 dist-tag) dist_tag "${2:-}" ;;
+prerelease-flag) prerelease_flag "${2:-}" ;;
 pack) pack "${2:-}" ;;
 preflight-token) preflight_token ;;
 publish) publish "${2:-}" "${3:-}" "${4:-}" ;;
@@ -1770,7 +1937,7 @@ shrinkwrap) node "$SHRINKWRAP_TOOL" "${2:?usage: shrinkwrap <commit> <dir> <vers
 assemble) assemble_some "${2:?usage: assemble <tardir> <commit> <out> <dir>...}" "${3:?usage: assemble <tardir> <commit> <out> <dir>...}" "${4:?usage: assemble <tardir> <commit> <out> <dir>...}" "${@:5}" ;;
 gate) gate ;;
 *)
-	err "usage: release.sh dirs | names | version | pin-siblings | version-at <commit> | expected-version <bump> | assert-bump <bump> | assert-published | assert-unreleased | assert-protected <env> | assert-npm | gate | release-parent | verify-release <bundle> <version> | latest-flag <version> | tag-release <version> <commit> | release-note <version> | dist-tag <version> | pack <dir> | preflight-token | publish <dir> <commit> [--dry-run] | compare-builds <dir> <rebuild dir> <commit> | shrinkwrap <commit> <dir> <version> | assemble <tardir> <commit> <out> <dir>..."
+	err "usage: release.sh dirs | names | version | pin-siblings | version-at <commit> | expected-version <bump> | assert-bump <bump> | assert-published | assert-unreleased | assert-protected <env> | assert-npm | gate | release-parent | verify-release <bundle> <version> | latest-flag <version> | tag-release <version> <commit> | release-note <version> | dist-tag <version> | prerelease-flag <version> | pack <dir> | preflight-token | publish <dir> <commit> [--dry-run] | compare-builds <dir> <rebuild dir> <commit> | shrinkwrap <commit> <dir> <version> | assemble <tardir> <commit> <out> <dir>..."
 	exit 2
 	;;
 esac
