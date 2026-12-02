@@ -474,10 +474,13 @@ version_at() {
 # of a major: premajor, X.Y.Z becomes (X+1).0.0-rc.1. prerelease continues any candidate, one
 # committed by hand included: X.Y.Z-rc.N becomes X.Y.Z-rc.<N+1>. From a candidate, the bump of its
 # own class (core_class: major for X.0.0, minor for X.Y.0, patch otherwise) finishes it, as npm
-# version does: X.Y.Z-rc.N becomes X.Y.Z. Every other bump from a candidate is refused, although
-# npm version would give the same X.Y.Z for it, so that the bump dispatched is always the class of
-# the release it makes (the class assert-bump checks against the CHANGELOG). So are premajor from
-# a candidate and prerelease from a release.
+# version does: X.Y.Z-rc.N becomes X.Y.Z. Every other bump from a candidate is refused. npm version
+# would accept it: for a candidate of a major it gives the same X.Y.Z for each bump; for a
+# candidate of a lower class a higher bump gives a higher version (5.6.3-rc.2: minor gives 5.7.0,
+# major 6.0.0) and a lower one the same X.Y.Z (5.6.0-rc.1: patch gives 5.6.0). Only the bump of the
+# candidate's own class is accepted, so that the bump dispatched is always the class of the
+# release it makes (the class assert-bump checks against the CHANGELOG). So are premajor from a
+# candidate and prerelease from a release refused.
 expected_version() {
 	local bump="${1:-}" v major minor patch core class
 	case "$bump" in

@@ -2322,6 +2322,33 @@ describe("release.sh expected-version", { timeout: 30_000 }, () => {
 		expect(run(["expected-version", "prerelease"]).out.trim()).toBe("2.0.0-rc.10");
 	});
 
+	// A candidate committed by hand, of a lower class than a major. npm version would give a higher
+	// version for a higher bump (5.6.3-rc.2: minor 5.7.0, major 6.0.0; 5.6.0-rc.1: major 6.0.0) and
+	// the same X.Y.Z for a lower one (5.6.0-rc.1: patch 5.6.0); release.sh accepts only the bump of
+	// the candidate's own class.
+	for (const [committed, own, core, next, refused] of [
+		["5.6.3-rc.2", "patch", "5.6.3", "5.6.3-rc.3", ["minor", "major", "premajor"]],
+		["5.6.0-rc.1", "minor", "5.6.0", "5.6.0-rc.2", ["patch", "major", "premajor"]],
+	] as const) {
+		it(`from a hand-committed candidate ${committed}: prerelease continues it, ${own} finishes it, every other bump is refused`, () => {
+			releaseCommit(committed);
+			const cont = run(["expected-version", "prerelease"]);
+			expect(cont.status).toBe(0);
+			expect(cont.out.trim()).toBe(next);
+			const fin = run(["expected-version", own]);
+			expect(fin.status).toBe(0);
+			expect(fin.out.trim()).toBe(core);
+			for (const bump of refused) {
+				const r = run(["expected-version", bump]);
+				expect(r.status, bump).not.toBe(0);
+				expect(r.out, bump).toBe("");
+				expect(r.err, bump).toContain(
+					`HEAD records the release candidate ${committed}, which only a ${own} bump finishes (as ${core}) and only prerelease continues; this dispatch is ${bump}.`,
+				);
+			}
+		});
+	}
+
 	for (const committed of [
 		"2.0.0-beta.1",
 		"2.0.0-rc.0",
