@@ -1077,7 +1077,7 @@ describe("costFromRates four-tier math (D3)", () => {
 	});
 });
 
-// Codex PR-85 [P2-4]. The recompute pin is this ship's headline claim, and it is
+// review PR-85 [P2-4]. The recompute pin is this ship's headline claim, and it is
 // published in three places as ONE formula — receipt.v2.schema.json, types.mdx and
 // the reconciliation integration test all write `ceil(sum(counts x rates / 1000))`,
 // i.e. MULTIPLY THEN DIVIDE. Implementing it as `(count / 1000) * rate` is a
@@ -1085,7 +1085,7 @@ describe("costFromRates four-tier math (D3)", () => {
 // carries a 1-ulp error that `Math.ceil` then amplifies to a whole usertoken.
 // An auditor running the documented formula would get 7 where usertrust charged 8,
 // and "exactly recomputable" would be false on real, unremarkable inputs.
-describe("costFromRates matches the PUBLISHED auditor formula exactly (Codex PR-85 P2-4)", () => {
+describe("costFromRates matches the PUBLISHED auditor formula exactly (review PR-85 P2-4)", () => {
 	/** The documented reconciliation formula, verbatim from receipt.v2.schema.json. */
 	const publishedFormula = (
 		rates: Required<Pick<ModelRates, "inputPer1k" | "outputPer1k">> & {

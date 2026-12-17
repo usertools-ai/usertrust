@@ -13,7 +13,7 @@
  * and a §8 trust snapshot registering the keys and the chain.
  *
  * Why a harness and not fixtures-on-disk: no differential counterpart exists
- * in-repo (the mint side is the stealth proxy), so the corpus has to be minted.
+ * in-repo (the mint side is the proxy), so the corpus has to be minted.
  * Every mutant in `fixtures.ts` is produced by re-minting with ONE hook, so
  * everything downstream of the mutated fact is recomputed and the mutant breaks
  * exactly the fact it names. Post-hoc field surgery cannot make that claim:

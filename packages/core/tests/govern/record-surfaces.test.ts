@@ -567,7 +567,7 @@ describe("trust() stream record surfaces (spec D5)", () => {
 	});
 });
 
-// ── Codex PR-85 P1-1: the frozen v1 schema still validates new receipts ──
+// ── review PR-85 P1-1: the frozen v1 schema still validates new receipts ──
 
 /**
  * `receipt.v1.schema.json` is published at a stable URL and the site's
@@ -582,7 +582,7 @@ describe("trust() stream record surfaces (spec D5)", () => {
  * schema file rather than restating its rules, so they keep telling the truth
  * if the schema is ever edited.
  */
-describe("receipt.v1 compatibility of the D5 record surface (Codex PR-85 P1-1)", () => {
+describe("receipt.v1 compatibility of the D5 record surface (review PR-85 P1-1)", () => {
 	let tmpVault: string;
 
 	beforeEach(() => {
@@ -708,7 +708,7 @@ describe("receipt.v1 compatibility of the D5 record surface (Codex PR-85 P1-1)",
 	});
 });
 
-// ── Codex PR-85 P1-2: a caller cannot rewrite the rates the chain recorded ──
+// ── review PR-85 P1-2: a caller cannot rewrite the rates the chain recorded ──
 
 /**
  * One rate snapshot is resolved per governed call and reaches three surfaces:
@@ -720,7 +720,7 @@ describe("receipt.v1 compatibility of the D5 record surface (Codex PR-85 P1-1)",
  * `ModelRates`. The chain hashes and verifies perfectly around rates that
  * priced nothing, and the receipt's own recompute contradicts its own cost.
  */
-describe("applied rates are immutable and unshared across record surfaces (Codex PR-85 P1-2)", () => {
+describe("applied rates are immutable and unshared across record surfaces (review PR-85 P1-2)", () => {
 	let tmpVault: string;
 
 	beforeEach(() => {

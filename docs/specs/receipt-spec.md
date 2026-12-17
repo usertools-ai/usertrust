@@ -12,7 +12,7 @@ skipped. The v0.6-era narrative that follows stands as history:
 **(post fresh-eyes round) — the operator's v0.3 review's
 rulings applied to the v0.5 text (the handoff's "v0.4 actions", executed
 post-v0.5), then the 2026-08-10 fresh-eyes review's rulings (6 Blocking /
-12 Important / 12 Minor), then **Codex round-4's REVISE rulings (7 P1 /
+12 Important / 12 Minor), then **review round-4's REVISE rulings (7 P1 /
 7 P2 / 4 P3)** — sealed segments, vault+profile in the signed checkpoint,
 the `work`-mirror equality, `posted === assessed`, the hash-pinned
 companion adoption, the per-kind transplant rule, and a representable key
@@ -22,8 +22,8 @@ ratification (2026-08-10): ut1 binds to the PROXY's formats — this REVERSES
 v0.5's §4a headline (ut-chain profile), which was flagged for exactly this
 veto. B2 resolved by adopting the resolver spec's reserve→finalize lifecycle
 as normative (§6), which retires §6a's mint-first ID derivation and demotes
-§3 to a registry rule. H1 (EC2 custody), H2 (breakdown in the unsigned
-envelope), and the §9-A confirmations are folded. Codex round-4 runs on this
+§3 to a registry rule. H1 (key custody), H2 (breakdown in the unsigned
+envelope), and the §9-A confirmations are folded. Review round-4 runs on this
 text; the resolver spec updates AFTER this lands so it churns once.**
 
 **ERRATA (2026-08-11, transcription-surfaced, editorial only — no semantic
@@ -332,7 +332,7 @@ transfer set**: every constituent LOGICAL transfer — the
 `{authorizationTransferId, settlementTransferId}` pair of §6a's adopted
 model — exists in TigerBeetle in POSTed
 state (PENDING/VOIDed/failed excluded), reconciliation across
-TB/Surreal/audit has drained (companion's "verified means BILLED"), and a
+TB/record-store/audit has drained (companion's "verified means BILLED"), and a
 real ledger post occurred — dryRun, engine-less, and merely
 boolean-`settled` paths are **not mintable**. The audit-first `llm_call`
 event is unchanged and is NOT the mint event — it predates settlement
@@ -741,8 +741,7 @@ that the number is narrower. It is deferred because ut1-preview is already
 12–18 days and this would extend it materially; when it lands it unlocks
 `includesAllDelegated` as an enum value, additively.
 
-(Adopted from an adversarial deliberation run by the orchestrator session
-against gpt-5.6-sol, 2026-08-12, with "do nothing, the page is enough" live as
+(Adopted from an adversarial deliberation run, 2026-08-12, with "do nothing, the page is enough" live as
 a verdict option: ADOPT WITH MODIFICATION, 9/10 — the diagnosis upheld, the
 two-value shape rejected. The minting rule and the evidence requirement above
 are the interface owner's.)
@@ -1638,7 +1637,7 @@ assumption is always "this is what the work cost".
 
 **The pattern this fail-closed rule belongs to, named once so it generalizes:
 a system that ACCEPTS WHAT IT CANNOT INTERPRET AND REPORTS SUCCESS is the
-defect.** It has worn three costumes in this project alone — a SurrealDB
+defect.** It has worn three costumes in this project alone — a record-store
 `TYPE array` column returning `status: OK` while silently discarding every
 element written to it; a `TextDecoder` accepting a BOM and dropping three
 signed bytes from a document it then reports as verified; and a verifier that
@@ -1983,7 +1982,7 @@ them, and both cite this document.
 ### 9-A. §9 answers — CONFIRMED by the operator's review (2026-08-08), with rulings
 
 The operator's review confirmed a–c below and added: **(H1) key custody targets
-the EC2 proxy host, and no other host** (the mint worker, registry and
+the proxy host, and no other host** (the mint worker, registry and
 chain all live in the proxy service on that host; env-file custody
 consistent with the proxy's existing secrets, or KMS if rotation ceremony is
 wanted; §8's mint-key ≠ checkpoint-key rule
@@ -2000,8 +1999,8 @@ uniqueness + closure requirements are owned here.
   linkage (the ID-pair model, §6a) is
   not currently mintable: no intent precedes the TB side effect, Score and
   passthrough paths write no session linkage, and the one query truncates at
-  50 without pagination. Also: SurrealDB durability is configuration-dependent
-  (two compose files run it in-memory; unset SURREAL_URL falls back to a
+  50 without pagination. Also: record-store durability is configuration-dependent
+  (some configurations run it in memory, or fall back to a
   non-durable in-process store) — the mint worker's crash-survival claim must
   be asserted per deployment, not assumed.
 - b. **No second key exists.** One Ed25519 pair serves the whole audit
@@ -2090,7 +2089,7 @@ pre-review blocking findings; this is work, not integration)
    Genesis values and contiguity per §4a/§7.
 2. **Reconciliation oracle** (pre-review 6): §1's mintability precondition
    needs a real transfer-set check — implement `verifyTripleConsistency` (or
-   equivalent transferId-join over TB/Surreal/chain for the session's set);
+   equivalent transferId-join over TB/record-store/chain for the session's set);
    the ±1-token per-user balance compare does not qualify.
 3. **Pricing table versioning** (pre-review 7): a `PRICING_TABLE_VERSION`
    analog so `pricing.tableVersions` is populatable; rate deployments must
@@ -2255,7 +2254,7 @@ than `Co-Authored-By`).
     "Key validity is judged by the anchor's clock, not the response's
     (round-6 F3)", and the validity-window text inside "The proof
     construction is the audit layer's existing one, not a new invention
-    (Codex F1)" (its offline-verification steps (3) "historical audit-root
+    (review F1)" (its offline-verification steps (3) "historical audit-root
     keys with validity windows" and (4) "check the KEY's validity window
     against the ANCHOR's trusted timestamp"), are BOTH superseded by §8's
     key-history STATE model: a key verifies iff present, role-correct,
@@ -2420,7 +2419,7 @@ the resolver companion at its v0.3, outside the pinned section.
     public-repo framing record (`receipt-amount-framing.md`) carries both
     kinds' forms.
 
-## 11. Codex round-2 closure + ship gate
+## 11. Review round-2 closure + ship gate
 
 R2 blocking findings: 1 (envelope/leaf/tree) → fixed in §4; 2 (verdict
 overclaim) → renamed + segment-checkpoint-history level, §7; 3 (evidence
@@ -2500,7 +2499,7 @@ Ship gate before mint-endpoint implementation:
       `receiptId`, including the 410 `billedUnfinalized` bundle, and 10.16
       the retirement of "parallel work uses separate billing identities" in
       favor of one billing principal + attested workloads).
-- [ ] Codex round-5 on this text. (Round-4 returned REVISE with 7 P1 /
+- [ ] Review round-5 on this text. (Round-4 returned REVISE with 7 P1 /
       7 P2 / 4 P3 findings; all are applied above — sealed segments,
       signed `vaultId`/`profile`, equality 9, `posted === assessed`, the
       hash-pinned adoption + §10.16, the per-kind transplant rule, the
@@ -2689,7 +2688,7 @@ so they cannot survive a write — anything read back from storage was normalize
 by `JSON.stringify` on the way in and is therefore untouched by the fix.
 Verified both directions 2026-08-12. Storage-round-tripped values show zero
 divergence between the current and corrected algorithms. And both repositories
-were scanned: **180,270 lines, zero corruption** — usertrust 96,867 (fleet
+were scanned: **180,270 lines, zero corruption** — usertrust 96,867 (usage
 journals, receipt logs, published chain: zero unparseable lines) and the
 operator's implementation 83,403 (its production audit log, re-canonicalized and re-hashed line by line
 with every `previousHash` independently checked: zero unparseable, zero hash

@@ -264,7 +264,7 @@ describe("the validator does not itself discard what it cannot understand", () =
 	});
 });
 
-describe("findings from the Codex gate on this branch", () => {
+describe("findings from the review gate on this branch", () => {
 	// Each of these was the branch's own defect class reappearing inside the fix.
 
 	it("P1 — an absent path cannot answer `eq: null` for a HARD rule", () => {
@@ -309,7 +309,7 @@ rules:
 	});
 });
 
-describe("round-2 findings from the Codex gate", () => {
+describe("round-2 findings from the review gate", () => {
 	it("P1 — a non-finite threshold is refused; NaN would silence the guard", () => {
 		// `typeof NaN === "number"` and YAML spells it `.nan`, so the rule validated
 		// and then never fired: every comparison against NaN is false, so a hard

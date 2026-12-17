@@ -2,7 +2,7 @@
  * The visitor receipt card — derived from the same claims the verify exhibit
  * already uses. Nothing here is invented for the mockup.
  *
- * Source of the visual: `usertools-stealth/docs/specs/receipt-page/`. Source of
+ * Source of the visual: the receipt-page design spec. Source of
  * the numbers: the chain-committed projection. Token-split lines (Input /
  * Output / Cache) and trade-capital rows are NOT here: ut1 does not carry
  * them, and putting unsigned display breakdowns on the invoice would read as
