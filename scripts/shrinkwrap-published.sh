@@ -54,14 +54,16 @@ attempt() { # attempt <n> <command...>: the command, up to n times, 5 s apart (a
 
 # fetch_one <npm name>: its tarball from the registry, into $work/pack/<name>, within the time that
 # remains of $deadline and at most $PACK_S seconds, with no retry of npm's own. It writes the outcome
-# to $work/pack/<name>/kind: served; notfound (a 404: not served yet); hang (killed at its limit); error
-# (anything else: an integrity or authentication failure is not waited out); late (no time was left).
+# to $work/pack/<name>/kind: served; notfound (a 404, or ETARGET, which is how npm reports a version
+# the registry's metadata does not list yet: not served yet); hang (killed at its limit); error
+# (anything else: an integrity or authentication failure is not waited out); late (no time was left,
+# and nothing was tried before; a kind already written is kept).
 fetch_one() {
 	local dir=$work/pack/$1 left lim rc
 	mkdir -p "$dir"
 	left=$((deadline - SECONDS))
 	if [ "$left" -le 0 ]; then
-		echo late >"$dir/kind"
+		[ -f "$dir/kind" ] || echo late >"$dir/kind"
 		return 1
 	fi
 	lim=$((left < PACK_S ? left : PACK_S))
@@ -73,7 +75,7 @@ fetch_one() {
 	elif [ "$rc" -eq 142 ]; then
 		echo "no answer within ${lim} s" >"$dir/pack.err"
 		echo hang >"$dir/kind"
-	elif /usr/bin/grep -q -E 'E404|404 Not Found|code 404' "$dir/pack.err"; then
+	elif /usr/bin/grep -q -E 'E404|404 Not Found|code 404|ETARGET|No matching version found' "$dir/pack.err"; then
 		echo notfound >"$dir/kind"
 	else
 		echo error >"$dir/kind"
@@ -135,28 +137,44 @@ names=$(bash scripts/release.sh names) || {
 	exit 2
 }
 missing=$names
-deadline=$((SECONDS + LIST_BUDGET_S))
+started=$SECONDS
+deadline=$((started + LIST_BUDGET_S))
+stoppedby=""
 while :; do
 	still=""
-	stop=""
 	for pkg in $missing; do
-		fetch_one "$pkg" && continue
 		still="$still $pkg"
-		[ "$(cat "$work/pack/$pkg/kind")" = error ] && stop=1
+		if [ -n "$stoppedby" ]; then # a failure that is not waited out: the rest of the round is not tried
+			mkdir -p "$work/pack/$pkg"
+			[ -f "$work/pack/$pkg/kind" ] || echo skipped >"$work/pack/$pkg/kind"
+			continue
+		fi
+		if fetch_one "$pkg"; then
+			still=${still% $pkg}
+		elif [ "$(cat "$work/pack/$pkg/kind")" = error ]; then
+			stoppedby=$pkg
+		fi
 	done
 	missing=${still# }
-	[ -z "$missing" ] || [ -n "$stop" ] && break
+	[ -z "$missing" ] || [ -n "$stoppedby" ] && break
 	left=$((deadline - SECONDS))
 	[ "$left" -gt 0 ] || break
 	sleep "$((WAIT_S < left ? WAIT_S : left))"
 done
 if [ -n "$missing" ]; then
+	waited=$((SECONDS - started))
 	for pkg in $missing; do
 		err=$(tail -c 300 "$work/pack/$pkg/pack.err" 2>/dev/null | tr '\n' ' ')
+		if [ -n "$stoppedby" ]; then
+			cut="the wait stopped after ${waited} s, on the failure of $stoppedby"
+		else
+			cut="the ${LIST_BUDGET_S} s wait ran out"
+		fi
 		case $(cat "$work/pack/$pkg/kind") in
 		error) broken "$pkg" "npm pack failed with an error that is not 'not found yet', so it was not waited out: $err" ;;
-		hang) broken "$pkg" "the registry did not answer a request for its tarball within the limit ($err) inside the ${LIST_BUDGET_S} s wait" ;;
-		*) broken "$pkg" "the registry did not serve its tarball within ${LIST_BUDGET_S} s: $err" ;;
+		hang) broken "$pkg" "the registry did not answer a request for its tarball within the limit ($err); $cut" ;;
+		skipped | late) broken "$pkg" "was not tried: $cut" ;;
+		*) broken "$pkg" "the registry did not serve its tarball: $err ($cut)" ;;
 		esac
 	done
 else
