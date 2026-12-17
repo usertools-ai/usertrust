@@ -70,7 +70,8 @@ function trustWithNoKey(): AnchorTrust {
  * vault; two records at one number whose committed content differs, where a repeat that differs only in its time or
  * signature is a benign twin; a number skipped; the first record's `prevAnchorHash` not the genesis value; a record that
  * does not link to the one before it; a tree size that falls as the number rises), plus one check verify makes with the
- * chain in hand and this reading makes without it: two neighbours at the same tree size must hold the same Merkle root.
+ * chain in hand and this reading makes without it: two neighbours at the same tree size must hold the same Merkle root
+ * and the same last hash.
  * What is NOT checked here is any signature, and that each root is a prefix of the next over the chain's events. A
  * consistent mirror has no contradiction. Exported for the test; the reader below adds the file and the cache.
  */
@@ -85,7 +86,11 @@ export function digestCheckpoints(
 	for (let i = 1; i < unique.length; i++) {
 		const prev = unique[i - 1] as AnchorRecord;
 		const r = unique[i] as AnchorRecord;
-		if (prev.treeSize >= 1 && prev.treeSize === r.treeSize && prev.merkleRoot !== r.merkleRoot) {
+		if (
+			prev.treeSize >= 1 &&
+			prev.treeSize === r.treeSize &&
+			(prev.merkleRoot !== r.merkleRoot || prev.lastHash !== r.lastHash)
+		) {
 			contradictions += 1;
 		}
 	}
@@ -95,7 +100,8 @@ export function digestCheckpoints(
 		at: r.timestamp,
 	}));
 	return {
-		vaultId: unique[0]?.vaultId ?? null,
+		// With records of more than one vault there is no id to show: the mirror is contradicted, not named.
+		vaultId: new Set(unique.map((r) => r.vaultId)).size === 1 ? (unique[0]?.vaultId ?? null) : null,
 		count: all.length,
 		first: all[0] ?? null,
 		newest: all[all.length - 1] ?? null,
@@ -147,7 +153,8 @@ export function vaultFactsOf(state: LedgerState, checkpoints: CheckpointDigest):
 	const chain = state.summary.chain;
 	return {
 		events: chain.events,
-		chainValid: chain.valid,
+		// A read the loader gave up on (a log that kept changing under it) is not verified, whatever its last pass held.
+		chainValid: chain.valid && state.verified,
 		firstEventAt: state.positions.length > 0 ? state.positions.tsAt(0) : null,
 		vaultId: checkpoints.vaultId,
 		checkpointCount: checkpoints.count,

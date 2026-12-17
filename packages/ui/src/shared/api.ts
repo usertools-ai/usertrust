@@ -197,11 +197,15 @@ export interface CheckpointFact {
 export interface VaultFacts {
 	/** The chain's event count (`summary.chain.events`). */
 	events: number;
-	/** Whether the last full read of the vault verified its chain (`summary.chain.valid`). */
+	/**
+	 * Whether the last full read of the vault verified its chain: the read succeeded whole and the chain held
+	 * (`LedgerState.verified` and `summary.chain.valid`). A read the loader gave up on, because the log kept changing
+	 * under it, is false, never true.
+	 */
 	chainValid: boolean;
 	/** The first event's recorded time, or null when the vault has no event. */
 	firstEventAt: string | null;
-	/** The vault id the checkpoints name, or null when there is no checkpoint (a vault with none has no id to show). */
+	/** The vault id the checkpoints name, or null when there is no checkpoint or they name more than one vault (no id to show). */
 	vaultId: string | null;
 	/** How many checkpoints the mirror holds. */
 	checkpointCount: number;

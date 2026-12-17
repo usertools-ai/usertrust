@@ -54,6 +54,7 @@ import {
 	ROW_CAP,
 	readAppended,
 	readRemoteSettings,
+	segmentsState,
 } from "./state.js";
 
 /** How often the budget files are polled for a change (`fs.watchFile`: a missing file is watched too). */
@@ -396,7 +397,7 @@ export async function createUiServer(
 	const readCheckpoints = createCheckpointReader(vaultPath);
 	/** The mirror and the log a checkpoint-ahead refresh was last asked for (`/api/vault-facts`); none yet. */
 	let refreshedFor: string | undefined;
-	/** The log as a stat sees it: what changes when events are appended, replaced or rewritten. */
+	/** The live log as a stat sees it: what changes when events are appended, replaced or rewritten. */
 	const logStamp = (): string => {
 		try {
 			const st = statSync(join(vaultPath, "audit", "events.jsonl"), { bigint: true });
@@ -899,7 +900,9 @@ export async function createUiServer(
 				// stays ahead until the mirror or the events change, and asking again would only repeat the check.
 				const ahead = checkpoints.newest?.treeSize ?? 0;
 				if (ahead > state.summary.chain.events) {
-					const key = `${ahead}:${checkpoints.count}:${logStamp()}`;
+					// The rotated segments are part of the change: a checkpoint can be written before the segment that holds
+					// its events arrives, and that arrival is a change the request must see.
+					const key = `${ahead}:${checkpoints.count}:${logStamp()}:${segmentsState(join(vaultPath, "audit")).fingerprint}`;
 					if (key !== refreshedFor) {
 						refreshedFor = key;
 						// A state that saw no live-log bytes (a vault whose events sit in a rotated segment, or that has none

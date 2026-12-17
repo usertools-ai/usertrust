@@ -16,8 +16,9 @@ import {
 } from "usertrust-verify";
 import { afterEach, describe, expect, it } from "vitest";
 import type { UiServer } from "../src/server/server.js";
+import { loadSeam, loadState } from "../src/server/state.js";
 import { __tailTestSeam } from "../src/server/tail.js";
-import { digestCheckpoints } from "../src/server/vault-facts.js";
+import { digestCheckpoints, vaultFactsOf } from "../src/server/vault-facts.js";
 import type { VaultFacts } from "../src/shared/api.js";
 import { MAX_WAVES } from "../src/shared/boot-plan.js";
 import { earnedMedals, mirrorProblem } from "../src/shared/medals.js";
@@ -324,6 +325,14 @@ describe("digestCheckpoints", () => {
 		expect(digest([rec(1, 10), rec(2, 20), rec(3, 20)]).contradictions).toBe(0);
 	});
 
+	it("counts two neighbours at one tree size that differ in their last hash, and names no vault when there are two", () => {
+		expect(
+			digest([rec(1, 10), { ...rec(2, 10), lastHash: "b".repeat(64) }]).contradictions,
+		).toBeGreaterThan(0);
+		expect(digest([rec(1, 10), rec(2, 20, "other")]).vaultId).toBeNull();
+		expect(digest([rec(1, 10), rec(2, 20)]).vaultId).toBe(VAULT_ID);
+	});
+
 	it("counts a first record that does not carry the genesis link", () => {
 		expect(
 			digest([{ ...rec(1, 10), prevAnchorHash: "b".repeat(64) }]).contradictions,
@@ -546,6 +555,44 @@ describe("a checkpoint written after the state was cached", () => {
 		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
 	});
 
+	it("reads a segment that arrives after a request already saw its checkpoint", async () => {
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await start();
+		await seed(3);
+		const audit = join(dir.vaultPath, "audit");
+		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
+		// The events are not in the vault yet: they are held outside it while the checkpoint is written first.
+		const held = join(dir.tempDir, "held.jsonl");
+		renameSync(join(audit, "events.jsonl"), held);
+		renameSync(join(audit, "events.jsonl.meta"), join(dir.tempDir, "held.meta"));
+		const folder = join(audit, "anchors");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${JSON.stringify(
+				linked([
+					{
+						...record(1, 3, "2026-11-03T15:00:00.000Z"),
+						lastHash: hashes[2],
+						merkleRoot: buildMerkleTree(hashes.slice(0, 3)).root,
+					},
+				])[0],
+			)}\n`,
+		);
+		const url = `http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`;
+		// A request in between: the checkpoint covers events the server cannot find, and says so.
+		const between = (await (await fetch(url)).json()) as VaultFacts;
+		expect(between.events).toBe(0);
+		expect(mirrorProblem(between)).not.toBeNull();
+		// Then the rotated segment arrives, and nothing else changes: the next request sees it.
+		renameSync(held, join(audit, "events.0001.jsonl"));
+		const after = (await (await fetch(url)).json()) as VaultFacts;
+		expect(after.events).toBe(3);
+		expect(mirrorProblem(after)).toBeNull();
+		expect(earnedMedals(after).map((x) => x.id)).toContain("anchored");
+	});
+
 	it("does not extend the old state onto a replaced audit directory that keeps the live log", async () => {
 		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
 		__tailTestSeam.backstopMs = 3_600_000;
@@ -647,5 +694,45 @@ describe("a checkpoint written after the state was cached", () => {
 		expect(body.events).toBe(3);
 		expect(mirrorProblem(body)).toBeNull();
 		expect(earnedMedals(body).map((x) => x.id)).toContain("anchored");
+	});
+});
+
+describe("a read the loader gave up on", () => {
+	const vault = useVaultServer();
+	const { seed, dir } = vault;
+	afterEach(() => {
+		loadSeam.afterDescriptor = undefined;
+	});
+
+	it("is not a verified chain: neither Chained nor Anchored is awarded on it", async () => {
+		await seed(3);
+		const mirror = digestCheckpoints(
+			linked([record(1, 2, "2026-11-03T15:00:00.000Z")]) as unknown as AnchorRecord[],
+			0,
+		);
+		// Control: an ordinary load is verified and earns both.
+		const ordinary = loadState(dir.vaultPath);
+		expect(ordinary.verified).toBe(true);
+		expect(earnedMedals(vaultFactsOf(ordinary, mirror)).map((m) => m.id)).toEqual([
+			"chained",
+			"anchored",
+		]);
+		// The log changes under every pass of the load, so every pass is inconsistent and the retries run out.
+		const log = join(dir.vaultPath, "audit", "events.jsonl");
+		let pass = 0;
+		loadSeam.afterDescriptor = () => {
+			pass += 1;
+			utimesSync(
+				log,
+				new Date(1_700_000_000_000 + pass * 1000),
+				new Date(1_700_000_000_000 + pass * 1000),
+			);
+		};
+		const gaveUp = loadState(dir.vaultPath);
+		expect(gaveUp.verified).toBe(false);
+		expect(gaveUp.loadSucceeded).toBe(false);
+		const facts = vaultFactsOf(gaveUp, mirror);
+		expect(facts.chainValid).toBe(false);
+		expect(earnedMedals(facts)).toEqual([]);
 	});
 });
