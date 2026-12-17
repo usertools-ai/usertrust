@@ -1,9 +1,9 @@
 # Receipt Resolver API — v0.3 (normative companion; adopted authority: receipt-spec v0.10)
 
-> **usertrust 5.5.0 and Rekor.** The `anchorEvidence.rekor` member and the `verified_anchored` rung below are reserved
+> **usertrust 6.0.0 and Rekor.** The `anchorEvidence.rekor` member and the `verified_anchored` rung below are reserved
 > for an external transparency anchor provided as a service. usertrust's open-source package never sets the member (a
 > test enforces it), and a receipt without it is not degraded. Its Rekor sink, Rekor verifier and `RekorReceipt` code,
-> and the `--sink-rekor`, `--rekor-receipts` and `--rekor-pubkey` options, were removed in 5.5.0.
+> and the `--sink-rekor`, `--rekor-receipts` and `--rekor-pubkey` options, were removed in 6.0.0.
 
 Status: **v0.3 (2026-10-05) — CLUSTER receipts.** The receipt spec's v0.10
 makes cluster receipts (§15) the only kind issued. The session kind is
@@ -852,10 +852,11 @@ shape). Four tiers, and a consumer must not blur them:
   //                                      // ── UNSIGNED, OPTIONAL. A CONTAINER, not a
   //                                      // single-format union: the Rekor evidence is the
   //                                      // `rekor` MEMBER, with an optional `s3ObjectLock`
-  //                                      // sibling. `rekor` = the repo's existing
-  //                                      // RekorReceipt shape (stored bytes + artifact hash
-  //                                      // + log inclusion proof + signed log checkpoint +
-  //                                      // pinned log key). ONLY `rekor` can move the
+  //                                      // sibling. `rekor` = a transparency-log receipt
+  //                                      // (stored bytes + artifact hash + log inclusion
+  //                                      // proof + signed log checkpoint + pinned log key;
+  //                                      // the open-source package no longer carries code
+  //                                      // for it). ONLY `rekor` can move the
   //                                      // ladder: S3 Object Lock evidence is
   //                                      // OPERATOR-ASSERTED configuration probing
   //                                      // (anchor-doctor output), labeled as such, and can
@@ -1539,8 +1540,7 @@ Design intents behind the shape:
   get float representation, and deriving from ASSESSED is what lets a
   `usagePosture: "provider"` receipt make its claim honestly.
 - **Amount fidelity — the claim, scoped honestly (§10.5a; validated
-  2026-08-08 against the SDK's cache-tier pricing work, `usertrust` repo
-  `docs/superpowers/plans/2026-08-08-cache-tier-pricing.md`).** The draft's
+  2026-08-08 against the SDK's cache-tier pricing work).** The draft's
   unconditional *"public amounts must never UNDERSTATE what the work cost"* is
   RETIRED AS WRITTEN. The honest form is scoped:
 
