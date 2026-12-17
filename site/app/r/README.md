@@ -14,7 +14,9 @@ check-it-yourself surfaces, not a second receipt.
 
 Normative specs: `docs/specs/receipt-spec.md` (v0.10) and
 `docs/specs/receipt-resolver-api.md`. Authority order above this README:
-receipt-spec > resolver API spec > this file.
+receipt-spec > resolver API spec > this file. The lib comments cite a
+verify-page design spec that is not in this repository; where it and the two
+specs above differ, the two specs above win.
 
 ## Status: ships DARK
 

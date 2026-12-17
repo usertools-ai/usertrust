@@ -22,7 +22,7 @@ npx usertrust demo
 npx usertrust demo --json
 ```
 
-It runs in a temporary vault, never your project's, with `dryRun` (no ledger) and a pretend client that has the shape of an Anthropic client and answers from memory. It makes three governed calls, then one the PII rule refuses and one the budget refuses, checks the chain it wrote with the same verifier `usertrust verify` runs, and names the command that opens the vault in the visual ledger. Every line it prints starts with `demo: no AI was called, no money was spent`.
+It runs in a temporary vault, never your project's, with `dryRun` (no ledger) and a pretend client that has the shape of an Anthropic client and answers from memory. It makes three governed calls, then one the PII rule refuses and one the budget refuses, checks the chain it wrote with the same verifier `usertrust verify` runs, and names the command that opens the vault in the visual ledger. Without `--json`, every line it prints starts with `demo: no AI was called, no money was spent`.
 
 `demo` takes no path and no options besides `--json`. Exit codes: 0 when it went as expected; 1 when it could not run or the result was not what it expects; 2 for a stray argument.
 
@@ -178,8 +178,8 @@ npx usertrust policy validate [path]         # check the policy file loads and w
 npx usertrust export --markdown <dir>        # write receipts as markdown (Obsidian-ready)
 npx usertrust anchor <init|pubkey|now|status|export|export-bundle|doctor|rotate|resume>
                                              # external audit anchoring; sinks: --sink-file, --sink-url, --sink-s3
-npx usertrust anchor pubkey > pinned-root.pem  # print the vault's genesis public key (PEM), to pin out-of-band
-npx usertrust anchor now --scheduled         # the form a timer runs; the result is recorded for `anchor status`
+npx usertrust anchor pubkey > vault-key.pem    # print the key this vault holds (PEM), to compare with your own copy; never pin from it
+npx usertrust anchor now --scheduled --sink-file <path>  # the form a timer runs; without a sink flag nothing leaves the vault
 npx usertrust pricing                        # show the rate configuration in effect
 npx usertrust budget --cost-center <name> --allocated <int> [--parent <id>] [--period-start <iso>] [--period-end <iso>]
                                              # one cost center's balance and runway

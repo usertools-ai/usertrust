@@ -29,7 +29,7 @@ npx usertrust-verify .usertrust --tx tx_m4k7z_a1b2c3
 
 Reads every audit segment, verifies the chain, finds the event whose `data.transferId` matches (a `settlement_unrecoverable` record is matched by the SHA-256 of the id) and prints a receipt with the transfer's status. An empty id matches nothing.
 
-The receipt also prints the metering behind the charge, so it can be rebuilt by hand: the four token counts (tokens in, tokens out, cache read, cache write, with the 1-hour part of a cache write on its own row), the rates per 1,000 tokens that priced them, the pricing table version and the usage source. Every value is read from the settled event in the chain, never recomputed and never looked up in a live table. A field the event does not carry prints `not in receipt`; a value of the wrong type prints `invalid`.
+The receipt also prints the metering behind the charge, so the metered cost can be rebuilt by hand (a charge capped at its hold is lower than the metered cost): the four token counts (tokens in, tokens out, cache read, cache write, with the 1-hour part of a cache write on its own row), the rates per 1,000 tokens that priced them, the pricing table version and the usage source. Every value is read from the settled event in the chain, never recomputed and never looked up in a live table. A field the event does not carry prints `not in receipt`; a value of the wrong type prints `invalid`.
 
 The receipt's verdict line reads `* VERIFIED *` only when its Merkle row is `INCLUSION VERIFIED`, which needs an anchor that covers the transaction and a pinned key. A chain that checks out without one reads `CHAIN INTACT, NOT ANCHORED`.
 

@@ -9,7 +9,7 @@ description: Install usertrust and make your first governed LLM call in 2 minute
 npx usertrust demo
 ```
 
-No provider key, no network and no money: `demo` runs in a temporary vault with a pretend client. It makes three governed calls, then one the PII rule refuses and one the budget refuses, checks the chain it wrote and tells you how to open it in the visual ledger. Every line it prints starts with `demo: no AI was called, no money was spent`.
+No provider key, no network and no money: `demo` runs in a temporary vault with a pretend client. It makes three governed calls, then one the PII rule refuses and one the budget refuses, checks the chain it wrote and tells you how to open it in the visual ledger. Without `--json`, every line it prints starts with `demo: no AI was called, no money was spent`.
 
 ## Install
 
@@ -114,7 +114,7 @@ console.log(formatReceipt(receipt));
 
 ```txt
 $0.0342 (342 usertokens)
-claude-fable-5 via anthropic
+gpt-5.6-sol via openai
 held, then charged 342 usertokens; 49,658 usertokens ($4.9658) left in the session budget
 sealed a1b2c3d4e5f6... in the audit chain at .usertrust/audit
 receipt tx_m5xunpc0_a1b2c3d4, 2026-11-02T09:14:07.000Z
@@ -210,7 +210,7 @@ Last event: 2026-08-08T00:31:12.107Z
 All hashes: valid (9/9)
 ```
 
-To see one transaction's receipt and the metering behind its charge, run `npx usertrust-verify .usertrust --tx <transferId>`. To look at the whole vault, run `npx usertrust ui`.
+To see one transaction's receipt and the metering behind its charge, run `npx usertrust-verify .usertrust --tx <transferId>`. To look at the whole vault, run `npx usertrust-ui`.
 
 ## Next Steps
 

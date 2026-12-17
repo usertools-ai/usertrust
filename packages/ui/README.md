@@ -44,7 +44,7 @@ If `usertrust` (the core CLI) is installed alongside, `usertrust ui` launches th
 
 Open the dashboard with `#at=N` in the address to see the vault as it was recorded at record `N`: the header, the list and the figures follow that point, and Back returns to live. The point is kept in the address, so a link opens the same point.
 
-The page reads it from `GET /api/at`, which takes exactly one of `?pos=N` (a whole number; past the last record it answers the last one, with `clamped: true`) or `?t=<ISO-8601 time with Z or an offset>` (the last position whose records are all at or before that time; send a `+` as `%2B`). Giving both or neither is a 400, a `pos` that is not a whole number or a `t` that is not a time is a 400, and a `t` before the first record, or any `pos` in an empty vault, is a 404. `GET /api/totals` answers each category's spend and calls over every record of the vault. Both are read-only `GET`s, answered only on the loopback host names described below.
+The page reads it from `GET /api/at`, which takes exactly one of `?pos=N` (a whole number; past the last record it answers the last one, with `clamped: true`) or `?t=<ISO-8601 time with Z or an offset>` (the last position whose records are all at or before that time; send a `+` as `%2B`). Giving both or neither is a 400, a `pos` that is not a whole number or a `t` that is not a time is a 400, and a `t` before the first record, or any `pos` in an empty vault, is a 404. `GET /api/totals` answers each category's spend and calls over every record of the vault, with the top 100 keys per dimension and a `more` count for the rest. Both are read-only `GET`s, answered only on the loopback host names described below.
 
 ## Security model
 

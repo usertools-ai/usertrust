@@ -30,9 +30,7 @@ node --env-file=.usertrust/.env app.mjs
 
 or `export ANTHROPIC_API_KEY=...` yourself first.
 
-To see usertrust work with no key, no network and no money, run `npx usertrust demo`. It runs in a temporary vault, never yours, with a pretend client: it makes three governed calls, then one the PII rule refuses and one the budget refuses, and checks the chain it wrote. Every line starts with `demo: no AI was called, no money was spent`.
-
-That's it. One function wraps any supported LLM client. Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time)).
+To see usertrust work with no key, no network and no money, run `npx usertrust demo`. It runs in a temporary vault, never yours, with a pretend client: it makes three governed calls, then one the PII rule refuses and one the budget refuses, and checks the chain it wrote. Without `--json`, every line starts with `demo: no AI was called, no money was spent`.
 
 That's it. One function wraps any supported LLM client. Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time)).
 
@@ -166,7 +164,7 @@ console.log(formatReceipt(receipt));
 
 ```
 $0.0142 (142 usertokens)
-claude-fable-5 via anthropic
+gpt-5.6-sol via openai
 held, then charged 142 usertokens; 49,858 usertokens ($4.9858) left in the session budget
 sealed a3f8c1d92b4e... in the audit chain at .usertrust/audit
 receipt tx_m4k7r2_a1b2c3, 2026-03-16T12:00:00.000Z
@@ -338,7 +336,7 @@ Try it first with `dryRun: true`, as in the example at the top. For full mode, r
 
 ### Running TigerBeetle
 
-Full mode needs a TigerBeetle replica at `127.0.0.1:3001`, the default address. Run the TigerBeetle release that matches the ledger client your install resolved. usertrust depends on `tigerbeetle-node` `^0.17.9`, so a later install can resolve a newer 0.17.x client, and a replica evicts a client whose release it does not support (`client_release_too_high` for a client newer than the replica). `npm ls tigerbeetle-node` in your project shows the client's version (0.17.9 when this was written); set `TB_VERSION` below to it. These commands were run on Linux on arm64 with the 0.17.9 `tigerbeetle-aarch64-linux.zip` asset; for another platform, take the asset for your platform from the [release with that version](https://github.com/tigerbeetle/tigerbeetle/releases).
+Full mode needs a TigerBeetle replica at `127.0.0.1:3001`, the default address. Run the TigerBeetle release that matches the ledger client your install resolved. usertrust depends on `tigerbeetle-node` exactly `0.17.9`, and a replica evicts a client whose release it does not support (`client_release_too_high` for a client newer than the replica). `npm ls tigerbeetle-node` in your project shows the client's version (0.17.9 when this was written); set `TB_VERSION` below to it. These commands were run on Linux on arm64 with the 0.17.9 `tigerbeetle-aarch64-linux.zip` asset; for another platform, take the asset for your platform from the [release with that version](https://github.com/tigerbeetle/tigerbeetle/releases).
 
 ```bash
 TB_VERSION=0.17.9   # the tigerbeetle-node version `npm ls tigerbeetle-node` shows
@@ -384,15 +382,15 @@ The verify package has zero runtime dependencies. It reads JSONL, recomputes SHA
 
 `usertrust-verify` takes the path to the `.usertrust` directory; `usertrust verify` takes the project root that contains it. Giving `usertrust-verify` the project root reports a missing audit directory, not a tampered chain.
 
-`usertrust-verify .usertrust --tx <id>` prints one transaction's receipt, including the metering behind its charge: the four token counts (with the 1-hour part of a cache write), the rates per 1,000 tokens that priced them, the pricing table version and the usage source, so you can rebuild the charge by hand. Every value is read from the settled event in the chain; a field the receipt does not carry prints `not in receipt`. Its verdict reads `* VERIFIED *` only when the Merkle row is `INCLUSION VERIFIED` (an anchor covers the transaction and a key is pinned); a chain that merely checks out reads `CHAIN INTACT, NOT ANCHORED`.
+`usertrust-verify .usertrust --tx <id>` prints one transaction's receipt, including the metering behind its charge: the four token counts (with the 1-hour part of a cache write), the rates per 1,000 tokens that priced them, the pricing table version and the usage source, so you can rebuild the metered cost by hand (a charge capped at its hold is lower than that). Every value is read from the settled event in the chain; a field the receipt does not carry prints `not in receipt`. Its verdict reads `* VERIFIED *` only when the Merkle row is `INCLUSION VERIFIED` (an anchor covers the transaction and a key is pinned); a chain that merely checks out reads `CHAIN INTACT, NOT ANCHORED`.
 
 **Known issue, present in current releases (first documented in 4.1.0):** an audit log whose newest events were removed can read as verified. Without anchors the chain is checked only against itself, so a vault whose newest events were cut, and whose `.meta` file was deleted or rewritten to match, passes `usertrust verify` and `usertrust-verify` (exit 0, `UNANCHORED`). If the `.meta` file is left alone, the cut is reported only until the next governed call from a freshly started process; after that, verification passes over the shortened chain. To detect a removal, enable anchoring and run with `--anchors <file>` and `--pubkey <pem>`: a rollback below an anchor then fails with `ANCHOR_MISMATCH`. Without `--pubkey` the anchors are not checked, and the vault still passes as `ANCHOR_UNVERIFIABLE`. `usertrust verify --receipts <file>` also fails (exit 1, `INCOMPLETE`) when a receipt you kept names an event the log no longer holds. An anchor catches the deletion of the records it covers (those up to the tree size it recorded); records appended after the last anchor are still unanchored. Emptying `events.jsonl` while its `.meta` sidecar remains is not silent: the next append continues from the sidecar's hash and verification reports the gap. Enable [external anchoring](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) if the chain is your evidence. See `LIMITATIONS.md` section 8.
 
 With [external anchoring](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) enabled, verification goes further: the auditor fetches signed checkpoints from an append-only store the operator cannot rewrite and pins the public key out-of-band — so even a fully re-hashed rewrite of the events an anchor covers fails:
 
 ```bash
-usertrust anchor init                                     # once: mint identity, pin the key
-usertrust anchor pubkey > pinned-root.pem                 # the key to pin, any time later
+usertrust anchor init                                     # once: mint identity; record the key somewhere other than the vault
+usertrust anchor pubkey > vault-key.pem                  # the key THIS vault holds: compare it with your own copy, never pin from it
 usertrust anchor now --sink-file /mnt/worm/anchors.jsonl  # from cron or CI
 
 # or publish straight to S3, after checking the store really refuses deletes

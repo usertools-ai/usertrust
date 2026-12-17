@@ -370,7 +370,7 @@ const token = (v: unknown, re: RegExp): string | undefined =>
 
 /**
  * The token counts, the applied rates and the pricing table version a settled call carries, as label/value rows, so a
- * charge can be rebuilt by hand: `Spend = max(1, ceil(sum(tokens x rate / 1000)))` over the input, output, cache-read
+ * metered cost can be rebuilt by hand (a charge capped at its hold is lower): `Spend = max(1, ceil(sum(tokens x rate / 1000)))` over the input, output, cache-read
  * and cache-write terms (the 1-hour part of the write at its own rate, the rest at the write rate).
  *
  * EVERY value is read from the event and from nowhere else. A field the receipt does not carry prints

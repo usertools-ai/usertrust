@@ -6,7 +6,7 @@
  *
  * Every attack asserts the exact FAIL state + reason code. Fixtures are built
  * by the real writer + emitter, then mutated. The rows are numbered in the
- * order of the attack table; the behaviour they pin is described in
+ * order they appear below; the behaviour they pin is described in
  * docs/anchoring.md.
  */
 

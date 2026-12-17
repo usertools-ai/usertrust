@@ -19,7 +19,8 @@ Tamper-**evident**, not tamper-proof: detection produces a hard FAIL verdict, no
 # 1. Mint the vault's anchor identity (Ed25519 key — stored OUTSIDE the vault)
 usertrust anchor init
 # → prints the public key PEM + keyId. PIN THESE OUT-OF-BAND (see "Key ceremony").
-#   `usertrust anchor pubkey` prints the PEM again any time; `init --json` returns it as `publicKeyPem`.
+#   `init --json` returns it as `publicKeyPem`. `usertrust anchor pubkey` prints the key this vault holds, which is
+#   not a source of trust (see below).
 
 # 2. Anchor the current chain head to your append-only store
 usertrust anchor now --sink-file /mnt/worm/anchors.jsonl
@@ -31,7 +32,7 @@ aws s3 cp s3://audit-anchors/vault-a/anchors.jsonl - \
 
 Run `usertrust anchor now` from cron/CI (it exits non-zero if the record was not delivered). From a
 timer, use `usertrust anchor now --scheduled`: nothing to anchor, or another run holding the lock,
-exits 0; a real failure exits 1 and is recorded in `audit/anchors/last-run.json`, which
+exits 0 (add a sink flag, or nothing leaves the vault); a real failure exits 1 and is recorded in `audit/anchors/last-run.json`, which
 `usertrust anchor status` prints. Nothing in the CLI or `init` installs a timer yet; the SDK's
 `createAnchorEmitter(...).start()` runs a scheduler inside your own process. Defaults for that scheduler: an anchor every **1000 events** or **60
 seconds**, whichever comes first — the gap to the live head (the *unanchored tail*) is protected
@@ -172,7 +173,7 @@ can't suppress it. One rule:
 That is a two-line CloudWatch metric filter on `PutObject` events, or a scheduled SIEM search on
 the ingest index. Writer-side, `usertrust anchor status` reports the unanchored tail, the outbox
 depth, the result of the last `anchor now --scheduled` run and any mirror parse errors; an emitter you start in your own process also reports a `degraded` flag and `lastEmitError` from its `status()`.
-`usertrust anchor pubkey` prints the vault's genesis public key as PEM, for pinning with `--pubkey`.
+`usertrust anchor pubkey` prints the genesis public key this vault holds, as PEM. It is useful when you record the key at setup, or to compare it with a copy kept elsewhere. It is never the source of trust during an audit: a vault under audit can print whatever its host wants, so the key you pin with `--pubkey` must come from a record kept outside that vault.
 
 ## Auditor bundles
 

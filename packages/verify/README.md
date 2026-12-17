@@ -69,7 +69,7 @@ usertrust-verify .usertrust --tx tx_m4k7p2_a1b2c3
 
 The receipt's verdict line reads `* VERIFIED *` only when its Merkle row is `INCLUSION VERIFIED`, which needs an anchor that covers the transaction and a pinned key. A chain that checks out without one reads `CHAIN INTACT, NOT ANCHORED`.
 
-The receipt also prints the metering behind the charge, so it can be rebuilt by hand: the four token counts (Tokens in, Tokens out, Cache read, Cache write, with the 1-hour part of a cache write on its own row), the rates per 1,000 tokens that priced them, the pricing table version and the usage source. Every value is read from the settled event in the chain, never recomputed and never looked up in a live table, because a receipt is a frozen format. A field the event does not carry prints `not in receipt`, and a value of the wrong type prints `invalid` and is not echoed.
+The receipt also prints the metering behind the charge, so the metered cost can be rebuilt by hand (a charge capped at its hold is lower than the metered cost): the four token counts (Tokens in, Tokens out, Cache read, Cache write, with the 1-hour part of a cache write on its own row), the rates per 1,000 tokens that priced them, the pricing table version and the usage source. Every value is read from the settled event in the chain, never recomputed and never looked up in a live table, because a receipt is a frozen format. A field the event does not carry prints `not in receipt`, and a value of the wrong type prints `invalid` and is not echoed.
 
 ## Programmatic API
 

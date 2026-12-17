@@ -561,8 +561,8 @@ describe("estimateCost with customRates", () => {
 //
 // Every rate below was re-derived from the provider's published pricing page on
 // 2026-08-08 and converted at 1 usertoken = $0.0001 (so $/MTok x 10 = per-1k
-// usertokens). Sources, retrieved values, and the per-entry provenance notes are
-// in the task report (.superpowers/sdd/2026-08-08-cache-tier-pricing/task-1-report.md).
+// usertokens). The sources and retrieval dates are in the comments below and in the
+// pricing table's own comments.
 //
 // The three frontier entries (claude-fable-5, gpt-5.6-sol, kimi-k3) were added on
 // 2026-08-09 from the same kind of primary source — the vendors' own published
