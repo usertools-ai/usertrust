@@ -1,6 +1,6 @@
 ---
 title: CLI Reference
-description: Command reference for the usertrust CLI — the six everyday commands in full (init, inspect, health, verify, snapshot, tb) and the eleven others it registers.
+description: Command reference for the usertrust CLI — the seven everyday commands in full (demo, init, inspect, health, verify, snapshot, tb) and the eleven others it registers.
 ---
 
 All CLI commands are available via `npx usertrust`.
@@ -12,6 +12,19 @@ npm install usertrust
 ```
 
 The CLI is available as `npx usertrust`.
+
+## usertrust demo
+
+See usertrust work with no provider key, no network and no money:
+
+```bash
+npx usertrust demo
+npx usertrust demo --json
+```
+
+It runs in a temporary vault, never your project's, with `dryRun` (no ledger) and a pretend client that has the shape of an Anthropic client and answers from memory. It makes three governed calls, then one the PII rule refuses and one the budget refuses, checks the chain it wrote with the same verifier `usertrust verify` runs, and names the command that opens the vault in the visual ledger. Every line it prints starts with `demo: no AI was called, no money was spent`.
+
+`demo` takes no path and no options besides `--json`. Exit codes: 0 when it went as expected; 1 when it could not run or the result was not what it expects; 2 for a stray argument.
 
 ## usertrust init
 
@@ -158,13 +171,15 @@ npx usertrust completions fish > ~/.config/fish/completions/usertrust.fish
 
 ## Other commands
 
-The CLI registers seventeen commands. The ten not covered above:
+The CLI registers eighteen commands. The ten not covered above:
 
 ```bash
 npx usertrust policy validate [path]         # check the policy file loads and would enforce; exit 2 on bad arguments
 npx usertrust export --markdown <dir>        # write receipts as markdown (Obsidian-ready)
-npx usertrust anchor <init|now|status|export|export-bundle|doctor|rotate|resume>
+npx usertrust anchor <init|pubkey|now|status|export|export-bundle|doctor|rotate|resume>
                                              # external audit anchoring; sinks: --sink-file, --sink-url, --sink-s3
+npx usertrust anchor pubkey > pinned-root.pem  # print the vault's genesis public key (PEM), to pin out-of-band
+npx usertrust anchor now --scheduled         # the form a timer runs; the result is recorded for `anchor status`
 npx usertrust pricing                        # show the rate configuration in effect
 npx usertrust budget --cost-center <name> --allocated <int> [--parent <id>] [--period-start <iso>] [--period-end <iso>]
                                              # one cost center's balance and runway
@@ -183,7 +198,7 @@ Flags and exit codes:
 |---------|-------|-----------|
 | `policy validate [path]` | `--json`; with no path it reads the file named by `policies` in the config | 0 valid (or no policy file and no path given); 1 invalid rules, a missing explicit file or an unreadable config; 2 bad arguments |
 | `export --markdown <dir>` | `--markdown` is required; `--json` | 0 written; 1 no vault, no directory given or a failure (the output also reports whether the chain verified) |
-| `anchor <action>` | `init` and `rotate` take `--key-file <path>`; `now` and `doctor` take the sink flags `--sink-file <path>`, `--sink-url <url>` and `--sink-s3 bucket=B,region=R[,prefix=P][,endpoint=E]`; `export` and `export-bundle` take `--since <anchorSeq>`; `resume` takes `--latest <record\|->` | 0 done; 1 on a failure or an unknown action |
+| `anchor <action>` | `init` takes `--key-file <path>`; `pubkey` and `status` take no option besides `--json`; `now` takes the sink flags `--sink-file <path>`, `--sink-url <url>` and `--sink-s3 bucket=B,region=R[,prefix=P][,endpoint=E]`, plus `--key-file <path>`, `--publish-retries <n>` and the switch `--scheduled`; `doctor` takes the sink flags; `rotate` takes `--key-file <path>`, `--publish-retries <n>` and the sink flags; `export` and `export-bundle` take `--since <anchorSeq>`; `resume` takes `--latest <record\|->` | 0 done; 1 on a failure or an unknown action; 2 on an option the action does not read (it is refused, not ignored, so a dropped sink flag cannot run the action with fewer sinks; the removed `--sink-rekor` is one such option) |
 | `pricing` | `--json` | 0 |
 | `budget` | `--cost-center <name>` and `--allocated <int>` are required; `--parent <id>` (else `$USERTRUST_USER_ID`, else `local`), `--period-start <iso>`, `--period-end <iso>`. Connects to TigerBeetle at `tigerbeetle.addresses` | 0 printed; 1 on missing or invalid flags, no vault or a ledger failure |
 | `secret <sub>` | `add <name> <value>`, `rm <name>`, `ls`, `get <name>`, `rotate <name> <value>` | 0, except 1 when the command or the vault cleanup after it fails |

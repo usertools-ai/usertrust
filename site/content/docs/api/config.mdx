@@ -313,6 +313,8 @@ Read by the local dashboard, `usertrust-ui`, and ignored by the SDK: `TrustConfi
 }
 ```
 
+The dashboard keeps its own settings (a monthly plan, for example) outside the project and its vault, in a private workspace for each project; see the [usertrust-ui README](https://github.com/usertools-ai/usertrust/blob/master/packages/ui/README.md#settings).
+
 ## Environment Variables
 
 | Variable | Effect |
@@ -321,4 +323,5 @@ Read by the local dashboard, `usertrust-ui`, and ignored by the SDK: `TrustConfi
 | `USERTRUST_VAULT_KEY` | Master key for the credential vault; `createVaultStore()` throws `VaultKeyMissingError` when it is unset. The variable name is configurable via `vault.masterKeyEnv` |
 | `USERTRUST_ANCHOR_KEY` | Ed25519 private key for anchor checkpoints: a PEM string, or a path to a PEM file. Falls back to `--key-file`, then the vault's default key path |
 | `USERTRUST_USER_ID` | Parent wallet id for `usertrust budget` when `--parent` is not given (default `local`) |
+| `USERTRUST_WORKSPACE_DIR` | Read by `usertrust-ui` only: the directory under which the dashboard keeps its per-project settings (default `~/.usertrust/workspace`). It must be an absolute path; a relative one is refused and the dashboard's settings are off |
 | `.usertrust/.env` | Not a variable but a file: `loadConfig()` loads its `KEY=VALUE` lines into `process.env` without overwriting variables already set |
