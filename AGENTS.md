@@ -1181,8 +1181,9 @@ A writer that already holds a lock verifies it with one read per append, so an a
 temp file.
 
 **Staleness is judged on one kernel, failing toward live.** `tryCleanStaleLock` judges another
-process's lock. The lock records `bootId` (Linux `/proc/sys/kernel/random/boot_id`) and `pidNs`
-(`/proc/self/ns/pid`) where they can be read. In order:
+process's lock. The lock records `bootId` (Linux `/proc/sys/kernel/random/boot_id`; macOS
+`kern.bootsessionuuid`, one `sysctl` call per process, lower-cased, never an uptime or boot-time
+estimate) and `pidNs` (`/proc/self/ns/pid`) where they can be read. In order:
 1. The same PID in the same namespace (or a lock that names none) is a crashed earlier instance of
    this PID, and is reclaimed.
 2. A lock from another namespace, or one whose namespace cannot be compared, is HELD, whatever its

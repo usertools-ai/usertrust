@@ -14,6 +14,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * `/proc/sys/kernel/random/boot_id` and of the `/proc/self/ns/pid` link answer what a test says
  * (a value, or a thrown error), and are counted. Everything else passes through. The module caches
  * an identity once read, so every test imports a FRESH copy of it.
+ *
+ * macOS has no `/proc`: its boot identity is `kern.bootsessionuuid`, read through one `sysctl` call.
+ * `node:child_process` is mocked the same way, so that call answers what a test says on any host (by
+ * default it FAILS, so the cases above mean the same on a Mac as on Linux) and is counted; the
+ * platform is set per test where the macOS path is the one under test.
  */
 const BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id";
 const PID_NS_PATH = "/proc/self/ns/pid";
@@ -23,7 +28,28 @@ const proc = vi.hoisted(() => ({
 	pidNs: { value: "" } as { value: string } | { error: string },
 	bootIdReads: 0,
 	pidNsReads: 0,
+	sysctl: { error: "ENOENT" } as { value: string } | { error: string },
+	sysctlCalls: [] as Array<{ file: string; args: readonly string[]; options: unknown }>,
 }));
+const REAL_PLATFORM = process.platform;
+function setPlatform(platform: NodeJS.Platform): void {
+	Object.defineProperty(process, "platform", { value: platform, configurable: true });
+}
+vi.mock("node:child_process", async (importOriginal) => {
+	const cp = await importOriginal<typeof import("node:child_process")>();
+	const execFileSync = ((file: string, args: readonly string[], options: unknown) => {
+		if (file !== "/usr/sbin/sysctl") {
+			return (cp.execFileSync as (...a: unknown[]) => unknown)(file, args, options);
+		}
+		proc.sysctlCalls.push({ file, args, options });
+		const a = proc.sysctl;
+		if ("error" in a) {
+			throw Object.assign(new Error(`${a.error}: injected, '${file}'`), { code: a.error });
+		}
+		return a.value;
+	}) as typeof cp.execFileSync;
+	return { ...cp, execFileSync, default: { ...cp, execFileSync } };
+});
 vi.mock("node:fs", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs")>();
 	const answer = (a: Answer, path: string): string => {
@@ -71,6 +97,9 @@ afterEach(() => {
 	proc.pidNs = { value: THIS_NS };
 	proc.bootIdReads = 0;
 	proc.pidNsReads = 0;
+	proc.sysctl = { error: "ENOENT" };
+	proc.sysctlCalls = [];
+	setPlatform(REAL_PLATFORM);
 });
 proc.bootId = { value: `${THIS_BOOT}\n` };
 proc.pidNs = { value: THIS_NS };
@@ -394,5 +423,155 @@ describe("a lock file's fields never reach a message raw — a pid is printed on
 		expect(message, "control: the message is this path's").toContain(marker[path]);
 		expect(message).toContain(`PID ${VALID}`);
 		expect(controlsIn(message)).toEqual([]);
+	});
+});
+
+/**
+ * macOS: no `/proc`, no PID namespace, and a boot identity that only `sysctl kern.bootsessionuuid`
+ * has. Before it was read, a lock left by a dead writer whose PID a live, unrelated process now
+ * carried after an unclean reboot was HELD for ever: the PID probe says "alive", and nothing else
+ * could say it was written before this boot.
+ */
+describe("macOS: kern.bootsessionuuid is the boot id", () => {
+	const SESSION_A = "9A3AD2B9-1875-4563-9290-389A79A4A795"; // as sysctl prints it: upper-case
+	const SESSION_A_LOWER = SESSION_A.toLowerCase();
+	const SESSION_B = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9";
+	const SESSION_B_LOWER = SESSION_B.toLowerCase();
+
+	/** A Mac: `/proc` and the namespace link do not exist, and `sysctl` answers `answer`. */
+	function onMac(answer: Answer): void {
+		setPlatform("darwin");
+		proc.bootId = { error: "ENOENT" };
+		proc.pidNs = { error: "ENOENT" };
+		proc.sysctl = answer;
+	}
+
+	it("records the boot session, lower-cased, and asks sysctl once, by absolute path, with no shell", async () => {
+		onMac({ value: `${SESSION_A}\n` });
+		const chain = await freshChain();
+		const v = vault();
+		expect(acquire(chain, v).taken).toBe(true);
+		expect(readLock(v).bootId).toBe(SESSION_A_LOWER);
+		expect(proc.sysctlCalls).toHaveLength(1);
+		const [call] = proc.sysctlCalls;
+		expect(call?.file).toBe("/usr/sbin/sysctl");
+		expect(call?.args).toEqual(["-n", "kern.bootsessionuuid"]);
+		expect(call?.options).toMatchObject({ timeout: 1000, env: {} });
+		expect(call?.options).not.toHaveProperty("shell");
+	});
+
+	it("REBOOT: a lock the previous boot's writer wrote, whose PID a live process now carries, is reclaimed", async () => {
+		// Boot A: a real writer writes its lock. The machine then reboots without the writer releasing
+		// it, and an unrelated live process (this test's parent) comes to carry its PID.
+		onMac({ value: SESSION_A });
+		const v = vault();
+		const before = await freshChain();
+		const writer = before.createAuditWriter(v, { lockAtCreate: true });
+		const written = readLock(v);
+		expect(written.bootId).toBe(SESSION_A_LOWER);
+		writer.release();
+		writeFileSync(lockOf(v), JSON.stringify({ ...written, pid: process.ppid }));
+
+		// Boot B: the same code, a new process (a fresh module), the kernel's new boot session.
+		proc.sysctl = { value: SESSION_B };
+		const after = await freshChain();
+		expectReclaimed(after, v);
+		expect(readLock(v).bootId).toBe(SESSION_B_LOWER);
+	});
+
+	it("the SAME boot session with a live PID is held: a live writer's lock is never taken", async () => {
+		onMac({ value: SESSION_A });
+		const chain = await freshChain();
+		const v = vault();
+		const bytes = plantLock(v, { pid: process.ppid, bootId: SESSION_A_LOWER });
+		expectHeld(chain, v, bytes);
+	});
+
+	it.each([
+		["sysctl fails (ENOENT)", { error: "ENOENT" }],
+		["sysctl times out (ETIMEDOUT)", { error: "ETIMEDOUT" }],
+		["sysctl answers nothing", { value: "" }],
+		["sysctl answers something that is not a UUID", { value: "garbage\n" }],
+		["sysctl answers a UUID with extra text", { value: `${SESSION_A} extra\n` }],
+	] as Array<[string, Answer]>)(
+		"%s: the boot is unknown, so the lock is HELD (fail toward live) and none is recorded",
+		async (_what, answer) => {
+			onMac(answer);
+			const chain = await freshChain();
+			const v = vault();
+			const bytes = plantLock(v, { pid: process.ppid, bootId: SESSION_B_LOWER });
+			expectHeld(chain, v, bytes);
+			const fresh = vault();
+			expect(acquire(chain, fresh).taken).toBe(true);
+			expect(readLock(fresh)).not.toHaveProperty("bootId");
+		},
+	);
+
+	it("a lock with no boot id (an older version's) and a live PID is still held", async () => {
+		onMac({ value: SESSION_A });
+		const chain = await freshChain();
+		const v = vault();
+		const bytes = plantLock(v, { pid: process.ppid });
+		expectHeld(chain, v, bytes);
+	});
+
+	it("a lock whose boot id is not a UUID is held, not read as another boot", async () => {
+		onMac({ value: SESSION_A });
+		const chain = await freshChain();
+		const v = vault();
+		const bytes = plantLock(v, { pid: process.ppid, bootId: "not-a-boot-id" });
+		expectHeld(chain, v, bytes);
+	});
+
+	it("a FAILED sysctl is neither stale nor cached: a later success is used, and then it reclaims", async () => {
+		onMac({ error: "EIO" });
+		const chain = await freshChain();
+		const v = vault();
+		const bytes = plantLock(v, { pid: process.ppid, bootId: SESSION_B_LOWER });
+		expectHeld(chain, v, bytes);
+		const callsWhileFailing = proc.sysctlCalls.length;
+		expect(callsWhileFailing).toBeGreaterThan(0);
+		proc.sysctl = { value: SESSION_A };
+		expectReclaimed(chain, v);
+		expect(proc.sysctlCalls.length, "asked again — the failure was not cached").toBeGreaterThan(
+			callsWhileFailing,
+		);
+	});
+
+	it("a SUCCESSFUL read is cached: this process does not ask sysctl again", async () => {
+		onMac({ value: SESSION_A });
+		const chain = await freshChain();
+		const first = vault();
+		expect(acquire(chain, first).taken).toBe(true);
+		const calls = proc.sysctlCalls.length;
+		proc.sysctl = { error: "EIO" };
+		const second = vault();
+		plantLock(second, { pid: process.ppid, bootId: SESSION_B_LOWER });
+		expectReclaimed(chain, second);
+		expect(proc.sysctlCalls).toHaveLength(calls);
+	});
+
+	it.each(["linux", "win32"] as NodeJS.Platform[])(
+		"on %s sysctl is never spawned, and no boot id is guessed when /proc has none",
+		async (platform) => {
+			setPlatform(platform);
+			proc.bootId = { error: "ENOENT" };
+			proc.sysctl = { value: SESSION_A };
+			const chain = await freshChain();
+			const v = vault();
+			expect(acquire(chain, v).taken).toBe(true);
+			expect(proc.sysctlCalls).toHaveLength(0);
+			expect(readLock(v)).not.toHaveProperty("bootId");
+		},
+	);
+
+	it("on Linux /proc decides, and sysctl is not asked even when it would answer", async () => {
+		setPlatform("linux");
+		proc.sysctl = { value: SESSION_B };
+		const chain = await freshChain();
+		const v = vault();
+		expect(acquire(chain, v).taken).toBe(true);
+		expect(readLock(v).bootId).toBe(THIS_BOOT);
+		expect(proc.sysctlCalls).toHaveLength(0);
 	});
 });
