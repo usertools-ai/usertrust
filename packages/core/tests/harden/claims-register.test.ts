@@ -179,8 +179,12 @@ function testCall(callee: ts.Expression): { base: string; modifier?: string } | 
 	return undefined;
 }
 
+/** How many source files `calls` has parsed: the cost of the check below, which a row pins. */
+let parses = 0;
+
 /** Every call in a source file, from its syntax tree: code inside comments and strings is not a call. */
 function calls(source: string): ts.CallExpression[] {
+	parses++;
 	const out: ts.CallExpression[] = [];
 	const visit = (node: ts.Node): void => {
 		if (ts.isCallExpression(node)) out.push(node);
@@ -195,8 +199,12 @@ function calls(source: string): ts.CallExpression[] {
  * excluded. A template-literal title is returned as written (`${label}: ...`).
  */
 function literalTitles(source: string): Set<string> {
+	return titlesIn(calls(source));
+}
+
+function titlesIn(callList: ts.CallExpression[]): Set<string> {
 	const titles = new Set<string>();
-	for (const call of calls(source)) {
+	for (const call of callList) {
 		const named = testCall(call.expression);
 		if (named === undefined || (named.base !== "it" && named.base !== "test")) continue;
 		if (named.modifier === "skip" || named.modifier === "todo" || named.modifier === "skipIf")
@@ -212,7 +220,11 @@ function literalTitles(source: string): Set<string> {
 
 /** A cited file that can stop its rows from running wholesale. */
 function disablesRows(source: string): string | undefined {
-	for (const call of calls(source)) {
+	return disabledIn(calls(source));
+}
+
+function disabledIn(callList: ts.CallExpression[]): string | undefined {
+	for (const call of callList) {
 		const named = testCall(call.expression);
 		if (named === undefined || !["describe", "it", "test"].includes(named.base)) continue;
 		if (named.modifier === "skip" || named.modifier === "todo" || named.modifier === "only") {
@@ -220,6 +232,40 @@ function disablesRows(source: string): string | undefined {
 		}
 	}
 	return undefined;
+}
+
+/**
+ * What each cited test file declares, for every proof the claims cite: whether it disables its rows
+ * wholesale, and the titles of its rows. A file is read and parsed ONCE however many proofs cite it
+ * (the register cites 86 proofs in 32 files; parsing per proof parsed each file once per proof and
+ * took most of the default 5 s under coverage on a busy runner). `parsed` is how many files this
+ * call parsed, so a row can pin that it is one per distinct cited file.
+ */
+function checkCitedTests(
+	claims: readonly Claim[],
+	exists: (file: string) => boolean,
+	readFile: (file: string) => string,
+): { missing: string[]; parsed: number } {
+	const missing: string[] = [];
+	const before = parses;
+	const rows = new Map<string, { disabled: string | undefined; titles: Set<string> }>();
+	for (const c of claims) {
+		for (const p of c.proofs) {
+			if (!exists(p.file)) {
+				missing.push(`${c.id}: no file ${p.file}`);
+				continue;
+			}
+			let file = rows.get(p.file);
+			if (file === undefined) {
+				const callList = calls(readFile(p.file));
+				file = { disabled: disabledIn(callList), titles: titlesIn(callList) };
+				rows.set(p.file, file);
+			}
+			if (file.disabled !== undefined) missing.push(`${c.id}: ${p.file} contains ${file.disabled}`);
+			if (!file.titles.has(p.test)) missing.push(`${c.id}: ${p.file}: no row "${p.test}"`);
+		}
+	}
+	return { missing, parsed: parses - before };
 }
 
 // ---------------------------------------------------------------------------
@@ -320,22 +366,44 @@ describe("the integrity claims register", () => {
 	});
 
 	it("(b) every cited test exists as a literal, unskipped it/test title in its file", () => {
-		const missing: string[] = [];
-		const files = new Map<string, string>();
-		for (const c of register.claims) {
-			for (const p of c.proofs) {
-				if (!existsSync(join(REPO_ROOT, p.file))) {
-					missing.push(`${c.id}: no file ${p.file}`);
-					continue;
-				}
-				const src = files.get(p.file) ?? read(p.file);
-				files.set(p.file, src);
-				const disabled = disablesRows(src);
-				if (disabled !== undefined) missing.push(`${c.id}: ${p.file} contains ${disabled}`);
-				if (!literalTitles(src).has(p.test)) missing.push(`${c.id}: ${p.file}: no row "${p.test}"`);
-			}
-		}
+		const { missing, parsed } = checkCitedTests(
+			register.claims,
+			(file) => existsSync(join(REPO_ROOT, file)),
+			read,
+		);
 		expect(missing).toEqual([]);
+		// One parse per distinct cited file, not one per proof.
+		const cited = new Set(
+			register.claims
+				.flatMap((c) => c.proofs.map((p) => p.file))
+				.filter((f) => existsSync(join(REPO_ROOT, f))),
+		);
+		expect(parsed).toBe(cited.size);
+	});
+
+	it("(b) a file cited by several proofs is parsed once, and each proof is still checked against it", () => {
+		const proof = (test: string): Proof => ({ file: "f.test.ts", test });
+		const claim = (id: string, proofs: Proof[]): Claim => ({ id, proofs }) as Claim;
+		const src = 'it("a", () => {});\nit("b", () => {});\nit.skip("c", () => {});';
+		const reads: string[] = [];
+		const out = checkCitedTests(
+			[claim("c1", [proof("a"), proof("b")]), claim("c2", [proof("a"), proof("missing")])],
+			() => true,
+			(file) => {
+				reads.push(file);
+				return src;
+			},
+		);
+		expect(out.parsed).toBe(1);
+		expect(reads).toEqual(["f.test.ts"]);
+		// the skipped row disables the file for every proof citing it, and a title the file lacks is reported
+		expect(out.missing).toEqual([
+			"c1: f.test.ts contains it.skip(",
+			"c1: f.test.ts contains it.skip(",
+			"c2: f.test.ts contains it.skip(",
+			"c2: f.test.ts contains it.skip(",
+			'c2: f.test.ts: no row "missing"',
+		]);
 	});
 
 	it("(a) every integrity-vocabulary hit in the documentation is inside a registered statement or non-claim", () => {
