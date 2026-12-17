@@ -228,9 +228,40 @@ describe("a noisy rate given directly is published as the rate it is charged at"
 		expect(costFromRates(getModelRates("m", { m: tiered }), 10_000, 0)).toBe(7);
 	});
 
-	it("a clean row is returned as it is, and a rate that cannot be priced is left for the charge to refuse", () => {
+	it("a Proxy row whose get trap answers a tier its target does not hold prices flat", () => {
+		const target = { inputPer1k: 1, outputPer1k: 3 };
+		const proxy = new Proxy(target, {
+			get: (t, key) =>
+				key === "longPrompt"
+					? { thresholdTokens: 1, rates: { inputPer1k: 0.1, outputPer1k: 0.1 } }
+					: Reflect.get(t, key),
+		});
+		const priced = getModelRates("m", { m: proxy });
+		expect(Object.hasOwn(priced, "longPrompt")).toBe(false);
+		// 10,000 input tokens at 1 per 1,000 is 10, never the proxy's tier price of 1
+		expect(costFromRates(priced, 10_000, 0)).toBe(10);
+	});
+
+	it("a tier whose threshold getter redefines itself is read once: the snapshot keeps the first answer", () => {
+		const tier = {
+			rates: { inputPer1k: 10, outputPer1k: 0 },
+			get thresholdTokens(): number {
+				Object.defineProperty(this, "thresholdTokens", { value: 10_000 });
+				return 1000;
+			},
+		};
+		const priced = snapshotRates({ inputPer1k: 1, outputPer1k: 0, longPrompt: tier });
+		expect(priced.longPrompt?.thresholdTokens).toBe(1000);
+		// 2,000 input tokens are past the 1,000 threshold: 2 x 10, not 2 x 1 (a kept tier would read 10,000 on the next read)
+		expect(costFromRates(priced, 2000, 0)).toBe(20);
+	});
+
+	it("a clean row prices and publishes as itself, and a rate that cannot be priced is left for the charge to refuse", () => {
 		const clean = { inputPer1k: 0.7, outputPer1k: 3 };
-		expect(getModelRates("my-model", { "my-model": clean })).toBe(clean);
+		expect(getModelRates("my-model", { "my-model": clean })).toEqual(clean);
+		expect(resolveAppliedRates(getModelRates("my-model", { "my-model": clean }))).toEqual(
+			resolveAppliedRates(clean),
+		);
 		const fine = { inputPer1k: 0.1234567, outputPer1k: 3 };
 		expect(resolveAppliedRates(fine).inputPer1k).toBe(0.1234567);
 		expect(() => costFromRates(fine, 1000, 0)).toThrow();
