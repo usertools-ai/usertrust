@@ -1,0 +1,491 @@
+{
+	"_about": "Golden vectors for the pass record (audit/verify-pass.ts). `text` is the file's contents; `chain` is the vault read now (valid, stored hashes in chain order); `parses` is whether a strict reader accepts the text as a record; `holds` is whether the record then still describes that chain. Every reader of the format is tested against this one file.",
+	"vectors": [
+		{
+			"name": "a record the writer wrote, chain exactly as verified",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": true,
+			"holds": true
+		},
+		{
+			"name": "chain grew past the record: appended events keep it true",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b",
+					"7867155e59d4840ba0ddc4e8a2105ef5c2da06643a2a0c51891cd41ae063eb97",
+					"2e46e678bb4f65f93919deca4cfccb22d0fda59b85464af3b8a69e955233f91e",
+					"dee9b7bd6593cfa90d48e86c6bcd59cf68cc997e4500a498fb33c553c21ba133"
+				]
+			},
+			"parses": true,
+			"holds": true
+		},
+		{
+			"name": "no trailing newline",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": true,
+			"holds": true
+		},
+		{
+			"name": "stale head: event 3 is not the recorded one",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"d23bc8df3f3bc8e9dd520435719a2d83270c8846e45c2eadf1e1dad25fbf20ad",
+					"7867155e59d4840ba0ddc4e8a2105ef5c2da06643a2a0c51891cd41ae063eb97",
+					"2e46e678bb4f65f93919deca4cfccb22d0fda59b85464af3b8a69e955233f91e",
+					"dee9b7bd6593cfa90d48e86c6bcd59cf68cc997e4500a498fb33c553c21ba133"
+				]
+			},
+			"parses": true,
+			"holds": false
+		},
+		{
+			"name": "a rewritten event before the head changes every later hash",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"79edb60b717dd277b86bcaedbacc36fb99c32e3464734a474d36f5d3f87c69e3",
+					"bed296d3aa0698ceced17972a2bcb86d67d5df89de8ccf79177e8233245d9d0e",
+					"88cddfe7550aed8e394084524251badfc9e24a964b4a9d856cddda97c2a2f56a",
+					"7867155e59d4840ba0ddc4e8a2105ef5c2da06643a2a0c51891cd41ae063eb97",
+					"2e46e678bb4f65f93919deca4cfccb22d0fda59b85464af3b8a69e955233f91e",
+					"dee9b7bd6593cfa90d48e86c6bcd59cf68cc997e4500a498fb33c553c21ba133"
+				]
+			},
+			"parses": true,
+			"holds": false
+		},
+		{
+			"name": "chain shorter than the record",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e"
+				]
+			},
+			"parses": true,
+			"holds": false
+		},
+		{
+			"name": "empty chain",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": []
+			},
+			"parses": true,
+			"holds": false
+		},
+		{
+			"name": "chain no longer valid",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": false,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b",
+					"7867155e59d4840ba0ddc4e8a2105ef5c2da06643a2a0c51891cd41ae063eb97",
+					"2e46e678bb4f65f93919deca4cfccb22d0fda59b85464af3b8a69e955233f91e",
+					"dee9b7bd6593cfa90d48e86c6bcd59cf68cc997e4500a498fb33c553c21ba133"
+				]
+			},
+			"parses": true,
+			"holds": false
+		},
+		{
+			"name": "a record for event 1 only",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":1,\"headHash\":\"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b",
+					"7867155e59d4840ba0ddc4e8a2105ef5c2da06643a2a0c51891cd41ae063eb97",
+					"2e46e678bb4f65f93919deca4cfccb22d0fda59b85464af3b8a69e955233f91e",
+					"dee9b7bd6593cfa90d48e86c6bcd59cf68cc997e4500a498fb33c553c21ba133"
+				]
+			},
+			"parses": true,
+			"holds": true
+		},
+		{
+			"name": "extra key (a forged 'signed')",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\",\"signed\":true}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "missing key",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "format version 2 is unknown",
+			"text": "{\"v\":2,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "format version as a string",
+			"text": "{\"v\":\"1\",\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "events 0",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":0,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "events negative",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":-1,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "events fractional",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":1.5,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "events as a string",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":\"3\",\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "events past the safe integers",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":9007199254740993,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "head hash upper-case",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441BA5507F9658D9BEA29B0D9567E6900468E0153FA990194E0F0F94699694B\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "head hash too short",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "head hash not hex",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "head hash a number",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":7,\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "time in another spelling",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "time a date only",
+			"text": "{\"v\":1,\"at\":\"2026-12-17\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "time not a time",
+			"text": "{\"v\":1,\"at\":\"yesterday\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "version empty",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "version a number",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":5}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "version far too long",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"99999999999999999999999999999999999999999999999999999999999999999\"}",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "not json",
+			"text": "verified",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "empty file",
+			"text": "",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "a json array",
+			"text": "[1,2,3]",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "json null",
+			"text": "null",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "two lines",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"5.5.0\"}\n",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		},
+		{
+			"name": "oversize",
+			"text": "{\"v\":1,\"at\":\"2026-12-17T05:00:00.000Z\",\"events\":3,\"headHash\":\"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b\",\"verifyVersion\":\"9999999999999999999999999999999999999999999999999999999999999999\"}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ",
+			"chain": {
+				"valid": true,
+				"hashes": [
+					"ce36863f51b6baf9d16397ffb3e9af506b284a816f72d487e55943c1fd974d6d",
+					"b4e3d14e7519279e6a352f776d75a905a9de9a27efdb6d802fe4e700224ade2e",
+					"1441ba5507f9658d9bea29b0d9567e6900468e0153fa990194e0f0f94699694b"
+				]
+			},
+			"parses": false,
+			"holds": false
+		}
+	]
+}

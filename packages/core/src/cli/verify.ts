@@ -32,6 +32,7 @@ import {
 	verifyVaultWithAnchorsReading,
 	type WitnessInput,
 } from "../audit/verify.js";
+import { recordVerifyPass } from "../audit/verify-pass.js";
 import { VAULT_DIR } from "../shared/constants.js";
 import type { ActionKind } from "../shared/types.js";
 import { GLOBAL_FLAGS } from "./flags.js";
@@ -618,6 +619,24 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 
 	const verifiedAt = new Date().toISOString();
 
+	// A pass is recorded in the vault (audit/verify-pass.ts) only when the verdict is one that exits 0, over a
+	// whole walk. A failed write is one line on stderr and changes neither the verdict nor the exit code.
+	const recordPass = (
+		passed: boolean,
+		reading: { result: { chainLength: number }; events: readonly PersistedAuditEvent[] },
+	): boolean => {
+		if (!passed) return false;
+		const outcome = recordVerifyPass(verifiedVault, reading, verifiedAt, (message) => {
+			process.stderr.write(`${scrubForTerminal(message)}\n`);
+		});
+		if (!outcome.recorded && outcome.reason === "write-failed") {
+			process.stderr.write(
+				`${scrubForTerminal(`usertrust: could not record the pass in the vault: ${outcome.message}`)}\n`,
+			);
+		}
+		return outcome.recorded;
+	};
+
 	if (flags.anchorMode) {
 		const reading = verifyVaultWithAnchorsReading(verifiedVault, flags.params);
 		const { result } = reading;
@@ -633,6 +652,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 		});
 		// Exit codes stay 0/1 (constraints §4.3): an incomplete vault fails like an invalid one.
 		const exitCode = anchoredExit !== 0 ? anchoredExit : complete ? 0 : 1;
+		const passRecorded = recordPass(result.valid && exitCode === 0, reading);
 		if (json) {
 			console.log(
 				toSafeJson({
@@ -654,6 +674,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 						anchoring: result.anchoring,
 						vaultPath: verifiedVault,
 						verifiedAt,
+						passRecorded,
 					},
 				}),
 			);
@@ -687,6 +708,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 			console.log(pc.yellow(`WARNING: ${w}`));
 		}
 		console.log(pc.dim(`Verified at: ${verifiedAt}`));
+		if (passRecorded) console.log(pc.dim("Pass recorded in the vault."));
 		if (exitCode !== 0) process.exitCode = exitCode;
 		return;
 	}
@@ -700,6 +722,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 			? checkReceipts(checkedEvents(reading), flags.receiptsRaw)
 			: undefined;
 	const complete = isComplete(deadLetters) && receiptsComplete(receipts);
+	const passRecorded = recordPass(result.valid && complete, reading);
 
 	if (json) {
 		console.log(
@@ -717,6 +740,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 					anchorState: "UNANCHORED",
 					vaultPath: verifiedVault,
 					verifiedAt,
+					passRecorded,
 				},
 			}),
 		);
@@ -748,4 +772,5 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 	}
 
 	console.log(pc.dim(`Verified at: ${verifiedAt}`));
+	if (passRecorded) console.log(pc.dim("Pass recorded in the vault."));
 }
