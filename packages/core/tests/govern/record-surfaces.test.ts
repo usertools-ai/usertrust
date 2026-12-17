@@ -866,6 +866,13 @@ describe("every record trust() writes names the arithmetic its cost was added up
 		}>;
 	const REQUEST = { model: "claude-sonnet-4-6", max_tokens: 64, messages: MESSAGES };
 
+	/** The data of the one llm_call event the audit wrote. */
+	const onlyEventData = (audit: { events: AppendEventInput[] }): Record<string, unknown> => {
+		const events = llmCalls(audit);
+		expect(events).toHaveLength(1);
+		return (events[0] as AppendEventInput).data as Record<string, unknown>;
+	};
+
 	const USAGE = { input_tokens: 1000, output_tokens: 500 };
 	const STREAM_CHUNKS = [
 		{ type: "message_start", message: { usage: { input_tokens: 1000 } } },
@@ -882,9 +889,7 @@ describe("every record trust() writes names the arithmetic its cost was added up
 		});
 		const { receipt } = await create(governed)(REQUEST);
 		expect((receipt as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
-		const events = llmCalls(audit);
-		expect(events).toHaveLength(1);
-		expect((events[0]?.data as Record<string, unknown>).chargeFormula).toBe("exact-ceil-1");
+		expect(onlyEventData(audit).chargeFormula).toBe("exact-ceil-1");
 		await governed.destroy();
 	});
 
@@ -899,9 +904,7 @@ describe("every record trust() writes names the arithmetic its cost was added up
 		const { receipt } = await create(governed)(REQUEST);
 		expect(receipt.usageSource).toBe("estimated");
 		expect((receipt as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
-		expect((llmCalls(audit)[0]?.data as Record<string, unknown>).chargeFormula).toBe(
-			"exact-ceil-1",
-		);
+		expect(onlyEventData(audit).chargeFormula).toBe("exact-ceil-1");
 		await governed.destroy();
 	});
 
@@ -923,9 +926,7 @@ describe("every record trust() writes names the arithmetic its cost was added up
 		const terminal = await (result.response as { receipt: Promise<TrustReceipt> }).receipt;
 		expect(terminal.settled).toBe(true);
 		expect((terminal as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
-		const events = llmCalls(audit);
-		expect(events).toHaveLength(1);
-		expect((events[0]?.data as Record<string, unknown>).chargeFormula).toBe("exact-ceil-1");
+		expect(onlyEventData(audit).chargeFormula).toBe("exact-ceil-1");
 		await governed.destroy();
 	});
 });

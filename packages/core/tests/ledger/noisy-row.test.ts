@@ -82,6 +82,101 @@ describe("a noisy rate given directly is published as the rate it is charged at"
 		expect(Object.isFrozen(snapshotRates(row))).toBe(true);
 	});
 
+	it("a row that answers a rate from a getter or its prototype keeps it: the copy is built through the row, not spread", () => {
+		class ClassRow {
+			inputPer1k = NOISY;
+			outputPer1k = 3;
+			get cacheWritePer1k(): number {
+				return 10;
+			}
+		}
+		const row = new ClassRow();
+		const priced = getModelRates("m", { m: row });
+		expect(priced.inputPer1k).toBe(0.7);
+		expect(priced.cacheWritePer1k).toBe(10);
+		// 10,000 cache-write tokens at 10 per 1,000 is 100; a dropped getter would fall back to the input rate (7)
+		expect(costFromRates(priced, 0, 0, 0, 10_000)).toBe(100);
+		expect(snapshotRates(row).cacheWritePer1k).toBe(10);
+		expect(resolveAppliedRates(row).cacheWritePer1k).toBe(10);
+		// control: a clean input charges the same (a class row is copied once either way; a clean PLAIN row keeps its identity)
+		class CleanRow extends ClassRow {
+			override inputPer1k = 0.7;
+		}
+		expect(costFromRates(getModelRates("m", { m: new CleanRow() }), 0, 0, 0, 10_000)).toBe(100);
+	});
+
+	it("a class row with getter rates is priced and published exactly as the equal plain object, each getter read once", () => {
+		const reads: Record<string, number> = {};
+		const counted = (name: string, v: number) => () => {
+			reads[name] = (reads[name] ?? 0) + 1;
+			return v;
+		};
+		const values = {
+			inputPer1k: NOISY,
+			outputPer1k: 3,
+			cacheReadPer1k: 0.5,
+			cacheWritePer1k: 10,
+			cacheWrite1hPer1k: 20,
+		};
+		class GetterRow {
+			get inputPer1k() {
+				return counted("inputPer1k", values.inputPer1k)();
+			}
+			get outputPer1k() {
+				return counted("outputPer1k", values.outputPer1k)();
+			}
+			get cacheReadPer1k() {
+				return counted("cacheReadPer1k", values.cacheReadPer1k)();
+			}
+			get cacheWritePer1k() {
+				return counted("cacheWritePer1k", values.cacheWritePer1k)();
+			}
+			get cacheWrite1hPer1k() {
+				return counted("cacheWrite1hPer1k", values.cacheWrite1hPer1k)();
+			}
+		}
+		const plain = getModelRates("m", { m: { ...values } });
+		const fromClass = getModelRates("m", { m: new GetterRow() });
+		expect(fromClass).toEqual(plain);
+		expect(plain.cacheWritePer1k).toBe(10);
+		// each getter is read exactly once, however many times the result is then read
+		expect(reads).toEqual({
+			inputPer1k: 1,
+			outputPer1k: 1,
+			cacheReadPer1k: 1,
+			cacheWritePer1k: 1,
+			cacheWrite1hPer1k: 1,
+		});
+		for (const k of Object.keys(values)) void fromClass[k as keyof typeof fromClass];
+		expect(Object.values(reads).every((n) => n === 1)).toBe(true);
+		// the same charge and the same published rates
+		expect(costFromRates(fromClass, 1000, 1000, 1000, 1000, 100)).toBe(
+			costFromRates(plain, 1000, 1000, 1000, 1000, 100),
+		);
+		expect(resolveAppliedRates(fromClass)).toEqual(resolveAppliedRates(plain));
+	});
+
+	it("a tier's getter rates are kept too", () => {
+		class TierRates {
+			get inputPer1k() {
+				return NOISY;
+			}
+			outputPer1k = 3;
+			get cacheWritePer1k() {
+				return 10;
+			}
+		}
+		const row = {
+			inputPer1k: 1,
+			outputPer1k: 1,
+			longPrompt: { thresholdTokens: 200_000, rates: new TierRates() },
+		};
+		const priced = snapshotRates(row);
+		expect(priced.longPrompt?.thresholdTokens).toBe(200_000);
+		expect(priced.longPrompt?.rates.inputPer1k).toBe(0.7);
+		expect(priced.longPrompt?.rates.cacheWritePer1k).toBe(10);
+	});
+
 	it("a clean row is returned as it is, and a rate that cannot be priced is left for the charge to refuse", () => {
 		const clean = { inputPer1k: 0.7, outputPer1k: 3 };
 		expect(getModelRates("my-model", { "my-model": clean })).toBe(clean);

@@ -788,36 +788,62 @@ function effectiveCacheRate(rate: number | undefined, inputPer1k: number): numbe
  * usertoken away from the charge. A rate that cannot be priced exactly is returned as it is, for the charge to refuse.
  */
 function pricedOr(rate: number): number {
-	return pricedRate(rate) ?? rate;
+	// A whole-number rate is its own decimal: skip the noise check (most table rates).
+	return Number.isInteger(rate) ? rate : (pricedRate(rate) ?? rate);
+}
+
+const RATE_FIELDS = [
+	"inputPer1k",
+	"outputPer1k",
+	"cacheReadPer1k",
+	"cacheWritePer1k",
+	"cacheWrite1hPer1k",
+] as const;
+
+/** A row whose rate fields are plain own data: an object literal or a null-prototype object with no accessor on a rate. */
+function isPlainDataRow(rates: object): boolean {
+	const proto = Object.getPrototypeOf(rates);
+	if (proto !== Object.prototype && proto !== null) return false;
+	for (const k of [...RATE_FIELDS, "longPrompt"]) {
+		const d = Object.getOwnPropertyDescriptor(rates, k);
+		if (d !== undefined && (d.get !== undefined || d.set !== undefined)) return false;
+	}
+	return true;
 }
 
 /**
  * A row with each rate field read as it is priced ({@link pricedOr}). The row itself when no field changes, so an untiered,
- * clean row keeps its identity; otherwise a copy (a tier's own rates are cleaned too).
+ * clean row keeps its identity. Otherwise a copy built from the five NAMED fields, each read once THROUGH the row, so a rate
+ * the row answers from a getter or its prototype (a class row) is kept, never dropped by a spread (a dropped cache-write
+ * rate would fall back to the input rate, a silent discount). A tier is copied the same way.
  */
 function pricedRow(rates: ModelRates): ModelRates {
-	const fields = [
-		"inputPer1k",
-		"outputPer1k",
-		"cacheReadPer1k",
-		"cacheWritePer1k",
-		"cacheWrite1hPer1k",
-	] as const;
-	let out: ModelRates | undefined;
-	for (const k of fields) {
+	const copy: Record<string, number> = {};
+	// A row that is not plain data (a class instance, an accessor) is always copied: each field is read ONCE here and the
+	// copy is what is priced, so a getter that answers differently on a second read cannot be priced at another value.
+	let changed = !isPlainDataRow(rates);
+	for (const k of RATE_FIELDS) {
 		const v = rates[k];
 		if (typeof v !== "number") continue;
 		const clean = pricedOr(v);
-		if (clean !== v) out = { ...(out ?? rates), [k]: clean };
+		copy[k] = clean;
+		if (clean !== v) changed = true;
 	}
 	const tier = rates.longPrompt;
+	let cleanTier: LongPromptTier | undefined;
 	if (tier !== undefined) {
-		const cleanTier = pricedRow(tier.rates as ModelRates);
-		if (cleanTier !== tier.rates) {
-			out = { ...(out ?? rates), longPrompt: { ...tier, rates: cleanTier } };
+		const tierRates = tier.rates as ModelRates;
+		const pricedTier = pricedRow(tierRates);
+		if (pricedTier !== tierRates) {
+			cleanTier = { thresholdTokens: tier.thresholdTokens, rates: pricedTier };
+			changed = true;
 		}
 	}
-	return out ?? rates;
+	if (!changed) return rates;
+	return {
+		...(copy as unknown as ModelRates),
+		...(cleanTier ? { longPrompt: cleanTier } : tier ? { longPrompt: tier } : {}),
+	};
 }
 
 /**
