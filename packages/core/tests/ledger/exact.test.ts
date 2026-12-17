@@ -208,7 +208,7 @@ describe("1,000,000 seeded calls against an independent BigInt recompute", () =>
 		// The agreement pin: the proxy's own test generates the same first 100,000 calls with the same generator and pins
 		// the same digest, so the two repositories are held to one list of answers without importing each other.
 		expect(digest.digest("hex")).toBe(AGREEMENT_SHA256);
-	}, 120_000);
+	}, 120_000); // timing: 120 s budget; the 1,000,000 calls took 13.6 s on a laptop at load 12 (about 6 s idle), 9x headroom; a coverage run slows a test up to 4x
 });
 
 /** sha256 of the first 100,000 calls of the seeded run above, as `counts|rate millionths|charge` lines. `charge-oracle.py --digest` computes the same figure. */
