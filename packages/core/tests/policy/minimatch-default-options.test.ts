@@ -23,6 +23,7 @@ import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPolicies, matchesScope } from "../../src/policy/gate.js";
 import { fileMatchesScope, scopesOverlap } from "../../src/resilience/scope.js";
+import { cookEscapes } from "../fixtures/cook-escapes.js";
 
 vi.mock("minimatch", async (importOriginal) => {
 	const real = await importOriginal<typeof import("minimatch")>();
@@ -149,23 +150,49 @@ function sourceFiles(): string[] {
 	return out.sort();
 }
 
+/**
+ * Could the scan report anything in this file, or count a call site in it? Parsing every source file
+ * is what these tests cost, so a file is parsed only when it could. The filter keeps every file the
+ * full parse could have flagged or counted, whether the name is written out or spelled with escapes:
+ * a violation or a site needs a token whose VALUE is `minimatch` or `optimizationLevel` (an
+ * identifier, a string or a template literal), so the text as written, or with its escapes
+ * resolved (`cookEscapes`, pinned to the TypeScript scanner's own reading by `cook-escapes.test.ts`),
+ * holds the name. It may keep a file that holds none; it must never drop one that does. The rows
+ * under "the pre-filter keeps every file the scan could flag or count" pin that.
+ */
+function couldHoldAUse(text: string): boolean {
+	return [text, cookEscapes(text)].some(
+		(view) => view.includes("minimatch") || view.includes("optimizationLevel"),
+	);
+}
+
+const EMPTY_SCAN: Scan = { violations: [], sites: 0 };
+const scanned = new Map<string, Scan>();
+/** The scan of one source file, parsed at most once however many tests ask, and not at all when it cannot hold a use. */
+function scanSourceFile(path: string): Scan {
+	let scan = scanned.get(path);
+	if (scan === undefined) {
+		const text = readFileSync(path, "utf8");
+		scan = couldHoldAUse(text) ? scanMinimatchUses(text, relative(packagesDir, path)) : EMPTY_SCAN;
+		scanned.set(path, scan);
+	}
+	return scan;
+}
+
 describe("no source file hands minimatch an options object", () => {
 	const files = sourceFiles();
 
 	it("finds the source tree and the known call sites (positive control)", () => {
 		expect(files.length).toBeGreaterThan(20);
-		const total = files.reduce(
-			(n, f) => n + scanMinimatchUses(readFileSync(f, "utf8"), f).sites,
-			0,
-		);
+		const total = files.reduce((n, f) => n + scanSourceFile(f).sites, 0);
 		// gate.ts: matchesScope + the load-time probe; scope.ts: scopesOverlap (two) + fileMatchesScope
 		expect(total).toBeGreaterThanOrEqual(5);
+		// the filter is a filter: a pass that keeps every file saves nothing
+		expect(files.filter((f) => scanSourceFile(f) !== EMPTY_SCAN).length).toBeLessThan(files.length);
 	});
 
 	it("every minimatch call in packages/*/src is (path, pattern) and optimizationLevel is never named", () => {
-		const bad = files.flatMap(
-			(f) => scanMinimatchUses(readFileSync(f, "utf8"), relative(packagesDir, f)).violations,
-		);
+		const bad = files.flatMap((f) => scanSourceFile(f).violations);
 		expect(bad).toEqual([]);
 	});
 });
@@ -356,6 +383,47 @@ describe("mutants: an options argument anywhere makes the scan report it", () =>
 			expect(scanMinimatchUses(src, "synthetic.ts").violations.length).toBeGreaterThan(0);
 		});
 	}
+
+	// Names written with an escape: the file's text never holds `minimatch` or `optimizationLevel`
+	// whole, so only the backslash rule gets it past the pre-filter.
+	const escaped: Array<[string, string]> = [
+		["a unicode escape in the module name", 'export const m = require("m\\u0069nimatch");\n'],
+		["a hex escape in the module name", 'export const m = require("\\x6dinimatch");\n'],
+		["an octal escape in the module name", 'export const m = require("\\155inimatch");\n'],
+		["an identity escape in the module name", 'export const m = require("\\mini\\match");\n'],
+		["a line continuation in the module name", 'export const m = require("mini\\\nmatch");\n'],
+		["a unicode escape in a template literal", "export const m = require(`m\\u0069nimatch`);\n"],
+		["a unicode escape in optimizationLevel", "export const o = { optimiz\\u0061tionLevel: 2 };\n"],
+		[
+			"a unicode escape in a quoted optimizationLevel",
+			'export const o = { "optimiz\\u0061tionLevel": 2 };\n',
+		],
+	];
+
+	describe("the pre-filter keeps every file the scan could flag or count", () => {
+		// The filter keeps any file the old parse-everything scan could have flagged or counted, by
+		// a literal name or by a name written with an escape.
+		for (const [name, src] of [...synthetic, ...escaped]) {
+			it(`${name}: the scan reports it, and the filter keeps it`, () => {
+				expect(
+					scanMinimatchUses(src, "synthetic.ts").violations.length,
+					"reported",
+				).toBeGreaterThan(0);
+				expect(couldHoldAUse(src)).toBe(true);
+			});
+		}
+
+		it("the accepted shape is kept, because its call sites are counted", () => {
+			const ok =
+				'import { minimatch } from "minimatch";\nexport const f = () => minimatch("a", "b");\n';
+			expect(scanMinimatchUses(ok, "ok.ts").sites).toBe(1);
+			expect(couldHoldAUse(ok)).toBe(true);
+		});
+
+		it("a file with no name is dropped (the filter filters)", () => {
+			expect(couldHoldAUse('import { x } from "./a.js";\nexport const y = x + 1;\n')).toBe(false);
+		});
+	});
 
 	it("the one accepted shape is accepted (control)", () => {
 		const ok =
