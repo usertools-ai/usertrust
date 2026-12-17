@@ -36,8 +36,14 @@ import {
 	estimateCost,
 	FALLBACK_RATE,
 	getModelRates,
+	type ModelRates,
 	PRICING_TABLE,
 } from "../../src/ledger/pricing.js";
+import {
+	MAX_PLAUSIBLE_TOKENS_PER_TIER,
+	sanitizeUsage,
+	withSupported1hTier,
+} from "../../src/ledger/usage.js";
 
 const HERE = import.meta.dirname;
 const VECTORS = JSON.parse(
@@ -407,7 +413,8 @@ describe("a count taken off a count, and a sum converted to a flow figure", () =
 describe("where the exact charge is ABOVE the earlier float fold (it is the true ceiling, and the fold dropped a fraction)", () => {
 	// Each case: the float fold lands at or below a whole number the true sum is a hair above. The code is right and the
 	// earlier answer was the low one. These are the only shapes found; none can occur with a price-table rate under the
-	// plausibility ceiling (the sweep below).
+	// plausibility ceiling (at most 100,000,000 tokens in any one tier): the bound after the sweep below shows it, and the sweep
+	// only samples.
 	it("a count of 5e-324 tokens on top of exactly 2 usertokens: 3, where the fold gave 2", () => {
 		const counts = [2000, 5e-324];
 		const rates = [1, 1];
@@ -457,6 +464,139 @@ describe("where the exact charge is ABOVE the earlier float fold (it is the true
 		}
 		expect(calls).toBeGreaterThan(200_000);
 		expect(rose).toBe(0);
+	});
+});
+
+describe("a built-in row with no 1-hour rate: a reported 1-hour share is ignored on the settle path, not priced from a derived rate", () => {
+	// govern.ts and headless.ts pass every snapshot through withSupported1hTier(snapshot, rates, rateSource !== "table")
+	// before it is priced, and that predicate is false for a built-in row with no 1-hour rate of its own.
+	const row = PRICING_TABLE["gpt-4o"] as ModelRates;
+	const reported = sanitizeUsage({
+		inputTokens: 0,
+		outputTokens: 0,
+		cacheWriteTokens: 100_000,
+		cacheWrite1hTokens: 60_000,
+		source: "provider",
+	});
+
+	it("the row has no 1-hour rate, and the share is dropped before pricing while the write total stays", () => {
+		expect(row.cacheWrite1hPer1k).toBeUndefined();
+		const settled = withSupported1hTier(reported, row, false);
+		expect(settled.cacheWrite1hTokens).toBeUndefined();
+		expect(settled.cacheWriteTokens).toBe(100_000);
+		// the whole write total prices at the single write rate
+		const priced = costFromRates(
+			row,
+			0,
+			0,
+			0,
+			settled.cacheWriteTokens,
+			settled.cacheWrite1hTokens ?? 0,
+		);
+		expect(priced).toBe(costFromRates(row, 0, 0, 0, 100_000, 0));
+	});
+
+	it("control: priced WITHOUT that gate, the same share derives a dearer 1-hour rate, so the gate is what ignores it", () => {
+		expect(costFromRates(row, 0, 0, 0, 100_000, 60_000)).toBeGreaterThan(
+			costFromRates(row, 0, 0, 0, 100_000, 0),
+		);
+	});
+
+	it("a custom row for the same model keeps the share (operator-owned rates derive a 1-hour rate)", () => {
+		expect(withSupported1hTier(reported, row, true).cacheWrite1hTokens).toBe(60_000);
+	});
+});
+
+describe("the bound: with whole counts and the built-in rates the exact charge is never above the float charge", () => {
+	// "Plausible" here means at most MAX_PLAUSIBLE_TOKENS_PER_TIER (100,000,000) tokens in any one tier (usage.ts): a usage
+	// report above it is not charged as reported. `costFromRates` itself has no ceiling, so the claim is about counts under it.
+	//
+	// Why a bound exists. Take rates of at most `d` decimal places per 1,000 tokens and whole counts: the exact sum S is a
+	// whole number of steps of 10^-(d+3) usertokens. The exact charge is above the float one only if the float sum lands at or
+	// below a whole number N while S is above it, so S is at least N + one step and the float fold must have lost one step.
+	// Each term takes three roundings (the rate's nearest double, the multiply, the divide) and each add one, so for `t`
+	// terms the fold loses at most about (t + 2) x 2^-53 x S. No rise is possible while S < 10^-(d+3) / ((t + 2) x 2^-53).
+	const TERMS = 5; // input, output, cache read, 5-minute cache write, 1-hour cache write
+	const bound = (places: number, terms: number): number =>
+		(10 ** -(places + 3) * 2 ** 53) / (terms + 2);
+	const decimalPlaces = (rate: number): number => {
+		const [mantissa = "", exponent = "0"] = String(rate).split("e");
+		return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent));
+	};
+	const rateSets = [
+		...Object.entries(PRICING_TABLE).flatMap(([model, row]) =>
+			row.longPrompt === undefined
+				? [[model, row] as const]
+				: [[model, row] as const, [`${model} (long prompt)`, row.longPrompt.rates] as const],
+		),
+		["the fallback rate", FALLBACK_RATE] as const,
+	];
+
+	it("the largest sum a set of rates can reach under the ceiling is below that set's own bound, for every row, tier and the fallback", () => {
+		let smallestMargin = Number.POSITIVE_INFINITY;
+		for (const [name, row] of rateSets) {
+			const read = row.cacheReadPer1k ?? row.inputPer1k;
+			const rates = [
+				row.inputPer1k,
+				row.outputPer1k,
+				read,
+				effectiveCacheWriteRate(row),
+				effectiveCacheWrite1hRate(row),
+			];
+			const places = Math.max(...rates.map(decimalPlaces));
+			// the 1-hour writes are held to the total cache writes, so the two write terms share one tier's tokens
+			const largest =
+				(MAX_PLAUSIBLE_TOKENS_PER_TIER / 1000) *
+				((rates[0] as number) +
+					(rates[1] as number) +
+					(rates[2] as number) +
+					Math.max(rates[3] as number, rates[4] as number));
+			expect(largest, name).toBeLessThan(bound(places, TERMS));
+			smallestMargin = Math.min(smallestMargin, bound(places, TERMS) / largest);
+		}
+		expect(rateSets.length).toBeGreaterThan(50);
+		expect(smallestMargin).toBeGreaterThan(1);
+	});
+
+	it("control: a bound with fewer places per rate is smaller, and the six-place rise that was pinned sits above its own", () => {
+		expect(bound(6, 1)).toBeLessThan(bound(2, 5));
+		// 36,824,849 tokens at 257.777649 add up to about 9.49 million usertokens, and the float fold gave one less
+		expect((36_824_849 * 257.777649) / 1000).toBeGreaterThan(bound(6, 1));
+	});
+
+	it("at six places, where rises are real, the worst case below the bound never rises, and above it one does", () => {
+		const modulus = 1_000_000_000n;
+		const inverse = (a: bigint): bigint => {
+			let [r0, r1, t0, t1] = [modulus, a % modulus, 0n, 1n];
+			while (r1 !== 0n) {
+				const q = r0 / r1;
+				[r0, r1] = [r1, r0 - q * r1];
+				[t0, t1] = [t1, t0 - q * t1];
+			}
+			return ((t0 % modulus) + modulus) % modulus;
+		};
+		let inside = 0;
+		let aboveRises = 0;
+		for (const rate of [0.123457, 0.999999, 1.000003, 3.333333, 7.777777, 33.333333]) {
+			const units = BigInt(Math.round(rate * 1e6));
+			expect(units % 2n !== 0n && units % 5n !== 0n, `${rate} shares no factor with 10`).toBe(true);
+			// a count n with n x units = 1 (mod 1e9) leaves the sum exactly one step (1e-9) above a whole number
+			const first = inverse(units);
+			for (let j = 0n; j < 3000n; j++) {
+				const n = first + j * modulus;
+				const sum = (Number(n) * rate) / 1000;
+				const exact = chargeExact([{ count: Number(n), ratePer1k: rate }]);
+				const rose = exact > floatFold([Number(n)], [rate]);
+				if (sum < bound(6, 1)) {
+					inside++;
+					expect(rose, `${n} tokens at ${rate}`).toBe(false);
+				} else if (rose) {
+					aboveRises++;
+				}
+			}
+		}
+		expect(inside).toBeGreaterThan(20);
+		expect(aboveRises).toBeGreaterThan(0);
 	});
 });
 
@@ -570,5 +710,45 @@ describe("a rate that is only floating-point noise away from a six-place decimal
 		expect(message).toContain("0.1234567");
 		expect(message).toContain("more than 6 decimal places");
 		expect(message).toContain("binary floating-point noise");
+	});
+});
+
+describe("a rate the call does not use: what refuses it and what does not", () => {
+	// A row whose INPUT rate is finer than six places (seven here), with no cache-read rate of its own.
+	const fineInput = { inputPer1k: 0.1234567, outputPer1k: 3 };
+
+	it("a call with output tokens only is charged: the fine input rate prices no tokens, so it is never read", () => {
+		expect(costFromRates(fineInput, 0, 1000)).toBe(3);
+	});
+
+	it("a call with cache-read tokens and no input tokens is refused: the cache read is priced from the input rate", () => {
+		expect(() => costFromRates(fineInput, 0, 0, 1000)).toThrow(InexactRateError);
+	});
+
+	it("the same call on a row with a cache-read rate of its own is charged", () => {
+		expect(costFromRates({ ...fineInput, cacheReadPer1k: 0.5 }, 0, 0, 1000)).toBe(1);
+	});
+
+	it("a call with 1-hour cache-write tokens only is refused for the 5-minute write rate when that rate is the larger of the two it is priced from", () => {
+		// the 1-hour rate a row does not write is the larger of the 5-minute write rate and twice the input rate
+		const fineWrite = { inputPer1k: 0.01, outputPer1k: 3, cacheWritePer1k: 0.1234567 };
+		expect(() => costFromRates(fineWrite, 0, 0, 0, 1000, 1000)).toThrow(InexactRateError);
+		expect(costFromRates({ ...fineWrite, cacheWrite1hPer1k: 2 }, 0, 0, 0, 1000, 1000)).toBe(2);
+		// when twice the input rate is the larger, the fine 5-minute rate prices nothing and is never read
+		expect(costFromRates({ ...fineWrite, inputPer1k: 1 }, 0, 0, 0, 1000, 1000)).toBe(2);
+	});
+
+	it("an input rate of 0.0000005 prices a 1-hour write without refusal, because twice it is six places; the 5-minute write and the cache read still refuse", () => {
+		const half = { inputPer1k: 0.0000005, outputPer1k: 3 };
+		// 1-hour rate = the larger of the 5-minute write rate (the input rate, never checked here) and twice the input rate
+		expect(effectiveCacheWrite1hRate(half)).toBe(0.000001);
+		expect(costFromRates(half, 0, 0, 0, 1000, 1000)).toBe(1);
+		expect(() => costFromRates(half, 0, 0, 0, 1000)).toThrow(InexactRateError);
+		expect(() => costFromRates(half, 0, 0, 1000)).toThrow(InexactRateError);
+	});
+
+	it("a call with 5-minute cache-write tokens and no input tokens is refused too, and with a rate of its own it is charged", () => {
+		expect(() => costFromRates(fineInput, 0, 0, 0, 1000)).toThrow(InexactRateError);
+		expect(costFromRates({ ...fineInput, cacheWritePer1k: 1.25 }, 0, 0, 0, 1000)).toBe(2);
 	});
 });
