@@ -105,7 +105,7 @@ describe("HARDEN: the value of a flag may not start with `--`", () => {
 	});
 });
 
-/** Run without `--json`, keeping what goes to standard output apart from what goes to standard error. */
+/** Run the CLI, with or without `--json`, keeping what goes to standard output apart from what goes to standard error. */
 async function cliStreams(
 	args: string[],
 	json = false,
