@@ -61,6 +61,7 @@ const BUDGET_POLL_MS = 1000;
 
 import { serveStatic } from "./static.js";
 import { watchLedger } from "./tail.js";
+import { createCheckpointReader, vaultFactsOf } from "./vault-facts.js";
 import {
 	assertOutsideProject,
 	canonical,
@@ -106,6 +107,7 @@ const API_METHODS: ReadonlyMap<string, readonly string[]> = new Map([
 	["/api/settings", ["GET", "PUT"]],
 	["/api/at", ["GET"]],
 	["/api/totals", ["GET"]],
+	["/api/vault-facts", ["GET"]],
 ]);
 
 /** The methods `pathname` takes, or undefined when no route serves it (a 404). */
@@ -390,6 +392,8 @@ export async function createUiServer(
 	if (!Number.isSafeInteger(rowCap) || rowCap < 1)
 		throw new Error("rowCap must be a whole number >= 1");
 	let state: LedgerState = loadState(vaultPath, rowCap);
+	// The anchor mirror's digest, re-read only when the mirror file changes (`/api/vault-facts`).
+	const readCheckpoints = createCheckpointReader(vaultPath);
 	/**
 	 * Whether this process has ever seen the vault's audit directory, listable or not. A resync that finds it gone
 	 * after that is a deletion, not a first run (`loadState`'s `auditDirSeen`); a verified append proves it exists.
@@ -867,6 +871,22 @@ export async function createUiServer(
 				sendJson(res, 200, state.totals.payload(epoch), { "cache-control": "no-store" });
 			} catch {
 				if (!res.headersSent) sendJson(res, 500, { error: "totals failed" });
+				else res.destroy();
+			}
+			return;
+		}
+		if (url.pathname === "/api/vault-facts") {
+			// Same shape as /api/totals: a fault is a 500 with a fixed message, never a throw out of the listener.
+			try {
+				// The mirror is read now; the events are the state the watcher last built. A checkpoint written just after
+				// that state reads as ahead (`mirrorAhead`): no checkpoint is counted until the events read reach it. This
+				// route never reads the log itself, so it cannot race an append, cannot be made to read the whole vault by
+				// what it is asked, and has nothing to remember. The watcher's own reload moves the state and the next ask
+				// shows the result.
+				const checkpoints = readCheckpoints();
+				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
+			} catch {
+				if (!res.headersSent) sendJson(res, 500, { error: "vault facts failed" });
 				else res.destroy();
 			}
 			return;

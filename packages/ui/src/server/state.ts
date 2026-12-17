@@ -762,7 +762,7 @@ function holdsHead(
  * whether the readers could read them: that comes from the readers. `bytes`: whether any segment it opened holds bytes,
  * from the same `fstat`, so the evidence it reports describes the same set of files the bracket compared.
  */
-function segmentsState(auditPath: string): { fingerprint: string; bytes: boolean } {
+export function segmentsState(auditPath: string): { fingerprint: string; bytes: boolean } {
 	let names: string[];
 	try {
 		names = readdirSync(auditPath)
