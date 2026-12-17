@@ -6,8 +6,26 @@ import { bootKey } from "../src/shared/boot-keys.js";
 
 describe("bootKey", () => {
 	it("skips on an ordinary key, Escape and Enter included, while the boot is up", () => {
-		for (const key of ["a", "Escape", "Enter", " ", "ArrowDown", "Backspace", "F5"]) {
+		for (const key of [
+			"a",
+			"Escape",
+			"Enter",
+			" ",
+			"ArrowDown",
+			"Backspace",
+			"F0",
+			"F13",
+			"F24",
+			"f5",
+		]) {
 			expect(bootKey({ key }, false, false)).toBe("skip");
+		}
+	});
+
+	it("leaves F1 to F12 to the browser: help, reload, full screen and the tools are not taken", () => {
+		for (let n = 1; n <= 12; n++) {
+			expect(bootKey({ key: `F${n}` }, false, false)).toBe("pass");
+			expect(bootKey({ key: `F${n}`, shiftKey: true } as never, false, false)).toBe("pass");
 		}
 	});
 
