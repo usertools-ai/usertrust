@@ -95,3 +95,48 @@ describe("HARDEN: the value of a flag may not start with `--`", () => {
 		expect(process.exitCode).not.toBe(2);
 	});
 });
+
+/** Run without `--json`, keeping what goes to standard output apart from what goes to standard error. */
+async function cliStreams(args: string[]): Promise<{ stdout: string[]; stderr: string[] }> {
+	process.chdir(tmp("flag-streams-"));
+	const stdout: string[] = [];
+	const stderr: string[] = [];
+	vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => {
+		stdout.push(a.map(String).join(" "));
+	});
+	vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => {
+		stderr.push(a.map(String).join(" "));
+	});
+	await anchorRun(args, { json: false });
+	return { stdout, stderr };
+}
+
+// `anchor export` appends its standard output to a write-once file in pull mode, and `export-bundle` is
+// fed straight to the verifier: a refusal on standard output would be written into the record or the bundle.
+describe("HARDEN: `anchor export` and `export-bundle` refuse on standard error, with standard output empty", () => {
+	it.each([
+		["export", ["--since", "--x"]],
+		["export", ["--bogus"]],
+		["export", ["stray"]],
+		["export-bundle", ["--since", "--x"]],
+		["export-bundle", ["--bogus"]],
+		["export-bundle", ["stray"]],
+	] as [string, string[]][])(
+		"`anchor %s %j` exits 2 with nothing on stdout",
+		async (action, rest) => {
+			const { stdout, stderr } = await cliStreams([action, ...rest]);
+
+			expect(stdout).toEqual([]);
+			expect(stderr.join("\n")).toContain(`usertrust anchor ${action}`);
+			expect(process.exitCode).toBe(2);
+		},
+	);
+
+	it("another action keeps its refusal on standard output (`anchor now --bogus`)", async () => {
+		const { stdout, stderr } = await cliStreams(["now", "--bogus"]);
+
+		expect(stdout.join("\n")).toContain("usertrust anchor now");
+		expect(stderr).toEqual([]);
+		expect(process.exitCode).toBe(2);
+	});
+});

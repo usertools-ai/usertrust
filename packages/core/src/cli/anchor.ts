@@ -527,6 +527,9 @@ export async function run(args: string[] = [], opts?: CliOptions): Promise<void>
 				if (action === "now" && args.includes("--scheduled"))
 					recordRefusedScheduledRun(root, message);
 			},
+			// `export` is appended to a write-once file in pull mode and `export-bundle` is fed to the
+			// verifier: a refusal must not reach their standard output.
+			action === "export" || action === "export-bundle",
 		)
 	) {
 		return;
