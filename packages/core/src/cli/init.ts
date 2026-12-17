@@ -13,6 +13,7 @@ import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import * as clack from "@clack/prompts";
+import { isExactRate } from "../ledger/exact.js";
 import type { ModelRates } from "../ledger/pricing.js";
 import { modelsForProvider, PRICING_TABLE, PRICING_TABLE_VERSION } from "../ledger/pricing.js";
 import { DEFAULT_BUDGET, VAULT_DIR } from "../shared/constants.js";
@@ -24,6 +25,11 @@ import {
 } from "../shared/private-fs.js";
 import { scrubForTerminal } from "./target.js";
 import { detectProvider, maskKey, validateKey } from "./validate-key.js";
+
+/** Dollars per 1M tokens to usertokens per 1K (x10), without float noise: 0.07 gives 0.7, not 0.7000000000000001. */
+function per1k(perMillion: number): number {
+	return Number((perMillion * 10).toPrecision(15));
+}
 
 export interface CliOptions {
 	json?: boolean;
@@ -460,13 +466,21 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 			}
 
 			// Convert $/1M to usertokens/1K: $X per 1M = X*10 usertokens per 1K
-			customRates[model] = {
-				inputPer1k: inputPerM * 10,
-				outputPer1k: outputPerM * 10,
-				...(cacheReadPerM !== undefined ? { cacheReadPer1k: cacheReadPerM * 10 } : {}),
-				...(cacheWritePerM !== undefined ? { cacheWritePer1k: cacheWritePerM * 10 } : {}),
-				...(cacheWrite1hPerM !== undefined ? { cacheWrite1hPer1k: cacheWrite1hPerM * 10 } : {}),
+			// `x * 10` alone writes float noise (0.07 * 10 is 0.7000000000000001), which is more than six places and
+			// would be refused at load; `per1k` shifts the decimal point and keeps 15 significant digits.
+			const entered = {
+				inputPer1k: per1k(inputPerM),
+				outputPer1k: per1k(outputPerM),
+				...(cacheReadPerM !== undefined ? { cacheReadPer1k: per1k(cacheReadPerM) } : {}),
+				...(cacheWritePerM !== undefined ? { cacheWritePer1k: per1k(cacheWritePerM) } : {}),
+				...(cacheWrite1hPerM !== undefined ? { cacheWrite1hPer1k: per1k(cacheWrite1hPerM) } : {}),
 			};
+			// A charge is added up exactly, so a rate finer than six decimal places per 1,000 tokens is refused.
+			if (!Object.values(entered).every(isExactRate)) {
+				clack.log.warn("Rates may have at most 6 decimal places per 1K tokens. Skipping.");
+				continue;
+			}
+			customRates[model] = entered;
 
 			clack.log.success(`Updated ${model}`);
 		}

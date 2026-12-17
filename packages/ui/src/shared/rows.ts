@@ -82,6 +82,12 @@ export interface LedgerRow {
 	cacheWrite1h?: { tokens?: number; ratePer1k?: number };
 	/** The version of the pricing table the applied rates came from. */
 	pricingTableVersion?: string;
+	/**
+	 * The arithmetic the cost was added up with, as the record names it: `exact-ceil-1` (the true ceiling of the true
+	 * sum) or `float-ceil-0` (the float fold every record written before exact charges used). Absent means the record
+	 * names none, which is the float fold.
+	 */
+	chargeFormula?: string;
 	hash: string;
 	previousHash: string;
 	integrity: RowIntegrity;
@@ -292,6 +298,9 @@ export function toLedgerRows(
 		if (pricingTableVersion !== undefined && pricingTableVersion !== "") {
 			row.pricingTableVersion = pricingTableVersion;
 		}
+		// Present when the record names one, whatever it says: `chargeOf` decides what a name it does not know means.
+		if (e.data.chargeFormula !== undefined)
+			row.chargeFormula = String(e.data.chargeFormula).slice(0, 40);
 		return row;
 	});
 }

@@ -17,6 +17,7 @@ import type {
 	RateSource,
 	TrustConfig,
 } from "../shared/types.js";
+import { ceilCharge, type ExactSum, exactSum, exactSumAsNumber } from "./exact.js";
 
 export interface ModelRates {
 	inputPer1k: number;
@@ -1059,7 +1060,7 @@ function usableTier(rates: ModelRates): LongPromptTier | undefined {
  * the row's own rates. Strictly greater: a prompt of exactly the threshold is the lower
  * tier. A row without a tier is returned as is, so untiered pricing is unchanged.
  *
- * This is THE tier decision. `tieredCostRaw` calls it, so every estimate, settle and
+ * This is THE tier decision. `tieredCostSum` calls it, so every estimate, settle and
  * stream inherits it; the record surfaces (`resolveAppliedRates`, the 1-hour field) are
  * resolved from its result so a receipt publishes the tier that priced it.
  */
@@ -1119,16 +1120,17 @@ export function snapshotRates(rates: ModelRates): ModelRates {
 }
 
 /**
- * Raw (unfloored) four-tier cost — the ONE place D1's cache-rate resolution
+ * The exact, unrounded four-tier cost: the ONE place D1's cache-rate resolution
  * (`effectiveCacheRate`) is applied to token counts. Both `costFromRates` and
  * `costFromRatesUnfloored` route through here so the two never drift and
- * there is exactly one rate-resolution site (D1).
+ * there is exactly one rate-resolution site (D1). It returns an `ExactSum`, never a
+ * float: the one division and the one rounding happen in `ledger/exact.ts`.
  *
  * Defends against non-finite/negative token counts (garbage `max_tokens`, or
  * provider usage that reports a negative/NaN value): any count that is not a
  * finite number >= 0 is treated as 0.
  */
-function tieredCostRaw(
+function tieredCostSum(
 	rowRates: ModelRates,
 	inputTokens: number,
 	outputTokens: number,
@@ -1136,7 +1138,7 @@ function tieredCostRaw(
 	cacheWriteTokens: number,
 	cacheWrite1hTokens: number,
 	promptTokensFloor: number,
-): number {
+): ExactSum {
 	const inTok = usableCount(inputTokens);
 	const outTok = usableCount(outputTokens);
 	const cacheReadTok = usableCount(cacheReadTokens);
@@ -1150,34 +1152,31 @@ function tieredCostRaw(
 		Math.max(inTok + cacheReadTok + cacheWriteTok, usableCount(promptTokensFloor)),
 	);
 
-	// OPERATION ORDER IS PART OF THE CONTRACT (review PR-85 P2-4). Multiply THEN
-	// divide — `(tokens * ratePer1k) / 1000`, never `(tokens / 1000) * ratePer1k`.
-	// The two are equal in real arithmetic and NOT equal in IEEE-754: `560 / 1000`
-	// is inexact, so the divide-first form yields 7.000000000000001 where the
-	// published form yields exactly 7, and the `Math.ceil` below turns that 1-ulp
-	// residue into a whole extra usertoken. This exact expression — mirrored in
-	// receipt.v2.schema.json, docs/api/types.mdx and the reconciliation integration
-	// test as `ceil(sum(counts x rates / 1000))` — is what an auditor recomputes
-	// from a receipt, so it must be what the money is computed with. Do not
-	// "simplify" the order.
-	const inputCost = (inTok * rates.inputPer1k) / 1000;
-	const outputCost = (outTok * rates.outputPer1k) / 1000;
-	const cacheReadCost =
-		(cacheReadTok * effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k)) / 1000;
 	// The 1-hour tokens are a SUBSET of cacheWriteTok (clamped to it), so the 5-minute
 	// term is the remainder and nothing is counted twice.
 	const write1hTok = clampWrite1h(cacheWrite1hTokens, cacheWriteTok);
-	// Each term multiplies THEN divides on its own, and the terms sum in the documented
-	// order (input, output, read, 5-minute write, 1-hour write): `ceil(sum(counts x rates /
-	// 1000))` is what an auditor recomputes, and summing two numerators before dividing
-	// rounds differently at the boundary (e.g. 607 / 1062 / 2800 / 2367 / 2059 on Sonnet
-	// lands a whole usertoken away from the per-term sum).
-	const cacheWrite5mCost =
-		((cacheWriteTok - write1hTok) * effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k)) /
-		1000;
-	const cacheWrite1hCost = (write1hTok * effectiveCacheWrite1hRate(rates)) / 1000;
 
-	return inputCost + outputCost + cacheReadCost + cacheWrite5mCost + cacheWrite1hCost;
+	// THE ARITHMETIC IS EXACT AND ITS ORDER DOES NOT MATTER. `exactSum` adds
+	// `count x ratePer1k` over whole-number units and the charge rounds UP once, at the end:
+	// `ceil(sum(counts x rates / 1000))`, floored at 1, is the true ceiling of the true sum,
+	// and it is what an auditor recomputes from a receipt (`chargeFormula: "exact-ceil-1"`).
+	// The earlier float fold (`float-ceil-0`, multiply THEN divide, summed in the order
+	// input, output, read, 5-minute write, 1-hour write) landed a hair above a whole number
+	// on some inputs and the ceiling charged one extra usertoken (580 where the terms add to
+	// exactly 579); it is no longer computed here, and a verifier keeps it for receipts written before it was replaced.
+	return exactSum([
+		{ count: inTok, ratePer1k: rates.inputPer1k },
+		{ count: outTok, ratePer1k: rates.outputPer1k },
+		{
+			count: cacheReadTok,
+			ratePer1k: effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k),
+		},
+		{
+			count: cacheWriteTok - write1hTok,
+			ratePer1k: effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k),
+		},
+		{ count: write1hTok, ratePer1k: effectiveCacheWrite1hRate(rates) },
+	]);
 }
 
 /**
@@ -1212,18 +1211,15 @@ export function costFromRates(
 	cacheWrite1hTokens = 0,
 	promptTokensFloor = 0,
 ): number {
-	return Math.max(
-		1,
-		Math.ceil(
-			tieredCostRaw(
-				rates,
-				inputTokens,
-				outputTokens,
-				cacheReadTokens,
-				cacheWriteTokens,
-				cacheWrite1hTokens,
-				promptTokensFloor,
-			),
+	return ceilCharge(
+		tieredCostSum(
+			rates,
+			inputTokens,
+			outputTokens,
+			cacheReadTokens,
+			cacheWriteTokens,
+			cacheWrite1hTokens,
+			promptTokensFloor,
 		),
 	);
 }
@@ -1248,14 +1244,16 @@ export function costFromRatesUnfloored(
 	cacheWriteTokens = 0,
 	cacheWrite1hTokens = 0,
 ): number {
-	return tieredCostRaw(
-		rates,
-		inputTokens,
-		outputTokens,
-		cacheReadTokens,
-		cacheWriteTokens,
-		cacheWrite1hTokens,
-		0,
+	return exactSumAsNumber(
+		tieredCostSum(
+			rates,
+			inputTokens,
+			outputTokens,
+			cacheReadTokens,
+			cacheWriteTokens,
+			cacheWrite1hTokens,
+			0,
+		),
 	);
 }
 

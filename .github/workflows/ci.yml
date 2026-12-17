@@ -195,6 +195,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The golden charge vectors (packages/core/tests/fixtures/charge-vectors.json) are written by a second
+      # implementation of the charge arithmetic: stdlib-only Python (fractions, no installs, no network). This step
+      # regenerates them and fails on any difference, and checks the 100,000-call digest the TypeScript test pins.
+      - name: Charge oracle (stdlib Python)
+        run: python3 -I packages/core/tests/fixtures/charge-oracle.py --check
       # scan-linear.test.ts runs in the scan-linear job below, not here (see that job).
       # ONE run: the coverage thresholds (lines 92, branches 84, functions 90, statements 92) are in vitest.config.ts
       # under `coverage.thresholds`, which vitest enforces in this same run by exiting non-zero below them. They used

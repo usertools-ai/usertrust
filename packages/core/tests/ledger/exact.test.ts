@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Usertools, Inc.
+
+/**
+ * `ledger/exact.ts`: the exact charge arithmetic.
+ *
+ * Three independent oracles hold it:
+ *   1. `fixtures/charge-vectors.json`, written by `fixtures/charge-oracle.py` (stdlib Python, fractions). This file
+ *      reads it and also REPRODUCES its calls from the seed, so the TypeScript generator below is tied to the Python one.
+ *   2. A BigInt recompute in this file that parses each rate by a different route (`toFixed(6)`), run over 1,000,000
+ *      seeded calls.
+ *   3. The earlier float fold, kept here only as a POSITIVE CONTROL: the property run must see it differ from the exact
+ *      answer at least once, or a run in which it never differs would prove nothing.
+ */
+
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+	CHARGE_FORMULA,
+	ceilCharge,
+	chargeExact,
+	exactSum,
+	exactSumAsNumber,
+	InexactRateError,
+	isExactRate,
+	LEGACY_CHARGE_FORMULA,
+	RATE_PLACES,
+} from "../../src/ledger/exact.js";
+
+const HERE = import.meta.dirname;
+const VECTORS = JSON.parse(
+	readFileSync(join(HERE, "..", "fixtures", "charge-vectors.json"), "utf-8"),
+) as {
+	generator: string;
+	seed: string;
+	order: string[];
+	cases: Vector[];
+	divergent: Vector[];
+};
+
+interface Vector {
+	counts: number[];
+	rates: number[];
+	exact: number;
+	float: number;
+}
+
+const terms = (counts: readonly number[], rates: readonly number[]) =>
+	counts.map((count, i) => ({ count, ratePer1k: rates[i] as number }));
+
+/** The earlier arithmetic (`float-ceil-0`): multiply THEN divide, sum as floats in order, round up, floor at 1. */
+function floatFold(counts: readonly number[], rates: readonly number[]): number {
+	let sum = 0;
+	for (let i = 0; i < counts.length; i++)
+		sum += ((counts[i] as number) * (rates[i] as number)) / 1000;
+	return Math.max(1, Math.ceil(sum));
+}
+
+/** A rate as a whole number of millionths, the form both languages can print identically. */
+const rateUnits = (rate: number): string => BigInt(rate.toFixed(6).replace(".", "")).toString();
+
+/** A second exact recompute: each rate is parsed through `toFixed(6)`, not through `String`, and a fractional count is
+ *  doubled (exact in a double) until it is whole, instead of being read from its bits. */
+function bigintCharge(counts: readonly number[], rates: readonly number[]): number {
+	const parts = counts.map((c) => {
+		let whole = c > 0 && Number.isFinite(c) ? c : 0;
+		let shift = 0;
+		while (!Number.isInteger(whole)) {
+			whole *= 2;
+			shift++;
+		}
+		return { whole: BigInt(whole), shift };
+	});
+	const finest = Math.max(0, ...parts.map((p) => p.shift));
+	let numerator = 0n;
+	for (let i = 0; i < parts.length; i++) {
+		const units = BigInt((rates[i] as number).toFixed(6).replace(".", ""));
+		numerator +=
+			((parts[i] as { whole: bigint }).whole <<
+				BigInt(finest - (parts[i] as { shift: number }).shift)) *
+			units;
+	}
+	const denominator = 1_000_000_000n << BigInt(finest);
+	const whole = (numerator + denominator - 1n) / denominator;
+	return Number(whole < 1n ? 1n : whole);
+}
+
+// ── The generator: the same one `fixtures/charge-oracle.py` carries ──
+
+const MASK = (1n << 64n) - 1n;
+class SplitMix64 {
+	private state: bigint;
+	constructor(seed: bigint) {
+		this.state = seed & MASK;
+	}
+	next(): bigint {
+		this.state = (this.state + 0x9e3779b97f4a7c15n) & MASK;
+		let z = this.state;
+		z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & MASK;
+		z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & MASK;
+		return z ^ (z >> 31n);
+	}
+	below(n: number): number {
+		return Number(this.next() % BigInt(n));
+	}
+}
+
+const COUNT_CEILINGS = [1, 100, 10_000, 1_000_000, 100_000_000];
+const count = (rng: SplitMix64): number =>
+	rng.below(4) === 0 ? 0 : rng.below(COUNT_CEILINGS[rng.below(COUNT_CEILINGS.length)] as number);
+const rate = (rng: SplitMix64): number => {
+	if (rng.below(8) === 0) return 0;
+	const places = rng.below(7);
+	const units = rng.below(10 ** (4 + places));
+	return Number(`${units}e-${places}`);
+};
+function draw(rng: SplitMix64): [number[], number[]] {
+	const counts = Array.from({ length: 5 }, () => count(rng));
+	const rates = Array.from({ length: 5 }, () => rate(rng));
+	return [counts, rates];
+}
+function drawRound(rng: SplitMix64): [number[], number[]] {
+	const counts = Array.from({ length: 5 }, () => (rng.below(5) !== 0 ? 1000 * rng.below(2000) : 0));
+	const rates = Array.from({ length: 5 }, () => {
+		const places = 1 + rng.below(3);
+		return Number(`${rng.below(10 ** (3 + places))}e-${places}`);
+	});
+	return [counts, rates];
+}
+
+describe("the golden vectors (written by charge-oracle.py)", () => {
+	it("every call: chargeExact equals the oracle's exact charge", () => {
+		expect(VECTORS.cases.length).toBeGreaterThan(2000);
+		for (const v of VECTORS.cases) {
+			expect(chargeExact(terms(v.counts, v.rates)), JSON.stringify(v)).toBe(v.exact);
+		}
+	});
+
+	it("every call: the oracle's float column is the earlier fold, and the fold never charged LESS than the exact answer", () => {
+		for (const v of [...VECTORS.cases, ...VECTORS.divergent]) {
+			expect(floatFold(v.counts, v.rates), JSON.stringify(v)).toBe(v.float);
+			expect(v.float, JSON.stringify(v)).toBeGreaterThanOrEqual(v.exact);
+		}
+	});
+
+	it("the divergent calls are real: float and exact differ by exactly one usertoken, and exact is the true ceiling", () => {
+		expect(VECTORS.divergent.length).toBe(25);
+		for (const v of VECTORS.divergent) {
+			expect(v.float - v.exact, JSON.stringify(v)).toBe(1);
+			expect(chargeExact(terms(v.counts, v.rates)), JSON.stringify(v)).toBe(v.exact);
+			expect(bigintCharge(v.counts, v.rates), JSON.stringify(v)).toBe(v.exact);
+		}
+	});
+
+	it("the Sonnet call that exposed the float fold charges 321, not 322", () => {
+		const first = VECTORS.cases[0] as Vector;
+		expect(first.counts).toEqual([607, 1062, 2800, 308, 2059]);
+		expect(chargeExact(terms(first.counts, first.rates))).toBe(321);
+		expect(first.float).toBe(322);
+	});
+
+	it("the TypeScript generator reproduces the Python one, call for call, from the seed", () => {
+		const fixed = 14; // the hand-picked shapes that open the file
+		const rng = new SplitMix64(BigInt(VECTORS.seed));
+		for (let i = 0; i < 2000; i++) {
+			const [counts, rates] = draw(rng);
+			const v = VECTORS.cases[fixed + i] as Vector;
+			expect({ counts, rates }, `random call ${i}`).toEqual({ counts: v.counts, rates: v.rates });
+		}
+		const found: Vector[] = [];
+		while (found.length < VECTORS.divergent.length) {
+			const [counts, rates] = drawRound(rng);
+			const exact = bigintCharge(counts, rates);
+			const float = floatFold(counts, rates);
+			if (float !== exact) found.push({ counts, rates, exact, float });
+		}
+		expect(found).toEqual(VECTORS.divergent);
+	});
+});
+
+describe("1,000,000 seeded calls against an independent BigInt recompute", () => {
+	it("agrees on every call, and the float fold is seen to differ (the positive control)", () => {
+		const rng = new SplitMix64(0xc0ffee0000000001n);
+		let floatDiffered = 0;
+		let floatLower = 0;
+		const digest = createHash("sha256");
+		const CALLS = 1_000_000;
+		for (let i = 0; i < CALLS; i++) {
+			// Half the calls are the round shape: that is where a float total meets a whole number.
+			const [counts, rates] = i % 2 === 0 ? draw(rng) : drawRound(rng);
+			const exact = chargeExact(terms(counts, rates));
+			const oracle = bigintCharge(counts, rates);
+			if (exact !== oracle)
+				expect.fail(`call ${i}: ${JSON.stringify({ counts, rates })} ${exact} vs ${oracle}`);
+			const float = floatFold(counts, rates);
+			if (float !== exact) floatDiffered++;
+			if (float < exact) floatLower++;
+			if (i < 100_000)
+				digest.update(`${counts.join(",")}|${rates.map(rateUnits).join(",")}|${exact}\n`);
+		}
+		expect(
+			floatDiffered,
+			"the float fold must differ somewhere, or this run proves nothing",
+		).toBeGreaterThan(0);
+		expect(floatLower, "the float fold never charged less than the exact answer").toBe(0);
+		// The agreement pin: the proxy's own test generates the same first 100,000 calls with the same generator and pins
+		// the same digest, so the two repositories are held to one list of answers without importing each other.
+		expect(digest.digest("hex")).toBe(AGREEMENT_SHA256);
+	}, 120_000);
+});
+
+/** sha256 of the first 100,000 calls of the seeded run above, as `counts|rate millionths|charge` lines. `charge-oracle.py --digest` computes the same figure. */
+const AGREEMENT_SHA256 = "cd4a34e91704f1d81df71d593548bbc36dcc1606e5df425f77caa881aadc47ce";
+
+describe("what a rate and a count are", () => {
+	it("names the formulas", () => {
+		expect(CHARGE_FORMULA).toBe("exact-ceil-1");
+		expect(LEGACY_CHARGE_FORMULA).toBe("float-ceil-0");
+		expect(RATE_PLACES).toBe(6);
+	});
+
+	it("refuses a rate it cannot price exactly", () => {
+		for (const bad of [
+			0.0000001,
+			1e-7,
+			0.1234567,
+			-1,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			1 / 3,
+		]) {
+			expect(() => exactSum([{ count: 1, ratePer1k: bad }]), String(bad)).toThrow(InexactRateError);
+			expect(isExactRate(bad), String(bad)).toBe(false);
+		}
+	});
+
+	it("accepts the finest rate, whole rates and large rates", () => {
+		for (const good of [0, 0.000001, 0.5, 37.5, 30, 999.999999, 1e21]) {
+			expect(isExactRate(good), String(good)).toBe(true);
+		}
+		expect(chargeExact([{ count: 1, ratePer1k: 0.000001 }])).toBe(1);
+	});
+
+	it("does not read the rate of a term that prices no tokens", () => {
+		expect(
+			chargeExact([
+				{ count: 0, ratePer1k: Number.NaN },
+				{ count: 1000, ratePer1k: 2 },
+			]),
+		).toBe(2);
+		expect(
+			chargeExact([
+				{ count: Number.NaN, ratePer1k: 0.1234567 },
+				{ count: 1000, ratePer1k: 2 },
+			]),
+		).toBe(2);
+	});
+
+	it("treats a count that is not finite and above zero as zero, and keeps a fractional count exact", () => {
+		expect(chargeExact([{ count: -5, ratePer1k: 1000 }])).toBe(1);
+		expect(chargeExact([{ count: Number.POSITIVE_INFINITY, ratePer1k: 1000 }])).toBe(1);
+		// 0.4 of a token at 3000 per 1,000 is 1.2, so 2; 1001.2 tokens at 1000 per 1,000 is 1001.2, so 1002
+		expect(chargeExact([{ count: 0.4, ratePer1k: 3000 }])).toBe(2);
+		expect(chargeExact([{ count: 1001.2, ratePer1k: 1000 }])).toBe(1002);
+		// a half token at 2 per 1,000 is 0.001: one, not the one a whole token would round to anyway
+		expect(chargeExact([{ count: 1000.5, ratePer1k: 1 }])).toBe(2);
+		// the case that matters: rounding the counts up first would give 656; the exact value gives 655
+		expect(
+			chargeExact([
+				{ count: 16879.5, ratePer1k: 30 },
+				{ count: 990.5, ratePer1k: 150 },
+			]),
+		).toBe(655);
+		// the smallest positive double is a real, tiny count: it never overflows the denominator
+		expect(chargeExact([{ count: 5e-324, ratePer1k: 999.999999 }])).toBe(1);
+		expect(exactSumAsNumber(exactSum([{ count: 5e-324, ratePer1k: 1 }]))).toBeGreaterThanOrEqual(0);
+	});
+
+	it("a fractional count never charges above the earlier float answer, over 200,000 seeded calls", () => {
+		let state = 0x5eedn;
+		const next = () => {
+			state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+			return Number(state >> 11n) / 2 ** 53;
+		};
+		const rates = [30, 150, 3, 37.5, 60];
+		let above = 0;
+		for (let i = 0; i < 200_000; i++) {
+			const counts = rates.map((_, j) => (j < 2 ? Math.floor(next() * 20000) + next() : 0));
+			if (chargeExact(terms(counts, rates)) > floatFold(counts, rates)) above++;
+		}
+		expect(above).toBe(0);
+	});
+
+	it("floors at 1, rounds a total that is exactly whole to itself, and one millionth over rounds up", () => {
+		expect(chargeExact([])).toBe(1);
+		expect(chargeExact([{ count: 1000, ratePer1k: 1 }])).toBe(1);
+		expect(chargeExact([{ count: 2000, ratePer1k: 1 }])).toBe(2);
+		expect(chargeExact([{ count: 1000, ratePer1k: 1.000001 }])).toBe(2);
+	});
+
+	it("the order of the terms does not matter", () => {
+		const a = [
+			{ count: 607, ratePer1k: 30 },
+			{ count: 1062, ratePer1k: 150 },
+			{ count: 308, ratePer1k: 37.5 },
+		];
+		expect(chargeExact([...a].reverse())).toBe(chargeExact(a));
+	});
+
+	it("exactSumAsNumber keeps a true 0.03 as 0.03 and never rounds it to 1", () => {
+		const sum = exactSum([{ count: 30, ratePer1k: 1 }]);
+		expect(exactSumAsNumber(sum)).toBeCloseTo(0.03, 12);
+		expect(ceilCharge(sum)).toBe(1);
+	});
+
+	it("a charge above 2^53 converts to the nearest double instead of throwing", () => {
+		const huge = chargeExact([{ count: 2 ** 53, ratePer1k: 1_000_000 }]);
+		expect(Number.isFinite(huge)).toBe(true);
+		expect(huge).toBeGreaterThan(2 ** 53);
+	});
+});

@@ -1614,23 +1614,24 @@ describe("1-hour cache-write tier", () => {
 });
 
 describe("1-hour write arithmetic matches the auditor's recompute exactly", () => {
-	// The documented recompute is ceil(sum(counts x rates / 1000)): each term multiplies THEN
-	// divides on its own, and the terms sum in the order input, output, read, 5-minute write,
-	// 1-hour write. Settlement must group identically, or an honest receipt fails to reproduce.
+	// The documented recompute is max(1, ceil(sum(counts x rates / 1000))), added up in WHOLE NUMBERS: every rate here has
+	// at most 3 decimal places, so it is scaled by 1000 to an integer, the products are summed as BigInts, and there is one
+	// division and one rounding at the end. This oracle shares no code with `ledger/exact.ts`.
 	const audit = (
 		r: { in: number; out: number; read: number; w5: number; w1: number },
 		n: { in: number; out: number; read: number; w: number; h: number },
-	) =>
-		Math.max(
-			1,
-			Math.ceil(
-				(n.in * r.in) / 1000 +
-					(n.out * r.out) / 1000 +
-					(n.read * r.read) / 1000 +
-					((n.w - n.h) * r.w5) / 1000 +
-					(n.h * r.w1) / 1000,
-			),
-		);
+	) => {
+		const scaled = (rate: number) => BigInt(Math.round(rate * 1000));
+		const numerator =
+			BigInt(n.in) * scaled(r.in) +
+			BigInt(n.out) * scaled(r.out) +
+			BigInt(n.read) * scaled(r.read) +
+			BigInt(n.w - n.h) * scaled(r.w5) +
+			BigInt(n.h) * scaled(r.w1);
+		const denominator = 1000n * 1000n;
+		const ceiling = (numerator + denominator - 1n) / denominator;
+		return Number(ceiling < 1n ? 1n : ceiling);
+	};
 	const SONNET_RATES = { in: 30, out: 150, read: 3, w5: 37.5, w1: 60 };
 
 	it("the counts that exposed a numerator-grouping drift (321 vs 322) reproduce", () => {
@@ -1643,6 +1644,9 @@ describe("1-hour write arithmetic matches the auditor's recompute exactly", () =
 			n.w,
 			n.h,
 		);
+		// The float fold this replaced added the terms as binary floats and charged 322; the true sum is 321.0000...
+		// so the true ceiling is 321.
+		expect(cost).toBe(321);
 		expect(cost).toBe(audit(SONNET_RATES, n));
 	});
 

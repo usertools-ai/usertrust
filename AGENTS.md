@@ -654,7 +654,7 @@ mutable object would let a caller rewrite the rates the chain records without to
 **The 1-hour cache-write tier is a SUBSET of the write total, and its receipt field is at the ROOT.**
 `cacheWriteTokens` stays the TOTAL written; `cacheWrite1hTokens` is how much of it was the 1-hour
 kind (`NormalizedUsage`, `SettleParams`, `POST /v1/settle` with capability `cache-write-1h`). Cost
-is `(total - 1h) x cacheWritePer1k + 1h x cacheWrite1hPer1k` through the one `tieredCostRaw`, the
+is `(total - 1h) x cacheWritePer1k + 1h x cacheWrite1hPer1k` through the one `tieredCostSum` (exact whole-number arithmetic, `ledger/exact.ts`), the
 1-hour count clamped to the total in `sanitizeUsage` and again in the cost, so it can never be
 summed into a larger bill than the provider reported. `cacheWrite1hPer1k` is explicit on every
 Anthropic row; an absent one resolves in `effectiveCacheWrite1hRate` (the one site) to the dearer of

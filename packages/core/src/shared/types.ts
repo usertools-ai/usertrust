@@ -2,6 +2,7 @@
 // Copyright 2026 Usertools, Inc.
 
 import { z } from "zod";
+import { isExactRate } from "../ledger/exact.js";
 import { DEFAULT_TIGERBEETLE_ADDRESS } from "./constants.js";
 import { parentUserIdRefusal } from "./ids.js";
 
@@ -37,8 +38,9 @@ export type RateSource = "table" | "custom" | "local-model" | "local-default" | 
  *
  * Together with {@link ReceiptUsage} this is what makes the narrowed
  * reconciliation claim checkable: `ceil(sum(counts x rates / 1000))`, floored
- * at 1, reproduces `TrustReceipt.cost` exactly — from the record alone, with no
- * access to the pricing table, the config, or this codebase.
+ * at 1, added up in whole numbers (`chargeFormula: "exact-ceil-1"`), reproduces
+ * `TrustReceipt.cost` exactly — from the record alone, with no access to the
+ * pricing table, the config, or this codebase.
  */
 export interface AppliedRates {
 	inputPer1k: number;
@@ -129,7 +131,8 @@ export interface TrustReceipt {
 	 * omitted outright, never zero-filled.
 	 *
 	 * With `pricing.appliedRates` this is the whole reconciliation surface:
-	 * `ceil(sum(counts x rates / 1000))` floored at 1 equals `cost`.
+	 * `ceil(sum(counts x rates / 1000))` floored at 1 equals `cost`, added up as
+	 * `chargeFormula` names (absent: the earlier float fold, `float-ceil-0`).
 	 */
 	usage?: ReceiptUsage;
 	/**
@@ -143,6 +146,15 @@ export interface TrustReceipt {
 	 * + cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 	 */
 	cacheWrite1h?: CacheWrite1h;
+	/**
+	 * The arithmetic `cost` was added up and rounded with. `"exact-ceil-1"`: the true ceiling of the true sum,
+	 * `max(1, ceil(sum(counts x rates / 1000)))` computed in whole numbers (`ledger/exact.ts`). A receipt without this
+	 * field was priced by `"float-ceil-0"`, the earlier float fold, whose total could land a hair above a whole number and
+	 * charge one extra usertoken. A ROOT field for the reason `cacheWrite1h` is: the v2 schema closes `usage` and
+	 * `pricing`, so a field added inside either would make every v2 validator reject every receipt. Present on every LLM
+	 * receipt this version mints, including an estimated one (its metered estimate is added up the same way).
+	 */
+	chargeFormula?: "exact-ceil-1";
 	/** Number of chunks delivered to the consumer (streaming calls only). */
 	chunksDelivered?: number;
 	/** Action kind for governed non-LLM actions. Absent for LLM calls (backward compat). */
@@ -166,7 +178,7 @@ export interface TrustReceipt {
 	 * rates this cost was metered with, and the pricing-table version they came
 	 * from. With {@link TrustReceipt.usage} it is everything an auditor needs —
 	 * `ceil(sum(counts x rates / 1000))` floored at 1 reproduces `cost` exactly,
-	 * from the record alone.
+	 * from the record alone, added up as `chargeFormula` names.
 	 *
 	 * WHY THIS IS A TOP-LEVEL BLOCK AND NOT PART OF `meter` (review PR-85 P1-1).
 	 * The published `receipt.v1.schema.json` sets `additionalProperties: false`
@@ -239,14 +251,23 @@ export interface TrustedResponse<T> {
  * same zero-billing outcome one indirection away). `.nonnegative()` still admits
  * an explicit 0, which `costFromRates` honours as a deliberate override.
  */
+// A rate is priced exactly (`ledger/exact.ts`), so one with more than six decimal places is refused at load rather
+// than rounded: a charge must be the sum its receipt shows.
+const exactRate = () =>
+	z
+		.number()
+		.finite()
+		.nonnegative()
+		.refine(isExactRate, { message: "a rate may have at most 6 decimal places" });
+
 const RateSchema = z.object({
-	inputPer1k: z.number().finite().nonnegative(),
-	outputPer1k: z.number().finite().nonnegative(),
-	cacheReadPer1k: z.number().finite().nonnegative().optional(),
-	cacheWritePer1k: z.number().finite().nonnegative().optional(),
+	inputPer1k: exactRate(),
+	outputPer1k: exactRate(),
+	cacheReadPer1k: exactRate().optional(),
+	cacheWritePer1k: exactRate().optional(),
 	// The 1-hour cache-write rate. Optional and undeclared-means-stripped, like the other
 	// cache tiers: absent resolves to the dearer of the 5-minute write and 2x input.
-	cacheWrite1hPer1k: z.number().finite().nonnegative().optional(),
+	cacheWrite1hPer1k: exactRate().optional(),
 });
 
 export const TrustConfigSchema = z.object({
