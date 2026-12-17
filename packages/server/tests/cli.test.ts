@@ -156,6 +156,12 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 
 		expect(code).toBe(1);
 		expect(stderr()).toContain("usertrust-server failed to start:");
+		// The refusal came from the ledger probe, with the configured address cleaned: the escapes
+		// are gone and what was around them (the port, the trailing X) is printed. A held server
+		// port makes a skipped probe fail with EADDRINUSE instead, which would also hold a
+		// "failed to start" line.
+		expect(stderr()).toContain(`127.0.0.1:${ledgerPort}X`);
+		expect(stderr()).not.toContain("EADDRINUSE");
 		expect(stderr()).not.toContain("\x1b");
 		expect(stderr()).not.toContain("\u009b");
 		expect(stderr()).not.toContain("[2J");

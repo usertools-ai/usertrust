@@ -17,7 +17,7 @@
  *    kernel hands out for port 0, so no test's listener lands on it.
  */
 
-import { connect, createServer, type Server } from "node:net";
+import { connect, createServer, type Server, type Socket } from "node:net";
 
 /** The port a `usertrust-server` process printed, or undefined before its "listening on" line. */
 export function listeningPort(stderr: string): number | undefined {
@@ -70,18 +70,24 @@ export async function holdPort(): Promise<HeldPort> {
  * for port 0 and nothing in a test run listens there. A connect is tried once, and a port that
  * answers fails the test by name rather than being walked around.
  */
-export async function refusedPort(): Promise<number> {
+export async function refusedPort(
+	dial: (port: number, host: string) => Pick<Socket, "once" | "destroy"> = connect,
+): Promise<number> {
 	const port = 1;
-	const answered = await new Promise<boolean>((resolve) => {
-		const socket = connect(port, "127.0.0.1");
+	const outcome = await new Promise<string>((resolve) => {
+		const socket = dial(port, "127.0.0.1");
 		socket.once("connect", () => {
 			socket.destroy();
-			resolve(true);
+			resolve("answered");
 		});
-		socket.once("error", () => resolve(false));
+		socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "error"));
 	});
-	if (answered) {
-		throw new Error(`something listens on 127.0.0.1:${port}; this test needs a refused port`);
+	// Only a refusal is a refusal: a sandbox that forbids the socket (EPERM) or a route that is
+	// gone says nothing about what the server under test will meet.
+	if (outcome !== "ECONNREFUSED") {
+		throw new Error(
+			`a connect to 127.0.0.1:${port} ended ${outcome}, not ECONNREFUSED; this test needs a port that refuses`,
+		);
 	}
 	return port;
 }
