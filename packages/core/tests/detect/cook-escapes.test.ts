@@ -54,8 +54,8 @@ const ESCAPES: Array<[string, string]> = [
 	["the other single-character escapes", String.raw`\r\t\b\f\v`],
 	["a line continuation", "mini\\\nmatch"],
 	["a CRLF line continuation", "mini\\\r\nmatch"],
-	["a line continuation on U+2028", "mini\\ match"],
-	["a line continuation on U+2029", "mini\\ match"],
+	["a line continuation on U+2028", "mini\\\u2028match"],
+	["a line continuation on U+2029", "mini\\\u2029match"],
 	["a short hex escape", String.raw`a\x6b`],
 ];
 

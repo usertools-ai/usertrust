@@ -28,7 +28,7 @@ function cookOne(body: string): string {
 	if (body.length === 1) {
 		// a line continuation joins the two lines; any other character stands for itself, but for
 		// the six that name a control character
-		if (body === "\n" || body === "\r" || body === " " || body === " ") return "";
+		if (body === "\n" || body === "\r" || body === "\u2028" || body === "\u2029") return "";
 		if (body >= "0" && body <= "7") return String.fromCharCode(Number.parseInt(body, 8));
 		return SINGLE[body] ?? body;
 	}
