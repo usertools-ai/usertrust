@@ -6,16 +6,20 @@
 # serves usertrust-server and usertrust-ui with the dependency tree the release claims they ship
 # (docs/releasing.md, "The shipped dependency tree"). The publish workflow runs it in its
 # `shipped-tree` job, after `publish`; run it by hand with a version and its tag (v<version>).
-# For each of the two, all three of these must hold:
+# Before anything is read, the registry must serve ALL SIX packages at this version: the tarball of
+# each is fetched (`npm pack <name>@<version>`, checked against the registry's integrity), and a
+# package the registry has not served yet is tried again, up to $SHRINKWRAP_LIST_TRIES rounds
+# $SHRINKWRAP_WAIT_S apart. A fresh publish's metadata can show a version before its tarball is
+# served (the v6.0.0 run read the tarball at once and got a 404 for a package that was published).
+# Then, for each of usertrust-server and usertrust-ui, all three of these must hold:
 #  1. the registry reports `_hasShrinkwrap: true` for <name>@<version>. npm honours a dependency's
 #     npm-shrinkwrap.json only when that flag is set. A fresh publish can take a while to appear,
 #     so the flag is polled ($SHRINKWRAP_TRIES times, $SHRINKWRAP_WAIT_S apart);
-#  2. the registry's tarball (`npm pack <name>@<version>`, which npm checks against the registry's
-#     integrity) carries an npm-shrinkwrap.json byte-identical to `release.sh shrinkwrap <commit>`;
+#  2. the registry's tarball (the one fetched above) carries an npm-shrinkwrap.json byte-identical to `release.sh shrinkwrap <commit>`;
 #  3. a clean install by name, into an empty directory with its own cache and --ignore-scripts,
 #     places the tree exactly as that shrinkwrap writes it, place by place and both ways
 #     (`shrinkwrap-acceptance.mjs placed`).
-# Both packages are always checked. Any failure prints ::error:: lines, writes the job summary,
+# Both packages are always checked, unless the six are not all served. Any failure prints ::error:: lines, writes the job summary,
 # and exits 1: the release's CHANGELOG claim is then wrong and gets a correction the same day.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -24,6 +28,7 @@ COMMIT=${2:?usage: shrinkwrap-published.sh <version> <commit>}
 NPM=${SHRINKWRAP_NPM:-npm}
 TRIES=${SHRINKWRAP_TRIES:-30}
 WAIT_S=${SHRINKWRAP_WAIT_S:-10}
+LIST_TRIES=${SHRINKWRAP_LIST_TRIES:-60}
 HELP="node scripts/shrinkwrap-acceptance.mjs"
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/shrinkwrap-published.XXXXXX")
 bad=()
@@ -41,6 +46,12 @@ attempt() { # attempt <n> <command...>: the command, up to n times, 5 s apart (a
 		[ "$i" -lt "$n" ] && sleep "$((WAIT_S < 5 ? WAIT_S : 5))"
 	done
 	return 1
+}
+
+fetch_one() { # fetch_one <npm name>: its tarball from the registry, into $work/pack/<name>
+	local dir=$work/pack/$1
+	mkdir -p "$dir"
+	(cd "$dir" && "$NPM" pack "$1@$VERSION" >/dev/null 2>"$dir/pack.err")
 }
 
 check() { # check <dir under packages/>
@@ -65,12 +76,7 @@ check() { # check <dir under packages/>
 		broken "$pkg" "release.sh shrinkwrap $COMMIT $d $VERSION failed"
 		return
 	fi
-	mkdir -p "$work/$d.pack"
-	if ! attempt 3 bash -c 'cd "$1" && "$2" pack "$3" >/dev/null 2>"$1/pack.err"' _ "$work/$d.pack" "$NPM" "$pkg@$VERSION"; then
-		broken "$pkg" "npm pack from the registry failed: $(tail -c 600 "$work/$d.pack/pack.err" | tr '\n' ' ')"
-		return
-	fi
-	if ! tar -xOzf "$work/$d.pack/$pkg-$VERSION.tgz" package/npm-shrinkwrap.json >"$work/$d.shipped.json" 2>/dev/null; then
+	if ! tar -xOzf "$work/pack/$pkg/$pkg-$VERSION.tgz" package/npm-shrinkwrap.json >"$work/$d.shipped.json" 2>/dev/null; then
 		broken "$pkg" "the registry's tarball carries no npm-shrinkwrap.json"
 		return
 	fi
@@ -96,7 +102,27 @@ check() { # check <dir under packages/>
 	fi
 }
 
-for d in server ui; do check "$d"; done
+# 0. All six are served before any is read.
+names=$(bash scripts/release.sh names) || {
+	echo "::error::release.sh names failed"
+	exit 2
+}
+missing=$names
+for ((round = 1; round <= LIST_TRIES; round++)); do
+	still=""
+	for pkg in $missing; do fetch_one "$pkg" || still="$still $pkg"; done
+	missing=${still# }
+	[ -z "$missing" ] && break
+	[ "$round" -lt "$LIST_TRIES" ] && sleep "$WAIT_S"
+done
+if [ -n "$missing" ]; then
+	for pkg in $missing; do
+		broken "$pkg" "the registry did not serve its tarball after $LIST_TRIES rounds: $(tail -c 300 "$work/pack/$pkg/pack.err" | tr '\n' ' ')"
+	done
+else
+	echo "all six packages are served at $VERSION"
+	for d in server ui; do check "$d"; done
+fi
 
 if [ "${#bad[@]}" -gt 0 ]; then
 	summary "### The shipped dependency tree check FAILED for v$VERSION"

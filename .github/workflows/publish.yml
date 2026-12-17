@@ -194,8 +194,10 @@ jobs:
         # can't publish; a bare `tsc -b` would skip the .test-d.ts.
         run: npm run typecheck
 
+      # Stops at the first failing test (vitest's --bail): a leg that has already failed reports in
+      # seconds, not after the rest of the suite (the two failed legs of the 6.0.0 run took 49 min).
       - name: Test
-        run: npx vitest run
+        run: npx vitest run --bail=1
 
       # A release that failed to publish after pushing its tag is finished with republish,
       # never abandoned by bumping past it.

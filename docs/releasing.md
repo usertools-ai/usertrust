@@ -536,8 +536,10 @@ of every project that depends on it.
      requires npm to place it as written. It reads the public registry, so an outage must block no
      merge and no release; a failure is loud instead (an `::error::`, a failed run, the job summary).
 - **After the publish,** the publish workflow's `shipped-tree` job checks what the registry now
-  serves (`scripts/shrinkwrap-published.sh <version> <commit>`, which also runs by hand). For each of
-  usertrust-server and usertrust-ui it requires all three: the registry reports `_hasShrinkwrap:
+  serves (`scripts/shrinkwrap-published.sh <version> <commit>`, which also runs by hand). It first
+  waits, up to ten minutes, until the registry serves the tarball of all six packages at that version
+  (a fresh publish's metadata can show a version before its tarball is served), and reads nothing
+  before that. Then, for each of usertrust-server and usertrust-ui, it requires all three: the registry reports `_hasShrinkwrap:
   true` for that version; the registry's tarball carries an `npm-shrinkwrap.json` byte-identical to
   the one the release commit gives; and a clean install by name, into an empty directory with
   `--ignore-scripts`, places the tree exactly as that file writes it. It holds no write token, no

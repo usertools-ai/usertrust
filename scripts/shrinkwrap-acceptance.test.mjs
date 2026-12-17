@@ -155,6 +155,7 @@ describe("shrinkwrap-acceptance.sh files: the registry work after the verdict is
 //   flag-<pkg>       what view prints (default "true")
 //   served-<pkg>.json the npm-shrinkwrap.json pack puts in the tarball (none: no file in the tarball)
 //   installed-<pkg>.json the tree install places under node_modules/<pkg> (default: served)
+//   packfail-<pkg>   how many of the first pack calls fail with a 404, as a registry that lists a version before it serves the tarball (default 0)
 //   calls             one line per call
 const FAKE_NPM = `#!/usr/bin/env node
 const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
@@ -164,6 +165,8 @@ fs.appendFileSync(path.join(F, "calls"), a.join(" ") + "\\n");
 const opt = (n) => { const f = path.join(F, n); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : undefined; };
 if (a[0] === "view") { process.stdout.write((opt("flag-" + pkg) ?? "true").trim() + "\\n"); process.exit(0); }
 if (a[0] === "pack") {
+	const left = parseInt(opt("packfail-" + pkg) ?? "0", 10);
+	if (left > 0) { fs.writeFileSync(path.join(F, "packfail-" + pkg), String(left - 1)); process.stderr.write("npm error 404 Not Found - " + pkg + "-" + ver + ".tgz\\n"); process.exit(1); }
 	const t = fs.mkdtempSync(path.join(F, "pack-")); fs.mkdirSync(path.join(t, "package"));
 	fs.writeFileSync(path.join(t, "package/package.json"), JSON.stringify({ name: pkg, version: ver }));
 	const sw = opt("served-" + pkg + ".json"); if (sw !== undefined) fs.writeFileSync(path.join(t, "package/npm-shrinkwrap.json"), sw);
@@ -220,6 +223,7 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 				FAKE: fake,
 				SHRINKWRAP_NPM: npm,
 				SHRINKWRAP_TRIES: "2",
+				SHRINKWRAP_LIST_TRIES: "6",
 				SHRINKWRAP_WAIT_S: "0",
 				GITHUB_STEP_SUMMARY: summary,
 				RUNNER_TEMP: fake,
@@ -258,6 +262,44 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 				assert.match(r.calls, new RegExp(`^${verb} .*${pkg}@`, "m"));
 		}
 		assert.match(r.sum, /are served and installed as their shrinkwraps write them/);
+	});
+
+	it("reads nothing until all six packages are served: a tarball that 404s first is waited for, whichever package it is", () => {
+		// The v6.0.0 run read a tarball the registry had not served yet and failed a good publish.
+		for (const pkg of ["usertrust-verify", "usertrust-server"]) {
+			const r = run((f) => writeFileSync(join(f, `packfail-${pkg}`), "4"));
+			assert.equal(r.status, 0, `${pkg}: ${r.out}`);
+			assert.match(r.out, /all six packages are served at /);
+			const lines = r.calls.trim().split("\n");
+			const lastPack = Math.max(...lines.flatMap((l, i) => (l.startsWith("pack ") ? [i] : [])));
+			const firstRead = lines.findIndex((l) => l.startsWith("view ") || l.startsWith("install "));
+			assert.ok(lastPack < firstRead, `${pkg}: every pack comes before the first read\n${r.calls}`);
+			for (const name of [
+				"usertrust",
+				"usertrust-verify",
+				"usertrust-openclaw",
+				"usertrust-server",
+				"usertrust-acs-adapter",
+				"usertrust-ui",
+			])
+				assert.match(r.calls, new RegExp(`^pack ${name}@`, "m"), name);
+		}
+	});
+
+	it("fails loudly, naming the package, when one of the six is still not served after the rounds", () => {
+		const r = run((f) => writeFileSync(join(f, "packfail-usertrust-openclaw"), "99"));
+		assert.equal(r.status, 1, r.out);
+		assert.match(
+			r.out,
+			/::error::usertrust-openclaw@\S+: the registry did not serve its tarball after 6 rounds/,
+		);
+		assert.doesNotMatch(
+			r.out,
+			/_hasShrinkwrap=true/,
+			"nothing is read from a registry that is not done",
+		);
+		assert.doesNotMatch(r.calls, /^(view|install) /m);
+		assert.match(r.sum, /FAILED/);
 	});
 
 	it("fails loudly when the registry does not set _hasShrinkwrap, and still checks the other package", () => {
