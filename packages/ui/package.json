@@ -1,6 +1,6 @@
 {
 	"name": "usertrust-ui",
-	"version": "5.5.0",
+	"version": "6.0.0-rc.1",
 	"description": "Local web UI for usertrust vaults: one desk with spend, share of spend, a live-tailing ledger and what is happening now, with per-transaction verification.",
 	"license": "Apache-2.0",
 	"author": "Usertools, Inc. <hello@usertools.ai> (https://usertrust.ai)",
@@ -37,8 +37,8 @@
 		"NOTICE"
 	],
 	"dependencies": {
-		"usertrust": "5.5.0",
-		"usertrust-verify": "5.5.0"
+		"usertrust": "6.0.0-rc.1",
+		"usertrust-verify": "6.0.0-rc.1"
 	},
 	"devDependencies": {
 		"@tailwindcss/vite": "^4.0.0",
