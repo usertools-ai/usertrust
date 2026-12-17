@@ -228,7 +228,7 @@ describe("headless record surfaces (spec D5)", () => {
 		await gov.destroy();
 	});
 
-	// Codex PR-85 P1-1. receipt.v1.schema.json declares the `meter` object
+	// review PR-85 P1-1. receipt.v1.schema.json declares the `meter` object
 	// `additionalProperties: false` while leaving the receipt root open, so the
 	// D5 rate surface has to be a root-level sibling: widening `meter` would make
 	// every v1 validator reject every receipt this ship emits. Read from the
@@ -265,7 +265,7 @@ describe("headless record surfaces (spec D5)", () => {
 		await gov.destroy();
 	});
 
-	// Codex PR-85 P1-2. The headless settle hands the caller a receipt and writes
+	// review PR-85 P1-2. The headless settle hands the caller a receipt and writes
 	// a chain event from the same resolved snapshot. If they shared a mutable
 	// object, editing the returned receipt would rewrite what the auditor reads.
 	it("freezes the applied rates and gives the receipt and the chain event separate copies", async () => {

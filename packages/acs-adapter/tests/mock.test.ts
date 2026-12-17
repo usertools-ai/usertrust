@@ -34,7 +34,7 @@ describe("createMockGovernor", () => {
 		).rejects.toThrow(InsufficientBalanceError);
 	});
 
-	// Codex PR-85 [P2-6]. The mock's stated cost model is "1 token = 1 usertoken",
+	// review PR-85 [P2-6]. The mock's stated cost model is "1 token = 1 usertoken",
 	// and since spec D4 row 7 the ACS token counters carry four disjoint tiers.
 	// Pricing only input+output made a demo receipt disagree with the very envelope
 	// the demo shows beside it: CompositeEvaluator.budgetsEnvelope().token_count
@@ -86,7 +86,7 @@ describe("createMockGovernor", () => {
 	});
 });
 
-describe("mock governor cost agrees with the ACS budgets envelope (Codex PR-85 P2-6)", () => {
+describe("mock governor cost agrees with the ACS budgets envelope (review PR-85 P2-6)", () => {
 	it("settles a cache-heavy composite action at exactly token_count usertokens", async () => {
 		const { governor } = createMockGovernor({ budget: 5000 });
 		const evaluator = new CompositeEvaluator({

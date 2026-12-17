@@ -729,7 +729,7 @@ export function fromAnthropicUsage(usage: unknown): NormalizedUsage {
  * addition), so nothing is added to output.
  *
  * THE TWO CACHE COUNTERS ARE DISJOINT, and subtracting both is correct even
- * when both are non-zero (Codex PR-85 P2-5, investigated and refuted).
+ * when both are non-zero (review PR-85 P2-5, investigated and refuted).
  * OpenRouter's own examples put both inside `prompt_tokens` without overlap —
  * `prompt_tokens: 194 / cached_tokens: 0 / cache_write_tokens: 100 /
  * completion_tokens: 2 / total_tokens: 196`, and `prompt_tokens: 10339 /

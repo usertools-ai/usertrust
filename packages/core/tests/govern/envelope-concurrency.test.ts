@@ -5,7 +5,7 @@
  * The envelope preflight read is serialised under the budget mutex, so a hard
  * scarcity tier holds under SINGLE-GOVERNOR concurrency.
  *
- * The bug (Codex P1, found at MAX effort): the attributed-call envelope preflight
+ * The bug (review P1): the attributed-call envelope preflight
  * balance read (`preflightEnvelopeRemaining`) used to run OUTSIDE `budgetMutex`. Two
  * concurrent attributed calls to the SAME envelope therefore both read the
  * pre-first-hold balance, and the envelope-scoped hard tiers
