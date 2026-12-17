@@ -566,6 +566,39 @@ describe("the operator's row is copied once, so the check and the price see the 
 	});
 });
 
+describe("config.customRates is read once, so the check and the price see the same map", () => {
+	const body = {
+		model: "gpt-4o-2024-08-06",
+		max_tokens: 5,
+		messages: [{ role: "user", content: "hi" }],
+	};
+	// A dated snapshot of a table model has no entry of its own: priced only if the operator names it.
+	const accessor = (answers: Array<Record<string, unknown> | undefined>) => {
+		let reads = 0;
+		const config = {
+			...DEFAULT_GATE_CONFIG,
+			get customRates() {
+				reads++;
+				return answers[Math.min(reads - 1, answers.length - 1)] as never;
+			},
+		};
+		return { config: config as typeof DEFAULT_GATE_CONFIG, reads: () => reads };
+	};
+	const own = { "gpt-4o-2024-08-06": { inputPer1k: 1, outputPer1k: 2 } };
+	it("an accessor that returns an empty map first and the operator's row second does not price a dated id at its base's rate", () => {
+		const a = accessor([{}, own]);
+		const result = gate(OPENAI, "/v1/chat/completions", body, a.config);
+		expect(denied(result)).toBe("model_unpriced");
+		expect(a.reads()).toBe(1);
+	});
+	it("an accessor that returns the operator's row first and an empty map second prices it from the row it checked", () => {
+		const a = accessor([own, {}]);
+		const result = gate(OPENAI, "/v1/chat/completions", body, a.config);
+		expect(result.decision).toBe("allow");
+		expect(a.reads()).toBe(1);
+	});
+});
+
 describe("#166 P1: a tool's output is walked like any other content", () => {
 	const fco = (output: unknown) =>
 		responses({

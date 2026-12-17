@@ -715,8 +715,14 @@ export function evaluateRequest(
 	if (maxOutputTokens === null) {
 		return { decision: "deny", reason: DenyReason.maxOutputUnbounded };
 	}
+	// `config.customRates` is read ONCE, here. "Priced" is decided from the copy of the operator's row plus the table's
+	// own entries, never from a second read of the config, so a config that answers differently on a second read cannot
+	// pass the check with one map and be priced from another.
 	const operatorRow = copyOperatorRow(model, config.customRates);
-	if (!isModelPriced(model, config.customRates) || !operatorRatesValid(operatorRow)) {
+	if (
+		!isModelPriced(model, operatorRow ? { [model]: operatorRow } : undefined) ||
+		!operatorRatesValid(operatorRow)
+	) {
 		return { decision: "deny", reason: DenyReason.modelUnpriced, detail: model };
 	}
 
@@ -753,7 +759,7 @@ export function evaluateRequest(
 	// authorize must not change what this hold settles at. DEEP-frozen (`snapshotRates`): a
 	// tiered row (`longPrompt`) carries a nested object a shallow copy would still share with
 	// the table.
-	// The price is read from the copy the check saw (`operatorRow`), never from `config.customRates` a second time.
+	// The price is read from the copy the check saw (`operatorRow`), never from `config.customRates` again.
 	const rates: ModelRates = snapshotRates(
 		getModelRates(model, operatorRow ? { [model]: operatorRow } : undefined),
 	);
