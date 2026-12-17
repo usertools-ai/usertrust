@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -153,7 +153,9 @@ function validate(value: Json, schema: Schema, path: string): string[] {
 			if (!(key in obj)) errors.push(`${path}: missing required property "${key}"`);
 		}
 		for (const [key, child] of Object.entries(obj)) {
-			const childSchema = schema.properties?.[key];
+			const childSchema = ownProperty(schema.properties, key)
+				? schema.properties?.[key]
+				: undefined;
 			if (childSchema) {
 				errors.push(...validate(child, childSchema, `${path}.${key}`));
 			} else if (schema.additionalProperties === false) {
@@ -353,4 +355,527 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
 			JSON.stringify(bad),
 		);
 	}
+});
+
+/**
+ * THE VERSIONING PROMISE, REPLAYED OVER THE SCHEMA'S OWN HISTORY.
+ *
+ * The page promises that a published version only gains optional properties, that every receipt usertrust wrote
+ * under it stays valid, and that anything which could reject such a receipt gets a new URL. receipt.v2 has been
+ * edited in place since it shipped, so the promise is checked against the bytes each release really published
+ * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now). Three
+ * checks, and only these: each release's EXAMPLE receipts must be accepted by every later release's schema; a
+ * structural check between every release and every later one refuses a newly required, dropped, closed or narrowed
+ * property and throws on a keyword it does not know how to compare (or a schema that is not an object); and, the
+ * other way round, each release's example receipts must be accepted by every EARLIER release's schema and by
+ * receipt.v1, because a receipt written later that an earlier validator refuses (a value added to an enum, a key
+ * declared inside a closed object) is the same break seen from the new side. The page promises the first two; the
+ * third is the test's own addition and the page does not say it.
+ *
+ * A release's example receipts are what its own schema ships as `examples`, the same receipt cut down to the
+ * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h` (shaped as a release
+ * could write it: its usage fields are consistent, the 1-hour share held within `usage.cacheWriteTokens`, as the
+ * field's description requires; its cost is not recomputed, because recomputing it here would use the formula
+ * under test). Each is first checked against its OWN release's schema, so none of them is a shape that release's
+ * schema refuses.
+ * They are examples, not every receipt a release wrote: the structural check covers the declared properties; a
+ * property newly declared on an open object is outside it (a follow-up).
+ */
+const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
+/** `v6.0.0` as [6, 0, 0]: the order releases happened in. */
+const versionOf = (tag: string): number[] => tag.slice(1).split(".").map(Number);
+/** Every release whose schema bytes are kept here, read from the directory so a fixture added as the README says is replayed. */
+const HISTORY_TAGS = readdirSync(historyDir)
+	.filter((name) => name.endsWith(".schema.json"))
+	.map((name) => name.slice(0, -".schema.json".length))
+	.sort((a, b) => {
+		const [x, y] = [versionOf(a), versionOf(b)];
+		for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0);
+		return 0;
+	});
+const HISTORY: Array<[string, Schema]> = HISTORY_TAGS.map((tag) => [
+	tag,
+	JSON.parse(readFileSync(join(historyDir, `${tag}.schema.json`), "utf-8")) as Schema,
+]);
+test("the fixtures folder holds every release the page's history names, in release order", () => {
+	// a floor, not the list: a fixture may be added (the README says to), none may go missing or be reordered
+	assert.deepEqual(
+		HISTORY_TAGS.filter((tag) => ["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"].includes(tag)),
+		["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"],
+	);
+	assert.deepEqual(
+		HISTORY_TAGS,
+		[...HISTORY_TAGS].sort((a, b) => {
+			const [x, y] = [versionOf(a), versionOf(b)];
+			return (x[0] ?? 0) - (y[0] ?? 0) || (x[1] ?? 0) - (y[1] ?? 0) || (x[2] ?? 0) - (y[2] ?? 0);
+		}),
+	);
+	for (const tag of HISTORY_TAGS)
+		assert.match(tag, /^v\d+\.\d+\.\d+$/, "a fixture is named by its release tag");
+});
+
+const RELEASED: Array<[string, Schema]> = [...HISTORY, ["current", v2]];
+
+/** The receipts one release's schema stands for. */
+function receiptsWrittenUnder(schema: Schema): Array<[string, Record<string, Json>]> {
+	const out: Array<[string, Record<string, Json>]> = [];
+	for (const [i, example] of (schema.examples ?? []).entries()) {
+		const full = example as Record<string, Json>;
+		out.push([`example ${i}`, full]);
+		const minimal: Record<string, Json> = {};
+		for (const key of schema.required ?? []) minimal[key] = full[key] as Json;
+		out.push([`example ${i}, required fields only`, minimal]);
+		if (schema.properties?.cacheWrite1h !== undefined) {
+			// The 1-hour share is a SUBSET of usage.cacheWriteTokens (the field's own description), so the variant's
+			// cache writes are raised to hold it. The cost is left as the example's and is not recomputed (that would
+			// use the formula under test): the variant is a shape, not a priced call.
+			const usage = (full.usage ?? {}) as Record<string, number>;
+			const cacheWriteTokens = Math.max(usage.cacheWriteTokens ?? 0, 8_000);
+			out.push([
+				`example ${i}, with 1-hour cache writes`,
+				{
+					...full,
+					usage: { ...usage, cacheWriteTokens },
+					cacheWrite1h: { tokens: 8_000, ratePer1k: 60 },
+				},
+			]);
+		}
+	}
+	return out;
+}
+
+test("every release's receipts are valid under that release's own schema (the replay is not vacuous)", () => {
+	for (const [tag, schema] of RELEASED) {
+		const receipts = receiptsWrittenUnder(schema);
+		assert.ok(receipts.length >= 2, `${tag}: no receipts to replay`);
+		for (const [label, receipt] of receipts) {
+			assert.deepEqual(validate(receipt, schema, `${tag}: ${label}`), []);
+			// what the schema cannot say: the 1-hour share is part of the cache writes, never more than them
+			const oneHour = receipt.cacheWrite1h as { tokens: number } | undefined;
+			if (oneHour !== undefined) {
+				const written =
+					(receipt.usage as Record<string, number> | undefined)?.cacheWriteTokens ?? 0;
+				assert.ok(
+					oneHour.tokens <= written,
+					`${tag}: ${label}: 1-hour share ${oneHour.tokens} exceeds cache writes ${written}`,
+				);
+			}
+		}
+	}
+});
+
+test("every release's receipt.v2 accepts the example receipts of every earlier release", () => {
+	let pairs = 0;
+	for (const [i, [earlier, earlierSchema]] of RELEASED.entries()) {
+		const receipts = receiptsWrittenUnder(earlierSchema);
+		for (const [later, laterSchema] of RELEASED.slice(i + 1)) {
+			for (const [label, receipt] of receipts) {
+				assert.deepEqual(
+					validate(receipt, laterSchema, `${later} reading ${earlier}: ${label}`),
+					[],
+				);
+				pairs++;
+			}
+		}
+	}
+	assert.ok(pairs >= 20, `only ${pairs} receipt/schema pairs were replayed`);
+});
+
+/** A declared property: an own key, never one inherited from Object.prototype (`constructor`, `toString`). */
+function ownProperty(properties: Record<string, Schema> | undefined, key: string): boolean {
+	return properties !== undefined && Object.hasOwn(properties, key);
+}
+
+/**
+ * Every release against every LATER one, not only its neighbour: a change can be harmless step by step and still
+ * reject an old receipt overall (a release that opens a closed object, then one that declares a key inside it).
+ */
+function historyProblems(released: Array<[string, Schema]>): string[] {
+	const out: string[] = [];
+	for (const [i, [earlier, was]] of released.entries()) {
+		for (const [later, now] of released.slice(i + 1)) {
+			out.push(...tighterThan(was, now, `${later} after ${earlier}`));
+		}
+	}
+	return out;
+}
+
+/**
+ * The reverse replay: every release's example receipts against every EARLIER release's schema and against
+ * receipt.v1. Empty if each earlier validator accepts them.
+ */
+function forwardProblems(released: Array<[string, Schema]>): string[] {
+	const out: string[] = [];
+	const earlierSchemas = (i: number): Array<[string, Schema]> => [
+		["receipt.v1", v1],
+		...released.slice(0, i),
+	];
+	for (const [i, [later, laterSchema]] of released.entries()) {
+		for (const [label, receipt] of receiptsWrittenUnder(laterSchema)) {
+			for (const [earlier, earlierSchema] of earlierSchemas(i)) {
+				out.push(...validate(receipt, earlierSchema, `${earlier} reading ${later}: ${label}`));
+			}
+		}
+	}
+	return out;
+}
+
+/**
+ * Why `later` could reject a receipt `was` accepts, one line per way, empty if it cannot: a new required
+ * property, a closed object that was open, a dropped property, or any keyword that is tighter than it was.
+ * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
+ */
+function tighterThan(was: Schema, now: Schema, path: string): string[] {
+	assertKeywordsKnown(was, path);
+	assertKeywordsKnown(now, path);
+	return tighterBetween(was, now, path);
+}
+
+/**
+ * Throws on any keyword this file does not know how to compare, anywhere in the schema (properties and oneOf
+ * branches, recursively), on whichever side it sits. A constraint nobody listed would otherwise tighten a property
+ * silently, in a place no example receipt walks.
+ */
+function assertKeywordsKnown(schema: Schema, path: string): void {
+	// A boolean schema (`true` accepts anything, `false` nothing) has no keys to look at and the validator skips it, so
+	// `false` would reject every receipt carrying the property without a single test noticing.
+	if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+		throw new Error(
+			`receipt-schema.test: schema at ${path} is ${JSON.stringify(schema)}, not an object, which the history check does not compare: teach tighterThan about it.`,
+		);
+	}
+	for (const key of Object.keys(schema)) {
+		if (!SUPPORTED_KEYS.has(key) && !ANNOTATION_KEYS.has(key)) {
+			throw new Error(
+				`receipt-schema.test: schema uses keyword "${key}" at ${path}, which the history check does not compare: teach tighterThan about it.`,
+			);
+		}
+	}
+	// Neither the validator nor the comparison implements a schema-valued additionalProperties (both read it as a
+	// boolean), so one would constrain every undeclared key without anything noticing.
+	if (
+		schema.additionalProperties !== undefined &&
+		typeof schema.additionalProperties !== "boolean"
+	) {
+		throw new Error(
+			`receipt-schema.test: schema uses a non-boolean additionalProperties at ${path}, which the history check does not compare: teach tighterThan about it.`,
+		);
+	}
+	for (const [key, child] of Object.entries(schema.properties ?? {})) {
+		assertKeywordsKnown(child, `${path}.${key}`);
+	}
+	for (const [i, branch] of (schema.oneOf ?? []).entries()) {
+		assertKeywordsKnown(branch, `${path}.oneOf[${i}]`);
+	}
+}
+
+function tighterBetween(was: Schema, now: Schema, path: string): string[] {
+	const out: string[] = [];
+	const same = (a: Json, b: Json): boolean => JSON.stringify(a) === JSON.stringify(b);
+	if (!same(was.type, now.type))
+		out.push(`${path}: type ${JSON.stringify(was.type)} is now ${JSON.stringify(now.type)}`);
+	if (!same(was.const, now.const)) out.push(`${path}: const changed`);
+	if (!same(was.pattern, now.pattern)) out.push(`${path}: pattern changed`);
+	// A format is enforced by a validator that loads format checkers (ajv-formats, which the page recommends), so
+	// a new or changed one can reject what the earlier one accepted. Dropping a format only widens.
+	if (now.format !== undefined && now.format !== was.format) {
+		out.push(`${path}: format ${String(was.format)} is now ${now.format}`);
+	}
+	if (!same(was.oneOf, now.oneOf)) out.push(`${path}: oneOf changed`);
+	if (
+		now.enum !== undefined &&
+		(was.enum === undefined || was.enum.some((v) => !now.enum?.includes(v)))
+	) {
+		out.push(`${path}: enum is narrower`);
+	}
+	if (now.minimum !== undefined && (was.minimum === undefined || now.minimum > was.minimum)) {
+		out.push(`${path}: minimum is higher`);
+	}
+	if (was.additionalProperties !== false && now.additionalProperties === false) {
+		out.push(`${path}: an open object was closed`);
+	}
+	const wasRequired = new Set(was.required ?? []);
+	for (const key of now.required ?? []) {
+		if (!wasRequired.has(key)) out.push(`${path}: "${key}" is newly required`);
+	}
+	// A closed object rejects any key it does not declare, so a key declared on it later is one an earlier validator
+	// refuses (new receipt fields go at the root, never inside a closed object).
+	if (was.additionalProperties === false) {
+		for (const key of Object.keys(now.properties ?? {})) {
+			if (!ownProperty(was.properties, key)) {
+				out.push(`${path}: "${key}" is newly declared on a closed object`);
+			}
+		}
+	}
+	for (const [key, wasProp] of Object.entries(was.properties ?? {})) {
+		const nowProp = ownProperty(now.properties, key) ? now.properties?.[key] : undefined;
+		if (nowProp === undefined) out.push(`${path}: "${key}" was dropped`);
+		else out.push(...tighterBetween(wasProp, nowProp, `${path}.${key}`));
+	}
+	return out;
+}
+
+test("a published version only gains optional properties: nothing is newly required, dropped, closed or narrowed", () => {
+	assert.deepEqual(historyProblems(RELEASED), []);
+});
+
+test("every release's example receipts are accepted by every earlier release's schema and by receipt.v1", () => {
+	assert.deepEqual(forwardProblems(RELEASED), []);
+});
+
+test("negative control: a value added to an enum, used in an example, is refused by every earlier validator", () => {
+	const [, base] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const mutant = structuredClone(base);
+	const meterSchema = (mutant.properties as Record<string, Schema>).meter as Schema;
+	const rateSource = (meterSchema.properties as Record<string, Schema>).rateSource as Schema;
+	rateSource.enum = [...(rateSource.enum ?? []), "new-source"];
+	const example = (mutant.examples as Array<Record<string, Json>>)[0] as Record<string, Json>;
+	(example.meter as Record<string, Json>).rateSource = "new-source";
+	// the mutant is itself a valid release by its own schema ...
+	assert.deepEqual(validate(example, mutant, "mutant"), []);
+	// ... and the forward replay names it against v1 and every earlier release
+	const problems = forwardProblems([...RELEASED, ["mutant", mutant]]);
+	assert.match(
+		problems.join("\n"),
+		/receipt\.v1 reading mutant: example 0\.meter\.rateSource: new-source is not one of/,
+	);
+	assert.match(problems.join("\n"), /current reading mutant: example 0\.meter\.rateSource/);
+	// the structural check alone does not see an added enum value (the replay is what covers it)
+	assert.deepEqual(
+		historyProblems([
+			["current", base],
+			["mutant", mutant],
+		]),
+		[],
+	);
+});
+
+test("negative control: a change that is harmless step by step is still caught against the release before the step", () => {
+	const [, base] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const opened = structuredClone(base);
+	(opened.properties?.usage as Schema).additionalProperties = true;
+	const declared = structuredClone(opened);
+	(
+		((declared.properties as Record<string, Schema>).usage as Schema).properties as Record<
+			string,
+			Schema
+		>
+	).foo = {
+		type: "string",
+	};
+	// each neighbouring step passes: opening a closed object, then declaring a key on what is now an open one
+	assert.deepEqual(tighterThan(base, opened, "a"), []);
+	assert.deepEqual(tighterThan(opened, declared, "b"), []);
+	// but the first against the last does not: every validator of the first release refuses a receipt carrying usage.foo
+	assert.deepEqual(
+		historyProblems([
+			["one", base],
+			["two", opened],
+		]),
+		[],
+	);
+	assert.match(
+		historyProblems([
+			["one", base],
+			["two", opened],
+			["three", declared],
+		]).join(),
+		/three after one.*usage: "foo" is newly declared on a closed object/,
+	);
+});
+
+test("negative control: a schema that newly requires a property rejects an earlier release's receipt", () => {
+	const strict: Schema = { ...v2, required: [...(v2.required ?? []), "chargeFormula"] };
+	const [, oldest] = RELEASED[0] as [string, Schema];
+	const [, receipt] = receiptsWrittenUnder(oldest)[0] as [string, Record<string, Json>];
+	assert.notDeepEqual(validate(receipt, strict, "strict"), []);
+	// and the structural check above would have named it
+	assert.ok((strict.required ?? []).some((key) => !(oldest.required ?? []).includes(key)));
+});
+
+test("negative control: the structural check names each way a later schema could reject an earlier receipt", () => {
+	const [, was] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const edit = (change: (copy: Schema) => void): string[] => {
+		const copy = structuredClone(was);
+		change(copy);
+		return tighterThan(was, copy, "x");
+	};
+	assert.deepEqual(tighterThan(was, structuredClone(was), "x"), []);
+	assert.match(
+		edit((c) => {
+			c.required = [...(c.required ?? []), "chargeFormula"];
+		}).join(),
+		/newly required/,
+	);
+	assert.match(
+		edit((c) => {
+			c.additionalProperties = false;
+		}).join(),
+		/closed/,
+	);
+	assert.match(
+		edit((c) => {
+			delete c.properties?.model;
+		}).join(),
+		/dropped/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.cost as Schema).minimum = 5;
+		}).join(),
+		/minimum is higher/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.cost as Schema).type = "string";
+		}).join(),
+		/type/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.provider as Schema).enum = ["anthropic"];
+		}).join(),
+		/enum is narrower/,
+	);
+	// a keyword the check does not know is a failure, not a pass, wherever it sits and on whichever side
+	assert.ok(was.properties?.chunksDelivered !== undefined);
+	const carried = new Set(receiptsWrittenUnder(was).flatMap(([, r]) => Object.keys(r)));
+	assert.ok(
+		!carried.has("chunksDelivered"),
+		"the control needs a property no example receipt carries",
+	);
+	assert.throws(
+		() =>
+			edit((c) => {
+				(c.properties?.chunksDelivered as Record<string, Json>).maximum = 1;
+			}),
+		/keyword "maximum" at x\.chunksDelivered/,
+	);
+	assert.throws(
+		() =>
+			tighterThan(
+				{ properties: { a: { type: "string", maximum: 1 } as Schema } },
+				{ properties: { a: { type: "string" } } },
+				"x",
+			),
+		/keyword "maximum" at x\.a/,
+	);
+	assert.throws(
+		() =>
+			tighterThan(
+				{ oneOf: [{ type: "string" }] },
+				{ oneOf: [{ type: "string", maximum: 1 } as Schema] },
+				"x",
+			),
+		/keyword "maximum" at x\.oneOf\[0\]/,
+	);
+	// a schema-valued additionalProperties is refused too, at the root, on a property, and on the earlier side
+	for (const where of ["root", "property"]) {
+		assert.throws(
+			() =>
+				edit((c) => {
+					const target = where === "root" ? c : (c.properties?.meter as Schema);
+					(target as Record<string, Json>).additionalProperties = { maximum: 1 };
+				}),
+			/non-boolean additionalProperties at x/,
+			where,
+		);
+	}
+	assert.throws(
+		() =>
+			tighterThan(
+				{ additionalProperties: { maximum: 1 } as unknown as boolean },
+				{ additionalProperties: true },
+				"x",
+			),
+		/non-boolean additionalProperties at x/,
+	);
+	assert.deepEqual(
+		edit((c) => {
+			c.additionalProperties = true;
+		}),
+		[],
+	);
+	assert.throws(
+		() =>
+			edit((c) => {
+				(c.properties as Record<string, Schema>).extra = { maxLength: 3 } as Schema;
+			}),
+		/keyword "maxLength" at x\.extra/,
+	);
+	// a format that is changed or added is named; one that is dropped, or kept, is not
+	const timestamp = (c: Schema): Schema => c.properties?.timestamp as Schema;
+	assert.match(
+		edit((c) => {
+			timestamp(c).format = "uuid";
+		}).join(),
+		/timestamp: format date-time is now uuid/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.transferId as Schema).format = "uuid";
+		}).join(),
+		/transferId: format undefined is now uuid/,
+	);
+	assert.deepEqual(
+		edit((c) => {
+			delete timestamp(c).format;
+		}),
+		[],
+	);
+	assert.deepEqual(
+		edit((c) => {
+			timestamp(c).format = "date-time";
+		}),
+		[],
+	);
+	// a key newly declared inside an object that was closed is named; one added on the open root is not
+	assert.match(
+		edit((c) => {
+			(
+				((c.properties as Record<string, Schema>).meter as Schema).properties as Record<
+					string,
+					Schema
+				>
+			).foo = {
+				type: "string",
+			};
+		}).join(),
+		/meter: "foo" is newly declared on a closed object/,
+	);
+	// an inherited name is not a declared property: `constructor` on the earlier side is not "was declared", and a
+	// later schema that declares its own `constructor` inside a closed object is named
+	assert.match(
+		edit((c) => {
+			const meterProperties = ((c.properties as Record<string, Schema>).meter as Schema)
+				.properties as Record<string, Schema>;
+			// an OWN property named constructor (a plain assignment would not typecheck against the inherited one)
+			Object.defineProperty(meterProperties, "constructor", {
+				value: { type: "string" },
+				enumerable: true,
+				writable: true,
+				configurable: true,
+			});
+		}).join(),
+		/meter: "constructor" is newly declared on a closed object/,
+	);
+	// a boolean schema is refused where it sits: `false` rejects every receipt that carries the property, and `true`
+	// is not compared either
+	const trace = (value: boolean): Schema =>
+		({ properties: { trace: value as unknown as Schema } }) as Schema;
+	const traceObject = { properties: { trace: {} } } as Schema;
+	assert.throws(
+		() => tighterThan(traceObject, trace(false), "x"),
+		/schema at x\.trace is false, not an object/,
+	);
+	assert.throws(() => tighterThan(trace(true), traceObject, "x"), /is true, not an object/);
+	assert.deepEqual(tighterThan(traceObject, traceObject, "x"), []);
+	// a property added as optional, and reworded descriptions, are allowed
+	assert.deepEqual(
+		edit((c) => {
+			(c.properties as Record<string, Schema>).extra = { type: "string" };
+			c.description = "reworded";
+		}),
+		[],
+	);
 });
