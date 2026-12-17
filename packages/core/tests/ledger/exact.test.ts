@@ -38,6 +38,7 @@ import {
 	getModelRates,
 	type ModelRates,
 	PRICING_TABLE,
+	resolveAppliedRates,
 } from "../../src/ledger/pricing.js";
 import {
 	MAX_PLAUSIBLE_TOKENS_PER_TIER,
@@ -535,7 +536,7 @@ describe("the bound: with whole counts and the built-in rates the exact charge i
 	it("the largest sum a set of rates can reach under the ceiling is below that set's own bound, for every row, tier and the fallback", () => {
 		let smallestMargin = Number.POSITIVE_INFINITY;
 		for (const [name, row] of rateSets) {
-			const read = row.cacheReadPer1k ?? row.inputPer1k;
+			const read = resolveAppliedRates(row).cacheReadPer1k;
 			const rates = [
 				row.inputPer1k,
 				row.outputPer1k,
