@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-17
+
 ### Read before upgrading
 
 - **Breaking: Rekor support is removed from the open-source package.** `usertrust anchor now --sink-rekor`, `usertrust verify --rekor-receipts` and `--rekor-pubkey` (and the same options of `usertrust-verify`), the Rekor sink, the Rekor receipt checks exported from `usertrust-verify`, and the `rekorReceipts` member of an export bundle are gone, and `usertrust anchor` now refuses an option it does not know (exit 2) instead of ignoring it. A removed parameter passed in code, and a removed option of `usertrust anchor` or `usertrust verify`, gets an error that names it; the standalone `usertrust-verify` command treats a removed option like any unknown one: it prints its usage text and exits 1 without naming it. Anchoring to the S3 Object Lock, file and URL sinks is unchanged. (See *Removed*.)
