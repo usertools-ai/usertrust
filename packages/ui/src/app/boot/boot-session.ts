@@ -125,7 +125,11 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 	if (gate.mode === "skip") return NOTHING;
 	if (gate.clearOff) {
 		writeFlag(env.local, BOOT_OFF_KEY, false);
-		env.dropBootParam();
+		try {
+			env.dropBootParam();
+		} catch {
+			// Taking the parameter out of the address is a tidy-up: the boot goes on without it.
+		}
 	}
 	writeFlag(env.session, BOOT_SEEN_KEY, true);
 
@@ -143,27 +147,33 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 		if (over) return;
 		over = true;
 		teardown.run();
-		env.onEnd();
-	};
-
-	// The drawing is the one thing here that can throw (a canvas with no height cannot be read): when it does, the boot
-	// ends, so the cover lifts and the keys are the desk's again, rather than the cover staying over a stopped boot.
-	const drawn = (draw: () => void): boolean => {
 		try {
-			draw();
-			return true;
+			env.onEnd();
 		} catch {
-			end();
-			return false;
+			// Everything the boot holds is already let go; there is nothing left to undo.
 		}
 	};
 
+	// Every call from here into the page's loads, its focus and its drawing (loadFacts, loadMark, build, resize, paint,
+	// offFocused, focusOff) runs inside `attempt`. A canvas with no height cannot be read, a load can reject: when any of
+	// them throws, the boot ends, so the cover lifts and the keys are the desk's again, rather than the cover staying over
+	// a boot that has stopped. (`onEnd` and `dropBootParam` are guarded where they are called.)
+	const attempt = <T>(call: () => T): { value: T } | null => {
+		try {
+			return { value: call() };
+		} catch {
+			end();
+			return null;
+		}
+	};
+	const drawn = (draw: () => void): boolean => attempt(draw) !== null;
+
 	const onKey = (e: BootKeyEvent): void => {
-		const verdict = bootKey(e, env.offFocused(), over);
-		if (verdict === "pass") return;
+		const verdict = attempt(() => bootKey(e, env.offFocused(), over));
+		if (verdict === null || verdict.value === "pass") return;
 		e.preventDefault();
 		e.stopPropagation();
-		if (verdict === "focus-off") env.focusOff();
+		if (verdict.value === "focus-off") attempt(() => env.focusOff());
 		else end();
 	};
 	// The capture phase: the boot sees a key before the desk's own listeners do, and consumes the ones it acts on.
@@ -171,11 +181,19 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 	teardown.add(() => target.removeEventListener("keydown", onKey, true));
 
 	void (async () => {
-		const [facts, mark] = await Promise.all([env.loadFacts(), env.loadMark()]);
+		let loaded: [VaultFacts | null, M | null];
+		try {
+			loaded = await Promise.all([env.loadFacts(), env.loadMark()]);
+		} catch {
+			return end();
+		}
+		const [facts, mark] = loaded;
 		if (over) return;
 		if (facts === null || mark === null || !bootMayRun(facts)) return end();
-		const frames = env.build(facts, mark);
-		if (frames === null) return end();
+		// Building the frames sizes the canvas and draws the first dots, so it can throw like a paint does.
+		const built = attempt(() => env.build(facts, mark));
+		if (built === null || built.value === null) return end();
+		const frames = built.value;
 
 		// The time last drawn: resizing a canvas clears it, so the frame on it is drawn again at once, not at the next tick.
 		let current = 0;

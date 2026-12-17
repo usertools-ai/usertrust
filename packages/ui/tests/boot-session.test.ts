@@ -8,6 +8,7 @@ import {
 	createTeardown,
 	type Frames,
 	type ListenerTarget,
+	type SessionEnv,
 	STILL_MS,
 	startBootSession,
 } from "../src/app/boot/boot-session.js";
@@ -148,6 +149,8 @@ interface RigOptions {
 	facts?: VaultFacts | null | Promise<VaultFacts | null>;
 	mark?: object | null;
 	frames?: Frames | null;
+	/** Replaces any part of the environment, to make a call into it throw or reject. */
+	override?: Partial<SessionEnv<object>>;
 	session?: FlagStore & { data: Record<string, string> };
 	local?: FlagStore & { data: Record<string, string> };
 }
@@ -188,6 +191,7 @@ function rig(options: RigOptions = {}) {
 			return frames;
 		},
 		onEnd: () => void counts.ended++,
+		...options.override,
 	});
 	return { ...target, time, session, local, painted, counts, state, boot: session1 };
 }
@@ -535,6 +539,93 @@ describe("a drawing that throws", () => {
 		expect(key.prevented).toBe(false);
 		expect(key.stopped).toBe(false);
 	};
+
+	it("ends at once when the frames cannot be built", async () => {
+		const r = rig({
+			override: {
+				build: () => {
+					throw new Error("the canvas cannot be sized");
+				},
+			},
+		});
+		await flush();
+		expect(r.painted).toEqual([]);
+		leavesNothing(r);
+	});
+
+	it("ends at once when the facts request throws or rejects, or the mark cannot be loaded", async () => {
+		const cases: Partial<SessionEnv<object>>[] = [
+			{ loadFacts: () => Promise.reject(new Error("refused")) },
+			{
+				loadFacts: () => {
+					throw new Error("no fetch");
+				},
+			},
+			{ loadMark: () => Promise.reject(new Error("no mark")) },
+		];
+		for (const override of cases) {
+			const r = rig({ override });
+			await flush();
+			expect(r.painted).toEqual([]);
+			leavesNothing(r);
+		}
+	});
+
+	it("ends, and lets the key through, when asking where focus is throws", async () => {
+		const r = rig({
+			override: {
+				offFocused: () => {
+					throw new Error("no document");
+				},
+			},
+		});
+		await flush();
+		const k = r.key({ key: "a" });
+		expect(k.prevented).toBe(false);
+		leavesNothing(r);
+	});
+
+	it("ends when moving focus to the link throws on a Tab", async () => {
+		const r = rig({
+			override: {
+				focusOff: () => {
+					throw new Error("cannot focus");
+				},
+			},
+		});
+		await flush();
+		r.key({ key: "Tab" });
+		leavesNothing(r);
+	});
+
+	it("lets everything go even when lifting the cover throws", async () => {
+		const r = rig({
+			override: {
+				onEnd: () => {
+					throw new Error("no cover");
+				},
+			},
+		});
+		await flush();
+		r.key({ key: "a" });
+		expect(r.count()).toBe(0);
+		expect(r.time.pending()).toBe(0);
+	});
+
+	it("plays on when taking ?boot=on out of the address throws", async () => {
+		const r = rig({
+			gate: { mode: "run", clearOff: true },
+			override: {
+				dropBootParam: () => {
+					throw new Error("no history");
+				},
+			},
+		});
+		await flush();
+		r.time.advance(100);
+		expect(r.painted.length).toBeGreaterThan(0);
+		expect(r.counts.ended).toBe(0);
+	});
 
 	it("ends at once when the first frame cannot be drawn", async () => {
 		const r = rig({ frames: frames(boom) });
