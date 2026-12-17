@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -376,12 +376,38 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * property newly declared on an open object is outside it (a follow-up).
  */
 const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
-const HISTORY: Array<[string, Schema]> = ["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"].map(
-	(tag) => [
-		tag,
-		JSON.parse(readFileSync(join(historyDir, `${tag}.schema.json`), "utf-8")) as Schema,
-	],
-);
+/** `v6.0.0` as [6, 0, 0]: the order releases happened in. */
+const versionOf = (tag: string): number[] => tag.slice(1).split(".").map(Number);
+/** Every release whose schema bytes are kept here, read from the directory so a fixture added as the README says is replayed. */
+const HISTORY_TAGS = readdirSync(historyDir)
+	.filter((name) => name.endsWith(".schema.json"))
+	.map((name) => name.slice(0, -".schema.json".length))
+	.sort((a, b) => {
+		const [x, y] = [versionOf(a), versionOf(b)];
+		for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0);
+		return 0;
+	});
+const HISTORY: Array<[string, Schema]> = HISTORY_TAGS.map((tag) => [
+	tag,
+	JSON.parse(readFileSync(join(historyDir, `${tag}.schema.json`), "utf-8")) as Schema,
+]);
+test("the fixtures folder holds every release the page's history names, in release order", () => {
+	// a floor, not the list: a fixture may be added (the README says to), none may go missing or be reordered
+	assert.deepEqual(
+		HISTORY_TAGS.filter((tag) => ["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"].includes(tag)),
+		["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"],
+	);
+	assert.deepEqual(
+		HISTORY_TAGS,
+		[...HISTORY_TAGS].sort((a, b) => {
+			const [x, y] = [versionOf(a), versionOf(b)];
+			return (x[0] ?? 0) - (y[0] ?? 0) || (x[1] ?? 0) - (y[1] ?? 0) || (x[2] ?? 0) - (y[2] ?? 0);
+		}),
+	);
+	for (const tag of HISTORY_TAGS)
+		assert.match(tag, /^v\d+\.\d+\.\d+$/, "a fixture is named by its release tag");
+});
+
 const RELEASED: Array<[string, Schema]> = [...HISTORY, ["current", v2]];
 
 /** The receipts one release's schema stands for. */
@@ -498,6 +524,11 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 		out.push(`${path}: type ${JSON.stringify(was.type)} is now ${JSON.stringify(now.type)}`);
 	if (!same(was.const, now.const)) out.push(`${path}: const changed`);
 	if (!same(was.pattern, now.pattern)) out.push(`${path}: pattern changed`);
+	// A format is enforced by a validator that loads format checkers (ajv-formats, which the page recommends), so
+	// a new or changed one can reject what the earlier one accepted. Dropping a format only widens.
+	if (now.format !== undefined && now.format !== was.format) {
+		out.push(`${path}: format ${String(was.format)} is now ${now.format}`);
+	}
 	if (!same(was.oneOf, now.oneOf)) out.push(`${path}: oneOf changed`);
 	if (
 		now.enum !== undefined &&
@@ -514,6 +545,15 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 	const wasRequired = new Set(was.required ?? []);
 	for (const key of now.required ?? []) {
 		if (!wasRequired.has(key)) out.push(`${path}: "${key}" is newly required`);
+	}
+	// A closed object rejects any key it does not declare, so a key declared on it later is one an earlier validator
+	// refuses (new receipt fields go at the root, never inside a closed object).
+	if (was.additionalProperties === false) {
+		for (const key of Object.keys(now.properties ?? {})) {
+			if (was.properties?.[key] === undefined) {
+				out.push(`${path}: "${key}" is newly declared on a closed object`);
+			}
+		}
 	}
 	for (const [key, wasProp] of Object.entries(was.properties ?? {})) {
 		const nowProp = now.properties?.[key];
@@ -650,6 +690,46 @@ test("negative control: the structural check names each way a later schema could
 				(c.properties as Record<string, Schema>).extra = { maxLength: 3 } as Schema;
 			}),
 		/keyword "maxLength" at x\.extra/,
+	);
+	// a format that is changed or added is named; one that is dropped, or kept, is not
+	const timestamp = (c: Schema): Schema => c.properties?.timestamp as Schema;
+	assert.match(
+		edit((c) => {
+			timestamp(c).format = "uuid";
+		}).join(),
+		/timestamp: format date-time is now uuid/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.transferId as Schema).format = "uuid";
+		}).join(),
+		/transferId: format undefined is now uuid/,
+	);
+	assert.deepEqual(
+		edit((c) => {
+			delete timestamp(c).format;
+		}),
+		[],
+	);
+	assert.deepEqual(
+		edit((c) => {
+			timestamp(c).format = "date-time";
+		}),
+		[],
+	);
+	// a key newly declared inside an object that was closed is named; one added on the open root is not
+	assert.match(
+		edit((c) => {
+			(
+				((c.properties as Record<string, Schema>).meter as Schema).properties as Record<
+					string,
+					Schema
+				>
+			).foo = {
+				type: "string",
+			};
+		}).join(),
+		/meter: "foo" is newly declared on a closed object/,
 	);
 	// a property added as optional, and reworded descriptions, are allowed
 	assert.deepEqual(
