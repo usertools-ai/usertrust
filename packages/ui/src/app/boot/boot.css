@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 Usertools, Inc. */
+
+/* The vault boot: a full-screen black ground over the desk while it runs. Nothing here moves by CSS; the canvas is
+   drawn frame by frame, and the whole thing is faded by its opacity. */
+.ut-boot {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	background: #08080a;
+	cursor: pointer;
+}
+
+.ut-boot-canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	display: block;
+}
+
+.ut-boot-off {
+	position: absolute;
+	left: 50%;
+	bottom: 28px;
+	transform: translateX(-50%);
+	padding: 6px 12px;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: none;
+	color: #8a877f;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ut-boot-off:hover {
+	color: #ece9e1;
+	border-color: #3a3835;
+}
+
+/* The ring a keyboard reader sees: pale on the black, far above the border's own contrast. */
+.ut-boot-off:focus-visible {
+	color: #ece9e1;
+	border-color: #ece9e1;
+	outline: 2px solid #ece9e1;
+	outline-offset: 2px;
+}

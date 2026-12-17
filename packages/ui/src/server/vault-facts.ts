@@ -19,7 +19,7 @@ import {
 	parseAnchorsContent,
 	verifyAnchorChain,
 } from "usertrust-verify";
-import type { CheckpointFact, VaultFacts } from "../shared/api.js";
+import type { CheckpointFact, VaultFacts, VerifyPassFact } from "../shared/api.js";
 import { MAX_WAVES, sampleEvenly } from "../shared/boot-plan.js";
 import type { LedgerState } from "./state.js";
 
@@ -151,8 +151,12 @@ export function createCheckpointReader(vaultPath: string): () => CheckpointDiges
 	};
 }
 
-/** The facts for the state the server holds now and the mirror's digest. */
-export function vaultFactsOf(state: LedgerState, checkpoints: CheckpointDigest): VaultFacts {
+/** The facts for the state the server holds now and the mirror's digest. `verifyPass` is always null in this release: nothing reads a pass record. */
+export function vaultFactsOf(
+	state: LedgerState,
+	checkpoints: CheckpointDigest,
+	verifyPass: VerifyPassFact | null,
+): VaultFacts {
 	const chain = state.summary.chain;
 	return {
 		events: chain.events,
@@ -167,5 +171,6 @@ export function vaultFactsOf(state: LedgerState, checkpoints: CheckpointDigest):
 		mirrorUnreadable: checkpoints.unreadable,
 		mirrorContradictions: checkpoints.contradictions,
 		mirrorAhead: checkpoints.newest !== null && checkpoints.newest.treeSize > chain.events,
+		verifyPass,
 	};
 }

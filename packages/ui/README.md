@@ -25,6 +25,17 @@ The header shows the usertrust logo, bundled into the page (it works offline and
 
 Dark only: there is no light theme. No font is shipped or fetched: the page names its font families, and the browser uses one only where it is already installed.
 
+## The boot
+
+When the desk opens it plays a short boot drawn from the vault's own record: blocks are written wave by wave (one wave for each checkpoint in the vault's anchor mirror, between 3 and 24, brighter for a wave that covers more events), then break apart and become the usertrust mark. It claims nothing. It makes one request, `GET /api/vault-facts` to this server, and draws the mark bundled in the page.
+
+- **Once per browser tab session.**
+- **Skip:** any key (a bare modifier, or a key held with Ctrl, Alt or Meta, does not count), a click or a tap. Tab goes to the link and stays there while the boot is up.
+- **Off for good:** the "Don't show this again" link sets a flag in this browser's local storage.
+- **The way back:** open the desk once with `?boot=on` at the end of the address. It plays the boot again, clears the flag, and takes the parameter out of the address.
+- **Reduced motion:** the finished mark is shown for about a second and a half, with no motion.
+- **When it does not play:** the facts do not come within three seconds, the chain does not verify, or the checkpoint record cannot be read, disagrees with itself, or names more events than have been read yet. A pass of light over a record that does not hold up would say what is not true, so nothing is drawn.
+
 ## Usage
 
 ```bash

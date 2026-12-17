@@ -188,6 +188,14 @@ export interface CheckpointFact {
 	at: string;
 }
 
+/** A pass `usertrust verify` recorded: when it finished, and over how many events. The shape a later release fills; nothing reads such a record yet. */
+export interface VerifyPassFact {
+	/** When that verify finished, as `Date.toISOString()` prints it. */
+	at: string;
+	/** The events it checked: the first this many are still the ones it checked. */
+	events: number;
+}
+
 /**
  * GET /api/vault-facts: what the vault itself says about its chain and its checkpoints, for the boot and the medals.
  * Every field is read from this machine's vault: the checkpoints are the vault-local mirror (`audit/anchors/anchors.jsonl`),
@@ -230,4 +238,10 @@ export interface VaultFacts {
 	 * shows the result.
 	 */
 	mirrorAhead: boolean;
+	/**
+	 * Always null in this release: nothing reads a pass record, so nothing on the desk rests on one. The field is the
+	 * place a later release puts "verify last passed <time>", and it will support nothing stronger (the record is not
+	 * signed).
+	 */
+	verifyPass: VerifyPassFact | null;
 }
