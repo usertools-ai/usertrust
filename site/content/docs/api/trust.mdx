@@ -116,7 +116,7 @@ The `transferId` is the universal join key. Use it to correlate entries across t
 
 ### Printing a receipt
 
-`formatReceipt(receipt)` from `usertrust/receipt` turns a receipt into five plain lines, dollars first: what it cost, the model and provider, the hold and the charge with what is left of the budget, the seal in the audit chain, and the receipt's id and time. It reads receipt fields only, so it cannot print a model's response, and it strips control characters from every string it prints. A receipt that is not settled says so, and a local model's cost is shown as nominal units, never as dollars. The entry point has no Node imports, so it also runs in a browser. `formatUsd` and `formatUt` from the same entry point print a usertoken count as dollars or as `UT`.
+`formatReceipt(receipt)` from `usertrust/receipt` turns a receipt into five plain lines, dollars first: what it cost, the model and provider, the hold and the charge with what is left of the budget, the seal in the audit chain, and the receipt's id and time. It reads receipt fields only, so it cannot print a model's response, and it strips control characters from every string it prints. A receipt that is not settled says so, and a local model's cost is shown as nominal units, never as dollars, unless its rates are set as amortized dollars (`local.rateClass: "amortized-usd"`), in which case it is shown in dollars. The entry point has no Node imports, so it also runs in a browser. `formatUsd` and `formatUt` from the same entry point print a usertoken count as dollars or as `UT`.
 
 ## Provider Detection
 

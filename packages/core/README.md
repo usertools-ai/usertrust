@@ -170,7 +170,7 @@ sealed a3f8c1d92b4e... in the audit chain at .usertrust/audit
 receipt tx_m4k7r2_a1b2c3, 2026-03-16T12:00:00.000Z
 ```
 
-It reads receipt fields only, so it cannot print a model's response, and it strips control characters from every string. A receipt that is not settled says so, and a local model's cost is shown as nominal units, never as dollars.
+It reads receipt fields only, so it cannot print a model's response, and it strips control characters from every string. A receipt that is not settled says so, and a local model's cost is shown as nominal units, never as dollars, unless its rates are set as amortized dollars (`local.rateClass: "amortized-usd"`), in which case it is shown in dollars.
 
 ### Settings, budgets and many agents
 
