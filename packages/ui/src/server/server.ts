@@ -394,6 +394,17 @@ export async function createUiServer(
 	let state: LedgerState = loadState(vaultPath, rowCap);
 	// The anchor mirror's digest, re-read only when the mirror file changes (`/api/vault-facts`).
 	const readCheckpoints = createCheckpointReader(vaultPath);
+	/** The mirror and the log a checkpoint-ahead refresh was last asked for (`/api/vault-facts`); none yet. */
+	let refreshedFor: string | undefined;
+	/** The log as a stat sees it: what changes when events are appended, replaced or rewritten. */
+	const logStamp = (): string => {
+		try {
+			const st = statSync(join(vaultPath, "audit", "events.jsonl"), { bigint: true });
+			return `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.dev}:${st.ino}`;
+		} catch (err) {
+			return `error:${(err as NodeJS.ErrnoException).code ?? "unknown"}`;
+		}
+	};
 	/**
 	 * Whether this process has ever seen the vault's audit directory, listable or not. A resync that finds it gone
 	 * after that is a deletion, not a first run (`loadState`'s `auditDirSeen`); a verified append proves it exists.
@@ -881,10 +892,18 @@ export async function createUiServer(
 				const checkpoints = readCheckpoints();
 				// The mirror is read now but the events come from the state the watcher last refreshed (a debounce and a
 				// backstop behind the log). A checkpoint written just after a state was cached covers events that state
-				// has not read yet: read them once before judging, so a healthy vault is not called a contradiction. Only
-				// a mirror still ahead after that reads as ahead.
-				if ((checkpoints.newest?.treeSize ?? 0) > state.summary.chain.events) {
-					handleGrow();
+				// has not read yet, so the watcher's own check runs now, before judging: the same comparisons and the
+				// same throttle as its events and its backstop, and no shortcut around them (a replaced directory is a
+				// resync, never an append onto the old state). Only a mirror still ahead after that reads as ahead.
+				// At most once per change: a mirror that is still ahead after its refresh (a log cut under its checkpoints)
+				// stays ahead until the mirror or the events change, and asking again would only repeat the check.
+				const ahead = checkpoints.newest?.treeSize ?? 0;
+				if (ahead > state.summary.chain.events) {
+					const key = `${ahead}:${checkpoints.count}:${logStamp()}`;
+					if (key !== refreshedFor) {
+						refreshedFor = key;
+						stopWatching.checkNow();
+					}
 				}
 				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
 			} catch {

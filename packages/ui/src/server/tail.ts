@@ -91,7 +91,7 @@ export function watchLedger(
 	timesOf?: () => LogTimes | undefined,
 	reloadPending?: () => boolean,
 	anchorOf?: () => string | undefined,
-): () => void {
+): (() => void) & { checkNow: () => void } {
 	const auditDir = join(vaultPath, "audit");
 	const logPath = join(auditDir, "events.jsonl");
 	const metaPath = `${logPath}.meta`;
@@ -357,11 +357,15 @@ export function watchLedger(
 		reverify.unref();
 	}
 
-	return () => {
+	const stop = (): void => {
 		if (timer) clearTimeout(timer);
 		if (reverify) clearInterval(reverify);
 		watcher?.close();
 		if (backstop) clearInterval(backstop);
 		if (poller) clearInterval(poller);
 	};
+	// `checkNow` runs the very check the watcher's events and its backstop run, now: every comparison, the directory's
+	// identity first, and the throttle of a failed read, so a caller that cannot wait for the debounce asks for the
+	// same answer and not a shortcut around it.
+	return Object.assign(stop, { checkNow: check });
 }

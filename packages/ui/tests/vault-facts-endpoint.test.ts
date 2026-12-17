@@ -493,7 +493,7 @@ describe("the mirror checks agree with usertrust verify", () => {
 
 describe("a checkpoint written after the state was cached", () => {
 	const vault = useVaultServer();
-	const { start, seed, dir } = vault;
+	const { start, seed, tamper, dir } = vault;
 	const original = { ...__tailTestSeam };
 	class Silent extends EventEmitter {
 		close(): void {}
@@ -544,5 +544,77 @@ describe("a checkpoint written after the state was cached", () => {
 		const body = (await res.json()) as VaultFacts;
 		expect(mirrorProblem(body)).not.toBeNull();
 		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
+	});
+
+	it("does not extend the old state onto a replaced audit directory that keeps the live log", async () => {
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await seed(3);
+		await start();
+		// The directory is replaced by another that holds the same log file (same inode, rotated segments gone), then one
+		// event is appended and a checkpoint covering it is written: the mirror is ahead of the cached state.
+		const audit = join(dir.vaultPath, "audit");
+		renameSync(join(audit, "events.jsonl"), join(dir.vaultPath, "events.keep"));
+		renameSync(audit, join(dir.vaultPath, "audit.old"));
+		mkdirSync(audit);
+		renameSync(join(dir.vaultPath, "events.keep"), join(audit, "events.jsonl"));
+		await seed(1);
+		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
+		const folder = join(audit, "anchors");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${JSON.stringify(
+				linked([
+					{
+						...record(1, 4, "2026-11-03T15:00:00.000Z"),
+						lastHash: hashes[3],
+						merkleRoot: buildMerkleTree(hashes.slice(0, 4)).root,
+					},
+				])[0],
+			)}\n`,
+		);
+		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
+		const body = (await res.json()) as VaultFacts;
+		expect(body.chainValid).toBe(false);
+		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
+	});
+
+	it("asks for one refresh per change: repeated requests on a mirror that stays ahead cause no further reload", async () => {
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await seed(3);
+		// A chain that does not verify: the state is not one an append may extend, so a refresh that took the shortcut
+		// would reload in full on every request.
+		tamper(1);
+		// Each run of the watcher's check stats the log once, so the stats after the start count the refreshes.
+		let checks = 0;
+		const stat = __tailTestSeam.statLog;
+		__tailTestSeam.statLog = (path) => {
+			checks += 1;
+			return stat(path);
+		};
+		await start();
+		checks = 0;
+		const folder = join(dir.vaultPath, "audit", "anchors");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${JSON.stringify(linked([record(1, 99, "2026-11-03T15:00:00.000Z")])[0])}\n`,
+		);
+		const base = `http://127.0.0.1:${(vault.ui as UiServer).port}`;
+		const version = async (): Promise<number> =>
+			((await (await fetch(`${base}/api/events`)).json()) as { version: number }).version;
+		const before = await version();
+		for (let i = 0; i < 4; i++) {
+			const body = (await (await fetch(`${base}/api/vault-facts`)).json()) as VaultFacts;
+			expect(mirrorProblem(body)).not.toBeNull();
+		}
+		expect(await version()).toBe(before);
+		expect(checks).toBe(1);
+		// A change to the log is a new reason to ask once more, and then no more.
+		await seed(1);
+		for (let i = 0; i < 3; i++) await fetch(`${base}/api/vault-facts`);
+		expect(checks).toBe(2);
 	});
 });
