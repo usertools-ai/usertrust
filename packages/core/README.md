@@ -11,7 +11,7 @@ import Anthropic from "@anthropic-ai/sdk";
 const client = await trust(new Anthropic(), { dryRun: true, budget: 50_000 });
 
 const { response, receipt } = await client.messages.create({
-  model: "claude-sonnet-4-6",
+  model: "claude-fable-5",
   max_tokens: 1024,
   messages: [{ role: "user", content: "Analyze this contract" }],
 });
