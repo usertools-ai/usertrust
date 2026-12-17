@@ -354,3 +354,180 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
 		);
 	}
 });
+
+/**
+ * THE VERSIONING PROMISE, REPLAYED OVER THE SCHEMA'S OWN HISTORY.
+ *
+ * The page promises that a published version only gains optional properties, that every receipt usertrust wrote
+ * under it stays valid, and that anything which could reject such a receipt gets a new URL. receipt.v2 has been
+ * edited in place since it shipped, so the promise is checked against the bytes each release really published
+ * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now): every
+ * receipt a release wrote must be accepted by every later release's schema.
+ *
+ * The receipts a release wrote are what its own schema ships as `examples`, the same receipt cut down to the
+ * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h`. Each is first
+ * checked against its OWN release's schema, so none of them is a receipt that release could not have written.
+ */
+const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
+const HISTORY: Array<[string, Schema]> = ["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"].map(
+	(tag) => [
+		tag,
+		JSON.parse(readFileSync(join(historyDir, `${tag}.schema.json`), "utf-8")) as Schema,
+	],
+);
+const RELEASED: Array<[string, Schema]> = [...HISTORY, ["current", v2]];
+
+/** The receipts one release's schema stands for. */
+function receiptsWrittenUnder(schema: Schema): Array<[string, Record<string, Json>]> {
+	const out: Array<[string, Record<string, Json>]> = [];
+	for (const [i, example] of (schema.examples ?? []).entries()) {
+		const full = example as Record<string, Json>;
+		out.push([`example ${i}`, full]);
+		const minimal: Record<string, Json> = {};
+		for (const key of schema.required ?? []) minimal[key] = full[key] as Json;
+		out.push([`example ${i}, required fields only`, minimal]);
+		if (schema.properties?.cacheWrite1h !== undefined) {
+			out.push([
+				`example ${i}, with 1-hour cache writes`,
+				{ ...full, cacheWrite1h: { tokens: 8_000, ratePer1k: 60 } },
+			]);
+		}
+	}
+	return out;
+}
+
+test("every release's receipts are valid under that release's own schema (the replay is not vacuous)", () => {
+	for (const [tag, schema] of RELEASED) {
+		const receipts = receiptsWrittenUnder(schema);
+		assert.ok(receipts.length >= 2, `${tag}: no receipts to replay`);
+		for (const [label, receipt] of receipts) {
+			assert.deepEqual(validate(receipt, schema, `${tag}: ${label}`), []);
+		}
+	}
+});
+
+test("every SDK release's receipt.v2 accepts the receipts the earlier releases wrote", () => {
+	let pairs = 0;
+	for (const [i, [earlier, earlierSchema]] of RELEASED.entries()) {
+		const receipts = receiptsWrittenUnder(earlierSchema);
+		for (const [later, laterSchema] of RELEASED.slice(i + 1)) {
+			for (const [label, receipt] of receipts) {
+				assert.deepEqual(
+					validate(receipt, laterSchema, `${later} reading ${earlier}: ${label}`),
+					[],
+				);
+				pairs++;
+			}
+		}
+	}
+	assert.ok(pairs >= 20, `only ${pairs} receipt/schema pairs were replayed`);
+});
+
+/**
+ * Why `later` could reject a receipt `was` accepts, one line per way, empty if it cannot: a new required
+ * property, a closed object that was open, a dropped property, or any keyword that is tighter than it was.
+ * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
+ */
+function tighterThan(was: Schema, now: Schema, path: string): string[] {
+	const out: string[] = [];
+	const same = (a: Json, b: Json): boolean => JSON.stringify(a) === JSON.stringify(b);
+	if (!same(was.type, now.type))
+		out.push(`${path}: type ${JSON.stringify(was.type)} is now ${JSON.stringify(now.type)}`);
+	if (!same(was.const, now.const)) out.push(`${path}: const changed`);
+	if (!same(was.pattern, now.pattern)) out.push(`${path}: pattern changed`);
+	if (!same(was.oneOf, now.oneOf)) out.push(`${path}: oneOf changed`);
+	if (
+		now.enum !== undefined &&
+		(was.enum === undefined || was.enum.some((v) => !now.enum?.includes(v)))
+	) {
+		out.push(`${path}: enum is narrower`);
+	}
+	if (now.minimum !== undefined && (was.minimum === undefined || now.minimum > was.minimum)) {
+		out.push(`${path}: minimum is higher`);
+	}
+	if (was.additionalProperties !== false && now.additionalProperties === false) {
+		out.push(`${path}: an open object was closed`);
+	}
+	const wasRequired = new Set(was.required ?? []);
+	for (const key of now.required ?? []) {
+		if (!wasRequired.has(key)) out.push(`${path}: "${key}" is newly required`);
+	}
+	for (const [key, wasProp] of Object.entries(was.properties ?? {})) {
+		const nowProp = now.properties?.[key];
+		if (nowProp === undefined) out.push(`${path}: "${key}" was dropped`);
+		else out.push(...tighterThan(wasProp, nowProp, `${path}.${key}`));
+	}
+	return out;
+}
+
+test("a published version only gains optional properties: nothing is newly required, dropped, closed or tightened", () => {
+	for (const [i, [earlier, was]] of RELEASED.entries()) {
+		const next = RELEASED[i + 1];
+		if (next === undefined) break;
+		const [later, now] = next;
+		assert.deepEqual(tighterThan(was, now, `${later} after ${earlier}`), []);
+	}
+});
+
+test("negative control: a schema that newly requires a property rejects an earlier release's receipt", () => {
+	const strict: Schema = { ...v2, required: [...(v2.required ?? []), "chargeFormula"] };
+	const [, oldest] = RELEASED[0] as [string, Schema];
+	const [, receipt] = receiptsWrittenUnder(oldest)[0] as [string, Record<string, Json>];
+	assert.notDeepEqual(validate(receipt, strict, "strict"), []);
+	// and the structural check above would have named it
+	assert.ok((strict.required ?? []).some((key) => !(oldest.required ?? []).includes(key)));
+});
+
+test("negative control: the structural check names each way a later schema could reject an earlier receipt", () => {
+	const [, was] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const edit = (change: (copy: Schema) => void): string[] => {
+		const copy = structuredClone(was);
+		change(copy);
+		return tighterThan(was, copy, "x");
+	};
+	assert.deepEqual(tighterThan(was, structuredClone(was), "x"), []);
+	assert.match(
+		edit((c) => {
+			c.required = [...(c.required ?? []), "chargeFormula"];
+		}).join(),
+		/newly required/,
+	);
+	assert.match(
+		edit((c) => {
+			c.additionalProperties = false;
+		}).join(),
+		/closed/,
+	);
+	assert.match(
+		edit((c) => {
+			delete c.properties?.model;
+		}).join(),
+		/dropped/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.cost as Schema).minimum = 5;
+		}).join(),
+		/minimum is higher/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.cost as Schema).type = "string";
+		}).join(),
+		/type/,
+	);
+	assert.match(
+		edit((c) => {
+			(c.properties?.provider as Schema).enum = ["anthropic"];
+		}).join(),
+		/enum is narrower/,
+	);
+	// a property added as optional, and reworded descriptions, are allowed
+	assert.deepEqual(
+		edit((c) => {
+			(c.properties as Record<string, Schema>).extra = { type: "string" };
+			c.description = "reworded";
+		}),
+		[],
+	);
+});
