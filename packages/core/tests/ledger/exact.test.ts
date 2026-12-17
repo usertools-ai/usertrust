@@ -28,6 +28,13 @@ import {
 	LEGACY_CHARGE_FORMULA,
 	RATE_PLACES,
 } from "../../src/ledger/exact.js";
+import {
+	costFromRates,
+	effectiveCacheWrite1hRate,
+	effectiveCacheWriteRate,
+	estimateCost,
+	PRICING_TABLE,
+} from "../../src/ledger/pricing.js";
 
 const HERE = import.meta.dirname;
 const VECTORS = JSON.parse(
@@ -138,7 +145,7 @@ describe("the golden vectors (written by charge-oracle.py)", () => {
 		}
 	});
 
-	it("every call: the oracle's float column is the earlier fold, and the fold never charged LESS than the exact answer", () => {
+	it("the oracle's float column is the earlier fold, and in the seeded vectors it is never below the exact answer", () => {
 		for (const v of [...VECTORS.cases, ...VECTORS.divergent]) {
 			expect(floatFold(v.counts, v.rates), JSON.stringify(v)).toBe(v.float);
 			expect(v.float, JSON.stringify(v)).toBeGreaterThanOrEqual(v.exact);
@@ -204,7 +211,10 @@ describe("1,000,000 seeded calls against an independent BigInt recompute", () =>
 			floatDiffered,
 			"the float fold must differ somewhere, or this run proves nothing",
 		).toBeGreaterThan(0);
-		expect(floatLower, "the float fold never charged less than the exact answer").toBe(0);
+		expect(
+			floatLower,
+			"in this seeded run the float fold was never below the exact answer (it can be, see exact.ts: tiny counts, six-decimal rates on very large sums)",
+		).toBe(0);
 		// The agreement pin: the proxy's own test generates the same first 100,000 calls with the same generator and pins
 		// the same digest, so the two repositories are held to one list of answers without importing each other.
 		expect(digest.digest("hex")).toBe(AGREEMENT_SHA256);
@@ -278,7 +288,7 @@ describe("what a rate and a count are", () => {
 		expect(exactSumAsNumber(exactSum([{ count: 5e-324, ratePer1k: 1 }]))).toBeGreaterThanOrEqual(0);
 	});
 
-	it("a fractional count never charges above the earlier float answer, over 200,000 seeded calls", () => {
+	it("a fractional count charges no more than the earlier float answer in these 200,000 seeded calls", () => {
 		let state = 0x5eedn;
 		const next = () => {
 			state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
@@ -319,5 +329,61 @@ describe("what a rate and a count are", () => {
 		const huge = chargeExact([{ count: 2 ** 53, ratePer1k: 1_000_000 }]);
 		expect(Number.isFinite(huge)).toBe(true);
 		expect(huge).toBeGreaterThan(2 ** 53);
+	});
+});
+
+describe("where the exact charge is ABOVE the earlier float fold (it is the true ceiling, and the fold dropped a fraction)", () => {
+	// Each case: the float fold lands at or below a whole number the true sum is a hair above. The code is right and the
+	// earlier answer was the low one. These are the only shapes found; none can occur with a price-table rate under the
+	// plausibility ceiling (the sweep below).
+	it("a count of 5e-324 tokens on top of exactly 2 usertokens: 3, where the fold gave 2", () => {
+		const counts = [2000, 5e-324];
+		const rates = [1, 1];
+		expect(floatFold(counts, rates)).toBe(2);
+		expect(chargeExact(terms(counts, rates))).toBe(3);
+		expect(costFromRates({ inputPer1k: 1, outputPer1k: 1 }, 2000, 5e-324)).toBe(3);
+	});
+
+	it("a request that holds 1e-300 output tokens beside 1,000 input tokens (claude-sonnet-4-6): 31, where the fold gave 30", () => {
+		expect(estimateCost("claude-sonnet-4-6", 1000, 1e-300)).toBe(31);
+	});
+
+	it("whole counts with a custom six-decimal rate on a sum of about nine million usertokens: one higher", () => {
+		const counts = [36_824_849];
+		const rates = [257.777649];
+		expect(floatFold(counts, rates)).toBe(9_492_623);
+		expect(chargeExact(terms(counts, rates))).toBe(9_492_624);
+		expect(bigintCharge(counts, rates)).toBe(9_492_624);
+	});
+
+	it("no row of the price table rises, at counts up to the plausibility ceiling, over a seeded sweep", () => {
+		let state = 0x7ab1en;
+		const next = () => {
+			state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+			return Number(state >> 11n) / 2 ** 53;
+		};
+		const count = () =>
+			next() < 0.1 ? 0 : Math.max(1, Math.floor(Math.exp(next() * Math.log(1e8))));
+		let calls = 0;
+		let rose = 0;
+		const rows = Object.values(PRICING_TABLE).flatMap((row) =>
+			row.longPrompt === undefined ? [row] : [row, row.longPrompt.rates],
+		);
+		for (const row of rows) {
+			const rates = [
+				row.inputPer1k,
+				row.outputPer1k,
+				row.cacheReadPer1k ?? row.inputPer1k,
+				effectiveCacheWriteRate(row),
+				effectiveCacheWrite1hRate(row),
+			];
+			for (let i = 0; i < 3_000; i++) {
+				const counts = rates.map(() => count());
+				calls++;
+				if (chargeExact(terms(counts, rates)) > floatFold(counts, rates)) rose++;
+			}
+		}
+		expect(calls).toBeGreaterThan(200_000);
+		expect(rose).toBe(0);
 	});
 });

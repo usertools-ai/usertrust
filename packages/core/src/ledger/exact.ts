@@ -8,9 +8,13 @@
  *
  * Why: the earlier arithmetic added each `(count * rate) / 1000` as a binary float and then rounded the total UP. When
  * the true total was a whole number the float total could land a hair above it, and the round-up charged one whole extra
- * usertoken (a charge of 580 where the terms add up to exactly 579). It never landed low enough to undercharge, so the
- * error was always against the payer. That rule survives as the named formula `float-ceil-0`, kept only so a receipt
- * written before this one still verifies; every charge now is `exact-ceil-1`.
+ * usertoken (a charge of 580 where the terms add up to exactly 579). Every error seen in real records ran against the
+ * payer. The float total can also land a hair BELOW a whole number, and there the exact charge is one usertoken higher
+ * than the float one was: when the true sum is a whole number plus a fraction smaller than the float total can hold, the
+ * float fold dropped the fraction and this one keeps it (a count of 5e-324 tokens, or a custom six-decimal rate on a sum
+ * of about nine million usertokens or more). With the rates in the price table (at most two decimals) and any count
+ * under the plausibility ceiling that cannot happen. The float rule survives as the named formula `float-ceil-0`, kept
+ * only so a receipt written before this one still verifies; every charge now is `exact-ceil-1`.
  *
  * What a rate is: a decimal with at most {@link RATE_PLACES} places, read from its shortest round-trip text (the text
  * `String(rate)` gives, which Python `repr` and Go `strconv.FormatFloat(x, 'g', -1, 64)` reproduce). A rate with more
@@ -21,9 +25,11 @@
  * What a count is: the exact value the number holds. A count that is not finite and above zero is zero (the same clamp
  * every caller applies). A fractional count (a request's `max_tokens: 100.5`, an estimate passed to `estimateCost`) is
  * NOT rounded: a double is a whole number over a power of two, so its exact value goes into the sum as that fraction, and
- * the one rounding at the end still decides the charge. Rounding a count up first could raise a charge above what the
- * earlier arithmetic gave for the same inputs (it did in about a third of the fractional cases measured); keeping it
- * exact cannot. A whole count has no fraction, so the sum's denominator is unchanged for every call a provider reports.
+ * the one rounding at the end still decides the charge. Rounding a count up first raised a charge above what the
+ * earlier arithmetic gave for the same inputs in about a third of the fractional cases measured, so it is not done.
+ * Keeping the count exact gives the true ceiling of the true sum, which can still be one usertoken above the float fold
+ * where the float fold dropped a fraction (see above). A whole count has no fraction, so the sum's denominator is
+ * unchanged for every call a provider reports.
  */
 
 /** The finest rate a charge is computed from: six decimal places per 1,000 tokens. */
