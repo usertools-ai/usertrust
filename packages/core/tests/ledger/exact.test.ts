@@ -453,7 +453,7 @@ describe("where the exact charge is ABOVE the earlier float fold (it is the true
 			const rates = [
 				row.inputPer1k,
 				row.outputPer1k,
-				row.cacheReadPer1k ?? row.inputPer1k,
+				resolveAppliedRates(row).cacheReadPer1k,
 				effectiveCacheWriteRate(row),
 				effectiveCacheWrite1hRate(row),
 			];
