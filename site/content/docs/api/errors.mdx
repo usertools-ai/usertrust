@@ -382,7 +382,7 @@ It is an `InsufficientBalanceError`, so a `catch` for that class catches it too.
 
 **Docs URL:** `https://usertrust.ai/docs/errors/task-limit-exceeded`
 
-**What to do:** Wait for the calls still in flight to settle, which frees what they held, or run the work under a new task id, which has its own limit. Raising the client's budget does not help: the refusal is the task's.
+**What to do:** Wait for the calls still in flight to finish. A call that fails frees all of its hold, but a call that settles frees only the part of its hold it did not use, so one that used all of it frees nothing and the task may stay at its limit. Or run the work under a new task id, which has its own limit. Raising the client's budget does not help: the refusal is the task's.
 
 ---
 
