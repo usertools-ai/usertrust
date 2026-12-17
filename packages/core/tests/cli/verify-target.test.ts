@@ -13,8 +13,17 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAuditWriter } from "../../src/audit/chain.js";
@@ -347,4 +356,22 @@ describe("commands that take no path refuse one", () => {
 		}
 		expect(realpathSync(join(fresh, ".usertrust"))).toBeTruthy();
 	}, 120_000);
+});
+
+describe("a passing verify in a child process records under the child's HOME, never the real one", () => {
+	// The pass record lives under <home>/.usertrust/verify. The test run's HOME is a temporary
+	// directory (tests/helpers/isolate-home.ts) and a child inherits it, so the REAL home of whoever
+	// runs the suite must come out of the run exactly as it went in.
+	const realState = join(userInfo().homedir, ".usertrust", "verify");
+	const entries = (): string[] => (existsSync(realState) ? readdirSync(realState).sort() : []);
+
+	it("T-home: the record lands in the inherited temporary HOME; the real ~/.usertrust/verify is unchanged", () => {
+		const before = entries();
+		const home = process.env.HOME ?? "";
+		expect(realpathSync(home).startsWith(realpathSync(tmpdir()))).toBe(true);
+		const out = cli(vaultA, "verify");
+		expect(out.code).toBe(0);
+		expect(readdirSync(join(home, ".usertrust", "verify")).length).toBeGreaterThanOrEqual(1);
+		expect(entries()).toEqual(before);
+	}, 60_000);
 });
