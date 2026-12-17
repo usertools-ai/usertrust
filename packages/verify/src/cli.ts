@@ -63,7 +63,8 @@ if (process.argv[2] === RECEIPT_DISPATCH_TOKEN) {
 
 const args = process.argv.slice(2);
 
-function usage(): never {
+/** The usage text on standard output. Exit 1 for a usage mistake; 0 when `--help` asked for it. */
+function usage(exitCode = 1): never {
 	console.log(`Usage: npx usertrust-verify <path-to-.usertrust> [options]
        npx usertrust-verify receipt <file> --trust <snapshot.json> [options]
 
@@ -80,7 +81,7 @@ Options:
   --require-external-anchor      Strict: exit 0 only for externally anchored
   --max-anchor-age <dur>         Freshness policy, e.g. 1h, 30m (operator-claimed time)
   --max-unanchored-events <n>    Freshness policy (clock-independent; preferred)`);
-	process.exit(1);
+	process.exit(exitCode);
 }
 
 function parseDurationMs(raw: string): number {
@@ -190,15 +191,46 @@ let requireExternalAnchor = false;
 let maxAnchorAgeMs: number | undefined;
 let maxUnanchoredEvents: number | undefined;
 
+// Exit 0 means "verified" to a script, so a help request is honoured only when it is the whole command
+// line. Beside any other argument, in any position (a value's too: `--vault-id -h`), it is a usage
+// error, exit 1: with VAULT="--help", `usertrust-verify "$VAULT" --require-external-anchor` must not
+// exit 0 without opening a vault.
+const isHelp = (a: string | undefined): boolean => a === "--help" || a === "-h";
+if (args.length === 1 && isHelp(args[0])) usage(0);
+if (args.length > 1 && args.some(isHelp)) usage();
+
+// The CLI's own flag names. The id after `--tx` may not be one of them: with an empty unquoted $ID,
+// `--tx --require-external-anchor` would otherwise take the strict gate for an id and verify without it.
+const OWN_FLAGS: ReadonlySet<string> = new Set([
+	"--tx",
+	"--anchor",
+	"--anchors",
+	"--anchor-url",
+	"--bundle",
+	"--pubkey",
+	"--successor-pin",
+	"--vault-id",
+	"--require-anchor",
+	"--require-external-anchor",
+	"--max-anchor-age",
+	"--max-unanchored-events",
+	"--help",
+]);
+
 for (let i = 0; i < args.length; i++) {
 	const arg = args[i] as string;
-	const next = (): string => {
+	// `allowDashes` is for a value that is not a path: a transaction id may start with `--` (a record
+	// settled without a hold is matched by the hash of its id, so `./--x` is no way to name it), unless
+	// it is one of this CLI's own flag names.
+	const next = (allowDashes = false): string => {
 		const v = args[i + 1];
-		if (v === undefined) usage();
+		// A flag that lost its value must not take the next flag as one (`--pubkey --tx x` would read
+		// a file named `--tx`): a word that starts with `--` is a usage error. A path that does is `./--name`.
+		if (v === undefined || (allowDashes ? OWN_FLAGS.has(v) : v.startsWith("--"))) usage();
 		i++;
 		return v;
 	};
-	if (arg === "--tx") txId = next();
+	if (arg === "--tx") txId = next(true);
 	else if (arg === "--anchor" || arg === "--anchors") anchorFiles.push(next());
 	else if (arg === "--anchor-url") anchorUrl = next();
 	else if (arg === "--bundle") bundleFile = next();
