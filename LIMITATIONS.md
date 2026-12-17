@@ -489,7 +489,7 @@ The lock's liveness check works on one kernel, and it fails toward "held":
   boot id differs.) If an
   unrelated live process has taken that PID, the lock stays held until it is removed
   by hand. A lock that an earlier version wrote on macOS names no boot id, so it is
-  judged this way too. That refusal says only that the lock is held by PID <n>, that
+  judged this way too. That refusal says only that the lock is held by PID `<n>`, that
   one process may write the log, and the lock's path. To recover once you know the
   lock is stale: (1) confirm that no usertrust process writes to that vault (on Linux, WSL and macOS,
   `ps -eo pid,args | grep -iE 'usertrust|node'`; on Windows, `tasklist /FI
