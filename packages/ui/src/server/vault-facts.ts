@@ -100,8 +100,11 @@ export function digestCheckpoints(
 		at: r.timestamp,
 	}));
 	return {
-		// With records of more than one vault there is no id to show: the mirror is contradicted, not named.
-		vaultId: new Set(unique.map((r) => r.vaultId)).size === 1 ? (unique[0]?.vaultId ?? null) : null,
+		// With records of more than one vault there is no id to show: the mirror is contradicted, not named. Counted over
+		// every record, before the set is deduplicated: checkpoint 1 of one vault and checkpoint 1 of another are two
+		// records at one number, and the de-duplication keeps only one.
+		vaultId:
+			new Set(records.map((r) => r.vaultId)).size === 1 ? (unique[0]?.vaultId ?? null) : null,
 		count: all.length,
 		first: all[0] ?? null,
 		newest: all[all.length - 1] ?? null,

@@ -44,6 +44,7 @@ import { type RowStatus, spendFactsOf, statusFor, toLedgerRows } from "../shared
 import { hostAllowed, originAllowed, parseAllowHosts } from "./allow-host.js";
 import { parseZonedTime } from "./position-index.js";
 import {
+	auditFilesStamp,
 	budgetSummary,
 	contentHash,
 	type DeletionCause,
@@ -54,7 +55,6 @@ import {
 	ROW_CAP,
 	readAppended,
 	readRemoteSettings,
-	segmentsState,
 } from "./state.js";
 
 /** How often the budget files are polled for a change (`fs.watchFile`: a missing file is watched too). */
@@ -397,15 +397,6 @@ export async function createUiServer(
 	const readCheckpoints = createCheckpointReader(vaultPath);
 	/** The mirror and the log a checkpoint-ahead refresh was last asked for (`/api/vault-facts`); none yet. */
 	let refreshedFor: string | undefined;
-	/** The live log as a stat sees it: what changes when events are appended, replaced or rewritten. */
-	const logStamp = (): string => {
-		try {
-			const st = statSync(join(vaultPath, "audit", "events.jsonl"), { bigint: true });
-			return `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.dev}:${st.ino}`;
-		} catch (err) {
-			return `error:${(err as NodeJS.ErrnoException).code ?? "unknown"}`;
-		}
-	};
 	/**
 	 * Whether this process has ever seen the vault's audit directory, listable or not. A resync that finds it gone
 	 * after that is a deletion, not a first run (`loadState`'s `auditDirSeen`); a verified append proves it exists.
@@ -891,25 +882,22 @@ export async function createUiServer(
 			// Same shape as /api/totals: a fault is a 500 with a fixed message, never a throw out of the listener.
 			try {
 				const checkpoints = readCheckpoints();
-				// The mirror is read now but the events come from the state the watcher last refreshed (a debounce and a
-				// backstop behind the log). A checkpoint written just after a state was cached covers events that state
-				// has not read yet, so the watcher's own check runs now, before judging: the same comparisons and the
-				// same throttle as its events and its backstop, and no shortcut around them (a replaced directory is a
-				// resync, never an append onto the old state). Only a mirror still ahead after that reads as ahead.
-				// At most once per change: a mirror that is still ahead after its refresh (a log cut under its checkpoints)
-				// stays ahead until the mirror or the events change, and asking again would only repeat the check.
+				// The mirror is read now but the events come from the state the last full load built. A checkpoint written
+				// just after that load covers events it has not read yet, so the whole vault is read again before judging
+				// (a full load goes through every identity check a resync does). Only a mirror still ahead after that
+				// reads as ahead. At most once per change: a mirror that is still ahead after its reload (a log cut under
+				// its checkpoints) stays ahead until the mirror or the audit files change, and asking again would only
+				// repeat the read.
 				const ahead = checkpoints.newest?.treeSize ?? 0;
 				if (ahead > state.summary.chain.events) {
-					// The rotated segments are part of the change: a checkpoint can be written before the segment that holds
-					// its events arrives, and that arrival is a change the request must see.
-					const key = `${ahead}:${checkpoints.count}:${logStamp()}:${segmentsState(join(vaultPath, "audit")).fingerprint}`;
+					// A checkpoint can be written before the events it covers arrive, in the live log or in a rotated segment
+					// (the segment for events 1-3 beside a live log holding 4-6). One rule, whatever the log looks like: the
+					// first request to see a new mirror or new audit files reads the whole vault again, once. The key is the
+					// mirror's stamp and a stat of every `*.jsonl` (`auditFilesStamp`, which opens no file).
+					const key = `${ahead}:${checkpoints.count}:${auditFilesStamp(join(vaultPath, "audit"))}`;
 					if (key !== refreshedFor) {
 						refreshedFor = key;
-						// A state that saw no live-log bytes (a vault whose events sit in a rotated segment, or that has none
-						// yet) has no size for the check to compare: it reads the whole vault again, as an append to such a
-						// state does (`handleGrow`), and that reload re-derives every verdict, the directory's identity included.
-						if (state.byteOffset === 0) handleResync();
-						else stopWatching.checkNow();
+						handleResync();
 					}
 				}
 				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });

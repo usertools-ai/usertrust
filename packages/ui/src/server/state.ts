@@ -755,6 +755,33 @@ function holdsHead(
 }
 
 /**
+ * What a stat sees of every `*.jsonl` in the audit directory (the live log and the rotated segments): name, device,
+ * inode, size, mtime and ctime, or the error code of a listing or stat that failed. It uses `lstat` and never opens a
+ * file, so a name that is a pipe or a link to one cannot block it. It answers whether the set of files changed, never
+ * whether they can be read: a full load answers that.
+ */
+export function auditFilesStamp(auditPath: string): string {
+	let names: string[];
+	try {
+		names = readdirSync(auditPath)
+			.filter((n) => n.endsWith(".jsonl"))
+			.sort();
+	} catch (err) {
+		return `list:${(err as NodeJS.ErrnoException).code ?? "unknown"}`;
+	}
+	return names
+		.map((n) => {
+			try {
+				const st = lstatSync(join(auditPath, n), { bigint: true });
+				return `${n}=${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+			} catch (err) {
+				return `${n}=${(err as NodeJS.ErrnoException).code ?? "unknown"}`;
+			}
+		})
+		.join("|");
+}
+
+/**
  * The rotated segments as the readers would gather them: every `*.jsonl` but `events.jsonl` in the audit directory,
  * sorted, each with its identity, size and mtime, read through a descriptor so a segment that cannot be opened records
  * its error code. A listing or open that fails is part of the fingerprint, so two reads that both fail the same way
