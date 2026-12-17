@@ -1447,7 +1447,7 @@ not, and the two are told apart by ENOENT rather than by an `existsSync` preflig
 false for a file inside a directory it cannot traverse. An explicit `null` document is refused —
 only a genuinely blank file is an empty policy. The document ROOT is strict as well as each rule and
 each condition, so a key placed outside the thing it was meant to apply to is refused rather than
-dropped, and an operand that could never match — a non-finite number as an operand for any operator (inside the array for `in` or `not_in` it loads, because membership matches it), a map or list
+dropped, and an operand that could never match — a non-finite number as an operand for any operator (inside the array for `in` or `not_in` it is not refused), a map or list
 for an identity comparison — is refused rather than accepted as a rule that cannot enforce.
 *Prevents:* the pre-fix behaviour, where unparseable or unrecognised input resolved to an empty rule
 set with no throw and no log.
