@@ -528,6 +528,31 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 				},
 			).decision,
 		).toBe("allow");
+		// And the hold keeps the decimal it priced, so what the settle later publishes is what the hold reserved.
+		const noisy = gate(
+			OPENAI,
+			"/v1/chat/completions",
+			{ model: "op-gpt", max_tokens: 5, messages: [] },
+			{
+				...DEFAULT_GATE_CONFIG,
+				customRates: {
+					"op-gpt": {
+						inputPer1k: 0.07 * 10,
+						outputPer1k: 0.57 * 10,
+						cacheReadPer1k: 0.07 * 10,
+						cacheWritePer1k: 0.57 * 10,
+					},
+				},
+			},
+		);
+		if (noisy.decision !== "allow") throw new Error("expected allow");
+		expect(noisy.hold.rates).toMatchObject({
+			inputPer1k: 0.7,
+			outputPer1k: 5.7,
+			cacheReadPer1k: 0.7,
+			cacheWritePer1k: 5.7,
+		});
+		expect(Object.isFrozen(noisy.hold.rates)).toBe(true);
 		// Control: six places prices and allows.
 		expect(
 			gate(

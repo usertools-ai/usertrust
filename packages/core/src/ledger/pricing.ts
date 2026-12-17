@@ -17,7 +17,7 @@ import type {
 	RateSource,
 	TrustConfig,
 } from "../shared/types.js";
-import { ceilCharge, type ExactSum, exactSum, exactSumAsNumber } from "./exact.js";
+import { ceilCharge, type ExactSum, exactSum, exactSumAsNumber, pricedRate } from "./exact.js";
 
 export interface ModelRates {
 	inputPer1k: number;
@@ -778,7 +778,46 @@ export function warnCacheRateMigration(customRates: Record<string, ModelRates> |
  * is a deliberate choice for self-hosted models, not an absence.
  */
 function effectiveCacheRate(rate: number | undefined, inputPer1k: number): number {
-	return rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : inputPer1k;
+	return pricedOr(rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : inputPer1k);
+}
+
+/**
+ * A rate as it is priced AND as it is published: the six-place decimal a value is only floating-point noise away from
+ * (`0.07 * 10` is 0.7000000000000001, priced as 0.7), else the value unchanged. Charging reads a rate this way
+ * (`exact.ts`), so every surface that shows a rate must show the same number, or a recompute from the record lands a
+ * usertoken away from the charge. A rate that cannot be priced exactly is returned as it is, for the charge to refuse.
+ */
+function pricedOr(rate: number): number {
+	return pricedRate(rate) ?? rate;
+}
+
+/**
+ * A row with each rate field read as it is priced ({@link pricedOr}). The row itself when no field changes, so an untiered,
+ * clean row keeps its identity; otherwise a copy (a tier's own rates are cleaned too).
+ */
+function pricedRow(rates: ModelRates): ModelRates {
+	const fields = [
+		"inputPer1k",
+		"outputPer1k",
+		"cacheReadPer1k",
+		"cacheWritePer1k",
+		"cacheWrite1hPer1k",
+	] as const;
+	let out: ModelRates | undefined;
+	for (const k of fields) {
+		const v = rates[k];
+		if (typeof v !== "number") continue;
+		const clean = pricedOr(v);
+		if (clean !== v) out = { ...(out ?? rates), [k]: clean };
+	}
+	const tier = rates.longPrompt;
+	if (tier !== undefined) {
+		const cleanTier = pricedRow(tier.rates as ModelRates);
+		if (cleanTier !== tier.rates) {
+			out = { ...(out ?? rates), longPrompt: { ...tier, rates: cleanTier } };
+		}
+	}
+	return out ?? rates;
 }
 
 /**
@@ -805,8 +844,8 @@ export function effectiveCacheWriteRate(rates: ModelRates): number {
  */
 export function effectiveCacheWrite1hRate(rates: ModelRates): number {
 	const r = rates.cacheWrite1hPer1k;
-	if (r !== undefined && Number.isFinite(r) && r >= 0) return r;
-	return Math.max(effectiveCacheWriteRate(rates), 2 * rates.inputPer1k);
+	if (r !== undefined && Number.isFinite(r) && r >= 0) return pricedOr(r);
+	return pricedOr(Math.max(effectiveCacheWriteRate(rates), 2 * pricedOr(rates.inputPer1k)));
 }
 
 /**
@@ -1014,8 +1053,8 @@ export function resolveAppliedRates(rowRates: ModelRates, promptTokens?: number)
 	// is right only for a surface that prices nothing (a display).
 	const rates = promptTokens === undefined ? rowRates : promptTierRates(rowRates, promptTokens);
 	return Object.freeze({
-		inputPer1k: rates.inputPer1k,
-		outputPer1k: rates.outputPer1k,
+		inputPer1k: pricedOr(rates.inputPer1k),
+		outputPer1k: pricedOr(rates.outputPer1k),
 		cacheReadPer1k: effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k),
 		cacheWritePer1k: effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k),
 	});
@@ -1111,7 +1150,7 @@ function withoutTier(rates: ModelRates): ModelRates {
  * Returned as-is when it has no tier, so an untiered row keeps its identity.
  */
 function flatRow(rates: ModelRates): ModelRates {
-	return rates.longPrompt === undefined ? rates : withoutTier(rates);
+	return pricedRow(rates.longPrompt === undefined ? rates : withoutTier(rates));
 }
 
 /**
@@ -1119,7 +1158,9 @@ function flatRow(rates: ModelRates): ModelRates {
  * (a hold that settles later). A tiered row's `longPrompt` is an object of its own, so a
  * shallow copy would still share it with the table.
  */
-export function snapshotRates(rates: ModelRates): ModelRates {
+export function snapshotRates(row: ModelRates): ModelRates {
+	// What a hold keeps is what it priced: each rate as it is read at settle, not its floating-point noise.
+	const rates = pricedRow(row);
 	const tier = rates.longPrompt;
 	if (tier === undefined) return Object.freeze({ ...rates });
 	return Object.freeze({
