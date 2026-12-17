@@ -94,6 +94,24 @@ function knownIssuesRegion(lines) {
 	return region;
 }
 
+/**
+ * The text a released section may have gained since its release: the lines of every `### Known issues` block of
+ * every section but `[Unreleased]`, in order, one per line. It is the region `check` lets a change add to, so what
+ * reads released text for another purpose (the claims register) reads exactly what the guard allows.
+ */
+export function releasedKnownIssuesText(text) {
+	const out = [];
+	for (const s of parse(text).sections) {
+		if (s.key === "Unreleased") continue;
+		const lines = contentLines(s);
+		const region = knownIssuesRegion(lines);
+		lines.forEach((line, i) => {
+			if (region.has(i)) out.push(line);
+		});
+	}
+	return out.join("\n");
+}
+
 const rewritten = (key) =>
 	`a line inside the released section [${key}] changed, moved or was removed: a released section may only gain lines under "${KNOWN_ISSUES}"`;
 

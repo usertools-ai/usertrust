@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 
+import { check, releasedKnownIssuesText } from "./changelog-guard.mjs";
+
 const GUARD = join(import.meta.dirname, "changelog-guard.mjs");
 const GUARD_SOURCE = readFileSync(GUARD, "utf8");
 
@@ -346,6 +348,77 @@ describe("a pull request cut from a base that predates a cut (the case that put 
 			R520,
 		);
 		assert.equal(pair(CUT, merged).code, 0);
+	});
+});
+
+describe("releasedKnownIssuesText: the text a released section may gain", () => {
+	const text = [
+		"# Changelog",
+		"",
+		"## [Unreleased]",
+		"",
+		"### Known issues",
+		"",
+		"- not released",
+		"",
+		"## [2.0.0] - 2026-02-01",
+		"",
+		"### Fixed",
+		"",
+		"- a dated line",
+		"",
+		"### Known issues",
+		"",
+		"- first block",
+		"```sh",
+		"# a comment inside a fence",
+		"```",
+		"",
+		"### Changed",
+		"",
+		"- a change",
+		"",
+		"### Known issues",
+		"",
+		"- second block",
+		"#### Detail",
+		"- under a four-hash heading",
+		"",
+		"## Notes without brackets",
+		"",
+		"### Known issues",
+		"",
+		"- locked like a release",
+		"",
+	].join("\n");
+
+	test("it holds every Known issues block of every section but Unreleased, and nothing else", () => {
+		assert.equal(
+			releasedKnownIssuesText(text),
+			[
+				"### Known issues",
+				"- first block",
+				"```sh",
+				"# a comment inside a fence",
+				"```",
+				"### Known issues",
+				"- second block",
+				"#### Detail",
+				"- under a four-hash heading",
+				"### Known issues",
+				"- locked like a release",
+			].join("\n"),
+		);
+	});
+
+	test("a text with no released Known issues block gives an empty string", () => {
+		assert.equal(releasedKnownIssuesText("## [Unreleased]\n\n### Known issues\n\n- x\n"), "");
+	});
+
+	test("every line it returns is a line the guard lets a released section gain", () => {
+		const base = text.replace(/\n- first block\n```sh\n# a comment inside a fence\n```\n/, "\n");
+		// The base lacks the first block's lines; the merged text holds them, and the guard allows it.
+		assert.deepEqual(check(base, text), []);
 	});
 });
 

@@ -32,6 +32,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -116,30 +117,34 @@ function scannedText(text: string, section: string | undefined): string {
 }
 
 /**
- * The `### <heading>` subsection of every released (dated) `## [x.y.z] - date` section of a
- * changelog, joined. Nothing else of a released section is read: its other lines are a dated
- * record, and are not changed. Throws when no released section has the subsection, so a scope that
- * loses what it reads fails here and not silently.
+ * The CHANGELOG guard (scripts/changelog-guard.mjs) decides what a released section may gain: the lines
+ * under its `### Known issues` headings. The register reads exactly that, by the guard's own function, so
+ * the two cannot disagree about where such a block ends or how many there are.
  */
-function releasedSubsections(text: string, heading: string): string {
-	const out: string[] = [];
-	const sections = text.split(/^(?=## \[)/m).filter((sec) => /^## \[[^\]]+\] - /.test(sec));
-	for (const sec of sections) {
-		const start = sec.search(new RegExp(`^### ${heading}[ \\t]*$`, "m"));
-		if (start === -1) continue;
-		const rest = sec.slice(start);
-		// The subsection ends at the next heading of its own level or a higher one.
-		const afterHeading = rest.indexOf("\n") + 1;
-		const next = rest.slice(afterHeading).search(/^##?#? /m);
-		out.push(next === -1 ? rest : rest.slice(0, afterHeading + next));
-	}
-	if (out.length === 0) throw new Error(`no released section has a "### ${heading}" subsection`);
-	return out.join("\n");
+const guard = (await import(
+	pathToFileURL(join(REPO_ROOT, "scripts", "changelog-guard.mjs")).href
+)) as {
+	releasedKnownIssuesText: (changelog: string) => string;
+};
+
+/**
+ * The lines a changelog's released sections have under their `### Known issues` headings. Throws when
+ * there are none, so a scope that loses what it reads fails here and not silently.
+ */
+function releasedSubsections(text: string): string {
+	const out = guard.releasedKnownIssuesText(text);
+	if (out === "") throw new Error("no released section has a `### Known issues` block");
+	return out;
 }
 
 /** What a scope entry reads of its file: a named section, a subsection of every released section, or all of it. */
 function scopeText(text: string, f: { section?: string; released?: string }): string {
-	if (f.released !== undefined) return releasedSubsections(text, f.released);
+	if (f.released !== undefined) {
+		// The guard's one rule: the heading is not a setting.
+		if (f.released !== "Known issues")
+			throw new Error(`unknown released subsection: ${f.released}`);
+		return releasedSubsections(text);
+	}
 	return scannedText(text, f.section);
 }
 
@@ -474,57 +479,82 @@ describe("the register's checkers report a failure when there is one (positive c
 	});
 
 	it("a line added under a released section's Known issues is scanned; the rest of a released section is not", () => {
-		const log = [
-			"# Changelog",
-			"",
-			"## [Unreleased]",
-			"",
-			"### Fixed",
-			"",
-			"- new",
-			"",
-			"## [2.0.0] - 2026-02-01",
-			"",
-			"### Fixed",
-			"",
-			"- the log was tamper-proof once, a dated record",
-			"",
-			"### Known issues",
-			"",
-			"- a limit stated at release",
-			"- a line added after the release: the trail is tamper-proof.",
-			"",
-			"## [1.0.0] - 2026-01-01",
-			"",
-			"### Known issues",
-			"",
-			"- an older limit",
-			"",
-			"### Added",
-			"",
-			"- the first release, immutable by its own wording",
-			"",
-		].join("\n");
-		const reads = normalize(releasedSubsections(log, "Known issues"));
+		const planted = "- a line added after the release: the trail is tamper-proof.";
+		const log = (known2: string[], block1: string[] = []): string =>
+			[
+				"# Changelog",
+				"",
+				"## [Unreleased]",
+				"",
+				"### Fixed",
+				"",
+				"- new",
+				"",
+				"## [2.0.0] - 2026-02-01",
+				"",
+				"### Fixed",
+				"",
+				"- the log was tamper-proof once, a dated record",
+				"",
+				"### Known issues",
+				"",
+				"- a limit stated at release",
+				...block1,
+				"",
+				"### Changed",
+				"",
+				"- a change, a dated record",
+				"",
+				...known2,
+				"",
+				"## [1.0.0] - 2026-01-01",
+				"",
+				"### Known issues",
+				"",
+				"- an older limit",
+				"",
+				"### Added",
+				"",
+				"- the first release, immutable by its own wording",
+				"",
+			].join("\n");
 		const v = /tamper-proof|immutable/gi;
-		// The planted line is read and reported; the dated record around it is not read at all.
-		expect(uncoveredHits(reads, v, []).map((h) => h.word)).toEqual(["tamper-proof"]);
+		const hits = (text: string) => uncoveredHits(normalize(text), v, []).map((h) => h.word);
+
+		// The planted line under the first block is read and reported; the dated record around it is not read.
+		const reads = releasedSubsections(log([], [planted]));
+		expect(hits(reads)).toEqual(["tamper-proof"]);
 		expect(reads).toContain("a limit stated at release");
 		expect(reads).toContain("an older limit");
-		expect(reads).not.toContain("a dated record");
-		expect(reads).not.toContain("the first release");
-		expect(reads).not.toContain("- new");
+		for (const dated of ["a dated record", "the first release", "- new", "a change"]) {
+			expect(reads, dated).not.toContain(dated);
+		}
 		// A registered span covers the planted line, as it covers any line.
+		expect(uncoveredHits(normalize(reads), v, [normalize(planted)])).toEqual([]);
+
+		// The guard lets a released section hold a SECOND Known issues block: it is read too.
+		expect(hits(releasedSubsections(log(["### Known issues", "", planted])))).toEqual([
+			"tamper-proof",
+		]);
+		// A `#` line inside a fenced example does not end a block: the guard ends it at `###` or `##` only.
+		for (const comment of ["# run it twice", "# Note"]) {
+			const fenced = log(["### Known issues", "", "```sh", comment, "```", planted]);
+			expect(hits(releasedSubsections(fenced)), comment).toEqual(["tamper-proof"]);
+		}
+		// A `####` heading stays inside the block, as it does for the guard.
 		expect(
-			uncoveredHits(reads, v, [
-				normalize("a line added after the release: the trail is tamper-proof."),
-			]),
-		).toEqual([]);
+			hits(releasedSubsections(log(["### Known issues", "", "#### Detail", planted]))),
+		).toEqual(["tamper-proof"]);
+		// Controls: the same line under another heading is a dated record, and is not read.
+		expect(hits(releasedSubsections(log(["### Fixed", "", planted])))).toEqual([]);
+
 		// A scope that finds nothing to read fails, so it cannot lose its subject without a sound.
-		expect(() => releasedSubsections(log, "No such heading")).toThrow(/no released section/);
-		expect(() =>
-			releasedSubsections("## [Unreleased]\n\n### Known issues\n\n- x\n", "Known issues"),
-		).toThrow(/no released section/);
+		expect(() => releasedSubsections("## [Unreleased]\n\n### Known issues\n\n- x\n")).toThrow(
+			/no released section/,
+		);
+		expect(() => releasedSubsections("## [2.0.0] - 2026-02-01\n\n### Fixed\n\n- x\n")).toThrow(
+			/no released section/,
+		);
 	});
 
 	it("a changelog scan reads only the named section", () => {
