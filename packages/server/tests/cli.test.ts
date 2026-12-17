@@ -1,11 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readLedgerEvents } from "usertrust";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashKey } from "../src/config.js";
+import { holdPort, listeningPort, refusedPort, releaseHeldPorts } from "./helpers/ports.js";
 
 // The CLI runs from its TypeScript sources: the preload compiles them and resolves
 // `usertrust` to the core's sources, so no package needs building first. It rides
@@ -18,36 +18,17 @@ const PROBE_TIMEOUT_MS = 1_000;
 const SLACK_MS = 20_000;
 
 let child: ChildProcess | undefined;
-afterEach(() => {
+afterEach(async () => {
 	child?.kill("SIGKILL");
 	child = undefined;
+	await releaseHeldPorts();
 });
-
-/** A localhost port nothing listens on: bound by the OS, then released. */
-async function freePort(): Promise<number> {
-	const server = createServer();
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	await new Promise<void>((resolve) => server.close(() => resolve()));
-	if (address === null || typeof address === "string") throw new Error("no port");
-	return address.port;
-}
-
-function accepts(port: number): Promise<boolean> {
-	return new Promise((resolve) => {
-		const socket = connect(port, "127.0.0.1");
-		socket.once("connect", () => {
-			socket.destroy();
-			resolve(true);
-		});
-		socket.once("error", () => resolve(false));
-	});
-}
 
 /** A server config with one tenant whose vault config points its ledger at `ledgerPort`. */
 async function writeServerConfig(opts: {
 	dryRun: boolean;
-	port: number;
+	/** Absent: the server is started with `--port 0` and the test reads the port it was given. */
+	port?: number;
 	ledgerPort: number;
 	/** The tenant's ledger address as written, when not `127.0.0.1:<ledgerPort>`. */
 	address?: string;
@@ -77,7 +58,7 @@ async function writeServerConfig(opts: {
 		path,
 		JSON.stringify({
 			host: "127.0.0.1",
-			port: opts.port,
+			...(opts.port !== undefined ? { port: opts.port } : {}),
 			stateDir,
 			dryRun: opts.dryRun,
 			ledgerProbeTimeoutMs: PROBE_TIMEOUT_MS,
@@ -93,9 +74,12 @@ async function writeServerConfig(opts: {
 	return path;
 }
 
-function startCli(configPath: string): { proc: ChildProcess; stderr: () => string } {
+function startCli(
+	configPath: string,
+	args: string[] = [],
+): { proc: ChildProcess; stderr: () => string } {
 	let stderr = "";
-	const proc = spawn(process.execPath, [CLI, "--config", configPath], {
+	const proc = spawn(process.execPath, [CLI, "--config", configPath, ...args], {
 		env: {
 			...process.env,
 			NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import "${PRELOAD}"`.trim(),
@@ -113,8 +97,9 @@ function startCli(configPath: string): { proc: ChildProcess; stderr: () => strin
 /** Runs the CLI until it exits or listens, at most SLACK_MS; what it printed, and how it ended. */
 async function runUntilSettled(
 	configPath: string,
+	args: string[] = [],
 ): Promise<{ code: number | null; listened: boolean; stderr: string }> {
-	const { proc, stderr } = startCli(configPath);
+	const { proc, stderr } = startCli(configPath, args);
 	return new Promise((resolve) => {
 		const settle = (code: number | null) => {
 			clearTimeout(timer);
@@ -130,27 +115,16 @@ async function runUntilSettled(
 
 describe("usertrust-server CLI: ledger probe at start", () => {
 	it("refuses to start, and never listens, when no TigerBeetle answers", async () => {
-		const port = await freePort();
-		const ledgerPort = await freePort();
-		const configPath = await writeServerConfig({ dryRun: false, port, ledgerPort });
+		// The server's own port is held by this test for its whole life, so nobody else can take it,
+		// and a server that tried to bind it before refusing would fail with EADDRINUSE, not with
+		// the refusal asserted below.
+		const held = await holdPort();
+		const ledgerPort = await refusedPort();
+		const configPath = await writeServerConfig({ dryRun: false, port: held.port, ledgerPort });
 		const started = Date.now();
 		const { proc, stderr } = startCli(configPath);
 
-		let exited = false;
-		const exit = new Promise<number | null>((resolve) => {
-			proc.once("exit", (code) => {
-				exited = true;
-				resolve(code);
-			});
-		});
-		// Watch the server port the whole time the process is alive.
-		let everListened = false;
-		const watch = (async () => {
-			while (!exited) {
-				if (await accepts(port)) everListened = true;
-				await new Promise((resolve) => setTimeout(resolve, 50));
-			}
-		})();
+		const exit = new Promise<number | null>((resolve) => proc.once("exit", resolve));
 		let timer: NodeJS.Timeout | undefined;
 		const deadline = new Promise<"deadline">((resolve) => {
 			timer = setTimeout(() => resolve("deadline"), PROBE_TIMEOUT_MS + SLACK_MS);
@@ -158,8 +132,6 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 
 		const code = await Promise.race([exit, deadline]);
 		clearTimeout(timer);
-		exited = true;
-		await watch;
 
 		expect(code).not.toBe("deadline");
 		expect(code).not.toBe(0);
@@ -168,12 +140,14 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 		expect(stderr()).toContain(`127.0.0.1:${ledgerPort}`);
 		expect(stderr()).toContain("dryRun");
 		expect(stderr()).not.toContain("listening on");
-		expect(everListened).toBe(false);
+		// it never tried to bind the server port, and nothing reached it
+		expect(stderr()).not.toContain("EADDRINUSE");
+		expect(held.connections()).toBe(0);
 	}, 40_000);
 
 	it("prints its refusal with escape sequences and control characters removed", async () => {
-		const port = await freePort();
-		const ledgerPort = await freePort();
+		const { port } = await holdPort();
+		const ledgerPort = await refusedPort();
 		// A clear-screen sequence and an 8-bit CSI introducer, inside a configured value.
 		const address = `127.0.0.1:${ledgerPort}\x1b[2J\u009b31mX`;
 		const configPath = await writeServerConfig({ dryRun: false, port, ledgerPort, address });
@@ -188,8 +162,8 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 	}, 40_000);
 
 	it("refuses at start when a tenant's config file has no budget and the server gives none", async () => {
-		const port = await freePort();
-		const ledgerPort = await freePort();
+		const { port } = await holdPort();
+		const ledgerPort = await refusedPort();
 		const configPath = await writeServerConfig({
 			dryRun: false,
 			port,
@@ -209,12 +183,11 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 	it("control: the same file with a tenant budget gets past the config, to the ledger", async () => {
 		const configPath = await writeServerConfig({
 			dryRun: false,
-			port: await freePort(),
-			ledgerPort: await freePort(),
+			ledgerPort: await refusedPort(),
 			vaultConfig: "no-budget",
 			tenantBudget: 50_000,
 		});
-		const { stderr } = await runUntilSettled(configPath);
+		const { stderr } = await runUntilSettled(configPath, ["--port", "0"]);
 		expect(stderr).not.toContain("cannot read its usertrust config");
 		// It reached the ledger probe: refused there (no TigerBeetle on that port, or none
 		// usable on this host), never for its budget.
@@ -224,11 +197,10 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 	it("control: an absent config file still gets the default budget", async () => {
 		const configPath = await writeServerConfig({
 			dryRun: false,
-			port: await freePort(),
-			ledgerPort: await freePort(),
+			ledgerPort: await refusedPort(),
 			vaultConfig: "absent",
 		});
-		const { listened, stderr } = await runUntilSettled(configPath);
+		const { listened, stderr } = await runUntilSettled(configPath, ["--port", "0"]);
 		expect(stderr).not.toContain("cannot read its usertrust config");
 		// The default ledger address (127.0.0.1:3001): refused there, or started if a
 		// TigerBeetle happens to listen on it.
@@ -236,15 +208,14 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 	}, 40_000);
 
 	it("a dryRun server does not probe: it starts and answers /v1/health", async () => {
-		const port = await freePort();
-		const ledgerPort = await freePort();
-		const configPath = await writeServerConfig({ dryRun: true, port, ledgerPort });
-		const { proc, stderr } = startCli(configPath);
+		const ledgerPort = await refusedPort();
+		const configPath = await writeServerConfig({ dryRun: true, ledgerPort });
+		const { proc, stderr } = startCli(configPath, ["--port", "0"]);
 
 		const ready = await new Promise<boolean>((resolve) => {
 			const timer = setTimeout(() => resolve(false), SLACK_MS);
 			proc.stderr?.on("data", () => {
-				if (stderr().includes("listening on")) {
+				if (listeningPort(stderr()) !== undefined) {
 					clearTimeout(timer);
 					resolve(true);
 				}
@@ -256,29 +227,29 @@ describe("usertrust-server CLI: ledger probe at start", () => {
 		});
 		expect(ready, stderr()).toBe(true);
 
-		const res = await fetch(`http://127.0.0.1:${port}/v1/health`);
+		// the port the kernel gave it, from its own line: no number was picked and released first
+		const res = await fetch(`http://127.0.0.1:${listeningPort(stderr())}/v1/health`);
 		expect(res.status).toBe(200);
 	}, 40_000);
 });
 
 describe("usertrust-server CLI: SIGTERM with a pending hold", () => {
 	it("ends the hold, records it as 'server shutdown', and exits 0 inside the shutdown bound", async () => {
-		const port = await freePort();
-		const ledgerPort = await freePort();
-		const configPath = await writeServerConfig({ dryRun: true, port, ledgerPort });
-		const { proc, stderr } = startCli(configPath);
+		const ledgerPort = await refusedPort();
+		const configPath = await writeServerConfig({ dryRun: true, ledgerPort });
+		const { proc, stderr } = startCli(configPath, ["--port", "0"]);
 		const exit = new Promise<number | null>((resolve) => proc.once("exit", resolve));
 		// Listening is the CLI's own line: handlers are installed before it, so a signal sent now
 		// reaches the shutdown and never the default action.
 		await new Promise<void>((resolve) => {
-			if (stderr().includes("listening on")) return resolve();
+			if (listeningPort(stderr()) !== undefined) return resolve();
 			proc.stderr?.on("data", () => {
-				if (stderr().includes("listening on")) resolve();
+				if (listeningPort(stderr()) !== undefined) resolve();
 			});
 			proc.once("exit", () => resolve());
 		});
 		expect(stderr()).toContain("listening on");
-		const res = await fetch(`http://127.0.0.1:${port}/v1/authorize`, {
+		const res = await fetch(`http://127.0.0.1:${listeningPort(stderr())}/v1/authorize`, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: "Bearer ut_cli_key" },
 			body: JSON.stringify({
