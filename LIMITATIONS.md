@@ -482,8 +482,11 @@ The lock's liveness check works on one kernel, and it fails toward "held":
 - **Without a readable boot id,** a lock left by a crash before a reboot is
   reclaimed only if its PID is free now. A boot id is read on Linux
   (`/proc/sys/kernel/random/boot_id`) and on macOS (`kern.bootsessionuuid`, through
-  one `sysctl` call); Windows has none. (Where one is read, a lock from this PID
-  namespace, or one that names none, is reclaimed when its boot id differs.) If an
+  one `sysctl` call); Windows has none. On macOS this relies on
+  `kern.bootsessionuuid` staying the same for the whole boot, sleep and wake included;
+  that is read from the kernel's sources, not measured across a sleep. (Where one is
+  read, a lock from this PID namespace, or one that names none, is reclaimed when its
+  boot id differs.) If an
   unrelated live process has taken that PID, the lock stays held until it is removed
   by hand. A lock that an earlier version wrote on macOS names no boot id, so it is
   judged this way too. That refusal says only `Audit writer lock held by PID <n>`
