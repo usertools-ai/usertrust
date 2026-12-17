@@ -476,10 +476,14 @@ The lock's liveness check works on one kernel, and it fails toward "held":
   that can reach it; then remove exactly `.usertrust/audit/.audit-writer.lock`;
   then run `usertrust verify`. To avoid the wait entirely, run the writer in a
   PID namespace that survives its restarts (for example the host's).
-- **Off Linux, and without a readable boot id,** a lock left by a crash before a
-  reboot is reclaimed only if its PID is free now. (On Linux, a lock from this
-  PID namespace, or one that names none, is reclaimed when its boot id differs.) If an unrelated live process
-  has taken that PID, the lock stays held until it is removed by hand.
+- **Without a readable boot id,** a lock left by a crash before a reboot is
+  reclaimed only if its PID is free now. A boot id is read on Linux
+  (`/proc/sys/kernel/random/boot_id`) and on macOS (`kern.bootsessionuuid`, through
+  one `sysctl` call); Windows has none. (Where one is read, a lock from this PID
+  namespace, or one that names none, is reclaimed when its boot id differs.) If an
+  unrelated live process has taken that PID, the lock stays held until it is removed
+  by hand. A lock that an earlier version wrote on macOS names no boot id, so it is
+  judged this way too.
 
 If you need multiple concurrent workers, give each its own vault. Merging or
 centralizing chains is a control-plane concern, not something the core SDK

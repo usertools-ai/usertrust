@@ -9,6 +9,7 @@
  * semantics are enforced via advisory file lock + in-process async mutex.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
@@ -368,7 +369,8 @@ class AsyncMutex {
 // writer: the acquire fails closed rather than fall back to that window.
 //
 // Liveness is judged on ONE KERNEL. The lock records the writer's PID and, where they can be read,
-// the kernel's boot id and the writer's PID namespace. A lock from another PID namespace cannot be
+// the kernel's boot id and the writer's PID namespace. The boot id is
+// Linux's `boot_id` or macOS's `kern.bootsessionuuid`. A lock from another PID namespace cannot be
 // probed from this one, and is held — whatever its boot id says, because a boot id is not always
 // the kernel's: systemd-nspawn gives each container a private one on the host's kernel, so a host
 // and a container sharing a vault read each other's LIVE locks as "before this boot". Only a lock
@@ -630,24 +632,68 @@ const PID_NS = /^pid:\[\d+\]$/;
 let cachedBootId: string | undefined;
 let cachedPidNs: string | undefined;
 
+/** macOS's `sysctl`, by absolute path: the boot session read never goes through `PATH` or a shell. */
+const DARWIN_SYSCTL = "/usr/sbin/sysctl";
+/** How long the one `sysctl` call may take. A hung call must not hold up an append for longer. */
+const DARWIN_SYSCTL_TIMEOUT_MS = 1_000;
+
 /**
- * This kernel's boot id (Linux: `/proc/sys/kernel/random/boot_id`), or `undefined` when it cannot
- * be read — not Linux, no `/proc`, or a failed read. Only a SUCCESSFUL read is cached (a boot id
- * cannot change while this process lives): a transient failure must not leave every later lock
- * this process writes, and every later judgement it makes, without a boot id for its lifetime.
- * No other platform's boot identity is read: macOS has one only through a subprocess, which would
- * sit inside every acquire; there the PID probe decides, as before.
+ * macOS's boot identity: `kern.bootsessionuuid`, a UUID the kernel generates at every boot and
+ * serves read-only through `sysctl`. It is the counterpart of Linux's boot id, so it is held to the
+ * same rule: an exact comparison of two known values, never an estimate. Upper-case on macOS, so it
+ * is lower-cased into the one form {@link BOOT_ID} accepts. `undefined` when this is not macOS or
+ * the call fails, times out, or answers something that is not a UUID.
+ */
+function readDarwinBootSession(): string | undefined {
+	if (process.platform !== "darwin") return undefined;
+	try {
+		const out = execFileSync(DARWIN_SYSCTL, ["-n", "kern.bootsessionuuid"], {
+			encoding: "utf-8",
+			timeout: DARWIN_SYSCTL_TIMEOUT_MS,
+			stdio: ["ignore", "pipe", "ignore"],
+			env: {},
+		});
+		const id = out.trim().toLowerCase();
+		return BOOT_ID.test(id) ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * This kernel's boot id (Linux: `/proc/sys/kernel/random/boot_id`; macOS: `kern.bootsessionuuid`
+ * through one `sysctl` call), or `undefined` when it cannot be read — another platform, no `/proc`,
+ * a failed read or call. Only a SUCCESSFUL read is cached (a boot id cannot change while this
+ * process lives): a transient failure must not leave every later lock this process writes, and
+ * every later judgement it makes, without a boot id for its lifetime. A success costs one `sysctl`
+ * call per process on macOS, made the first time a lock is written or judged, never per append.
+ * Windows has none: there the PID probe decides.
  */
 function thisBootId(): string | undefined {
 	if (cachedBootId !== undefined) return cachedBootId;
+	if (acquisitionBootId?.resolved === true) return acquisitionBootId.id;
 	try {
 		const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim();
 		if (BOOT_ID.test(id)) cachedBootId = id;
 	} catch {
 		/* unknown — and not cached */
 	}
+	if (cachedBootId === undefined) cachedBootId = readDarwinBootSession();
+	if (acquisitionBootId !== undefined) {
+		acquisitionBootId.resolved = true;
+		acquisitionBootId.id = cachedBootId;
+	}
 	return cachedBootId;
 }
+
+/**
+ * The boot id as ONE acquisition resolved it, a failure included. A failed read is not cached for the
+ * process (a later acquisition retries), but within one acquisition the answer is reused: writing the
+ * lock's content, judging a stale lock, and writing the content again would otherwise ask a failing or
+ * hung `sysctl` up to three times, each up to its timeout. Set only for the span of
+ * {@link acquireProcessLock}, which is synchronous end to end, so nothing else can read it.
+ */
+let acquisitionBootId: { resolved: boolean; id: string | undefined } | undefined;
 
 /**
  * This process's PID namespace (Linux: the `/proc/self/ns/pid` link target), or `undefined` when it
@@ -1391,6 +1437,17 @@ function currentAcquisition(logPath: string, writerId: string): string | undefin
  * from another namespace as before.
  */
 function acquireProcessLock(logPath: string, writerId: string, leasable: boolean): boolean {
+	const outer = acquisitionBootId;
+	acquisitionBootId = { resolved: false, id: undefined };
+	try {
+		return acquireProcessLockOnce(logPath, writerId, leasable);
+	} finally {
+		acquisitionBootId = outer;
+	}
+}
+
+/** One acquisition's body: see {@link acquireProcessLock}. */
+function acquireProcessLockOnce(logPath: string, writerId: string, leasable: boolean): boolean {
 	// The physical spelling (the JS realpath: lstat + readlink, no /proc — never `.native`, which
 	// needs /proc on musl). An absent directory throws ENOENT here, before anything is created
 	// (#182.1).
