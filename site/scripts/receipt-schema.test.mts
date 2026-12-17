@@ -153,7 +153,9 @@ function validate(value: Json, schema: Schema, path: string): string[] {
 			if (!(key in obj)) errors.push(`${path}: missing required property "${key}"`);
 		}
 		for (const [key, child] of Object.entries(obj)) {
-			const childSchema = schema.properties?.[key];
+			const childSchema = ownProperty(schema.properties, key)
+				? schema.properties?.[key]
+				: undefined;
 			if (childSchema) {
 				errors.push(...validate(child, childSchema, `${path}.${key}`));
 			} else if (schema.additionalProperties === false) {
@@ -480,6 +482,25 @@ test("every release's receipt.v2 accepts the example receipts of every earlier r
  * property, a closed object that was open, a dropped property, or any keyword that is tighter than it was.
  * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
  */
+/** A declared property: an own key, never one inherited from Object.prototype (`constructor`, `toString`). */
+function ownProperty(properties: Record<string, Schema> | undefined, key: string): boolean {
+	return properties !== undefined && Object.hasOwn(properties, key);
+}
+
+/**
+ * Every release against every LATER one, not only its neighbour: a change can be harmless step by step and still
+ * reject an old receipt overall (a release that opens a closed object, then one that declares a key inside it).
+ */
+function historyProblems(released: Array<[string, Schema]>): string[] {
+	const out: string[] = [];
+	for (const [i, [earlier, was]] of released.entries()) {
+		for (const [later, now] of released.slice(i + 1)) {
+			out.push(...tighterThan(was, now, `${later} after ${earlier}`));
+		}
+	}
+	return out;
+}
+
 function tighterThan(was: Schema, now: Schema, path: string): string[] {
 	assertKeywordsKnown(was, path);
 	assertKeywordsKnown(now, path);
@@ -550,13 +571,13 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 	// refuses (new receipt fields go at the root, never inside a closed object).
 	if (was.additionalProperties === false) {
 		for (const key of Object.keys(now.properties ?? {})) {
-			if (was.properties?.[key] === undefined) {
+			if (!ownProperty(was.properties, key)) {
 				out.push(`${path}: "${key}" is newly declared on a closed object`);
 			}
 		}
 	}
 	for (const [key, wasProp] of Object.entries(was.properties ?? {})) {
-		const nowProp = now.properties?.[key];
+		const nowProp = ownProperty(now.properties, key) ? now.properties?.[key] : undefined;
 		if (nowProp === undefined) out.push(`${path}: "${key}" was dropped`);
 		else out.push(...tighterBetween(wasProp, nowProp, `${path}.${key}`));
 	}
@@ -564,12 +585,41 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 }
 
 test("a published version only gains optional properties: nothing is newly required, dropped, closed or narrowed", () => {
-	for (const [i, [earlier, was]] of RELEASED.entries()) {
-		const next = RELEASED[i + 1];
-		if (next === undefined) break;
-		const [later, now] = next;
-		assert.deepEqual(tighterThan(was, now, `${later} after ${earlier}`), []);
-	}
+	assert.deepEqual(historyProblems(RELEASED), []);
+});
+
+test("negative control: a change that is harmless step by step is still caught against the release before the step", () => {
+	const [, base] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const opened = structuredClone(base);
+	(opened.properties?.usage as Schema).additionalProperties = true;
+	const declared = structuredClone(opened);
+	(
+		((declared.properties as Record<string, Schema>).usage as Schema).properties as Record<
+			string,
+			Schema
+		>
+	).foo = {
+		type: "string",
+	};
+	// each neighbouring step passes: opening a closed object, then declaring a key on what is now an open one
+	assert.deepEqual(tighterThan(base, opened, "a"), []);
+	assert.deepEqual(tighterThan(opened, declared, "b"), []);
+	// but the first against the last does not: every validator of the first release refuses a receipt carrying usage.foo
+	assert.deepEqual(
+		historyProblems([
+			["one", base],
+			["two", opened],
+		]),
+		[],
+	);
+	assert.match(
+		historyProblems([
+			["one", base],
+			["two", opened],
+			["three", declared],
+		]).join(),
+		/three after one.*usage: "foo" is newly declared on a closed object/,
+	);
 });
 
 test("negative control: a schema that newly requires a property rejects an earlier release's receipt", () => {
@@ -730,6 +780,19 @@ test("negative control: the structural check names each way a later schema could
 			};
 		}).join(),
 		/meter: "foo" is newly declared on a closed object/,
+	);
+	// an inherited name is not a declared property: `constructor` on the earlier side is not "was declared", and a
+	// later schema that declares its own `constructor` inside a closed object is named
+	assert.match(
+		edit((c) => {
+			(
+				((c.properties as Record<string, Schema>).meter as Schema).properties as Record<
+					string,
+					Schema
+				>
+			).constructor = { type: "string" };
+		}).join(),
+		/meter: "constructor" is newly declared on a closed object/,
 	);
 	// a property added as optional, and reworded descriptions, are allowed
 	assert.deepEqual(
