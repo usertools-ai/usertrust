@@ -220,6 +220,7 @@ type TrustConfig = {
   tigerbeetle: {
     addresses: string[];
     clusterId: number;
+    connectTimeoutMs: number;
   };
   providers: { name: string; models: string[] }[];
   pricing: "recommended" | "custom";

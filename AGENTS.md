@@ -36,7 +36,7 @@ Monorepo, npm workspaces (`packages/*`). `site/` is a Next.js app and is **not**
 
 | Directory | npm name | Notes |
 |---|---|---|
-| `packages/core` | `usertrust` | The SDK. `bin: usertrust`. Exports exactly `.`, `./headless`, `./pricing`. |
+| `packages/core` | `usertrust` | The SDK. `bin: usertrust`. Exports exactly `.`, `./headless`, `./pricing`, `./receipt`. |
 | `packages/verify` | `usertrust-verify` | Zero-dependency standalone verifier. `bin: usertrust-verify`. |
 | `packages/openclaw` | `usertrust-openclaw` | OpenClaw plugin integration. |
 | `packages/server` | `usertrust-server` | HTTP server surface. |
@@ -75,12 +75,12 @@ the kit first, never committed here.
 | Governance | `govern.ts`, `headless.ts`, `streaming.ts`, `detect.ts`, `default-deny.ts`, `config.ts`, `proxy.ts` |
 | Ledger | `ledger/{client,engine,pricing}.ts` |
 | Audit | `audit/{chain,canonical,merkle,verify,read,dead-letters,rotation,entropy,quarantine}.ts` |
-| Anchoring | `audit/{anchor,anchor-verify,anchor-doctor,s3-sink,sigv4}.ts` |
+| Anchoring | `audit/{anchor,anchor-verify,anchor-doctor,anchor-setup,anchor-last-run,s3-sink,sigv4}.ts` |
 | Policy | `policy/{gate,default-rules,pii,pii-content,injection,canary,decay}.ts` |
 | Board | `board/{board,director,concerns}.ts` |
 | Budget | `budget/{allocation,attribution,context,runway}.ts` |
 | Runtime | `resilience/{circuit,scope}.ts`, `memory/patterns.ts`, `snapshot/checkpoint.ts` |
-| Other | `anomaly/`, `export/`, `supply-chain/`, `vault/`, `shared/`, `cli/` |
+| Other | `anomaly/`, `export/`, `receipt/` (the `usertrust/receipt` entry point: `formatReceipt` and the figure formatters, no Node imports), `supply-chain/`, `vault/`, `shared/`, `cli/` |
 
 ---
 
@@ -1448,7 +1448,7 @@ not, and the two are told apart by ENOENT rather than by an `existsSync` preflig
 false for a file inside a directory it cannot traverse. An explicit `null` document is refused —
 only a genuinely blank file is an empty policy. The document ROOT is strict as well as each rule and
 each condition, so a key placed outside the thing it was meant to apply to is refused rather than
-dropped, and an operand that could never match — a non-finite number for any operator, a map or list
+dropped, and an operand that could never match — a non-finite number as an operand for any operator (inside the array for `in` or `not_in` it is not refused), a map or list
 for an identity comparison — is refused rather than accepted as a rule that cannot enforce.
 *Prevents:* the pre-fix behaviour, where unparseable or unrecognised input resolved to an empty rule
 set with no throw and no log.

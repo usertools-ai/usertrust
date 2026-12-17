@@ -6,8 +6,8 @@
  *
  * Periodically commits the audit chain's head (Merkle root + size + last
  * hash), Ed25519-signed and hash-chained to the previous checkpoint, to an
- * append-only store the vault operator cannot silently rewrite. Spec:
- * docs/superpowers/specs/2026-07-26-external-anchoring-design.md §5.
+ * append-only store the vault operator cannot silently rewrite. See
+ * docs/anchoring.md.
  *
  * Additive by construction: the append path (events.jsonl / .meta bytes) is
  * untouched; the emitter only OBSERVES the writer's outputs. Emission is

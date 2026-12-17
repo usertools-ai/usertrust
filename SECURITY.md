@@ -51,8 +51,10 @@ request a mutually agreed-upon extension.
 
 - `usertrust` (core SDK)
 - `usertrust-server` (the self-hosted control plane)
-- `usertools` (the Claude Code plugin, formerly `usertrust-claude-code`)
+- `usertrust` (the Claude Code plugin, formerly `usertools` and, before that, `usertrust-claude-code`)
 - `usertrust-verify` (verification package)
+- `usertrust-ui` (the local visual ledger)
+- `usertrust-acs-adapter`
 - `usertrust-openclaw` (OpenClaw integration)
 - The usertrust CLI
 - All code in the [usertrust repository](https://github.com/usertools-ai/usertrust)

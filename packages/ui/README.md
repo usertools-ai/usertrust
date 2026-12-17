@@ -1,6 +1,6 @@
 # usertrust-ui
 
-Local web UI for a [`usertrust`](https://usertrust.ai) audit vault: a filterable, live-tailing ledger of every governed agent action, with built-in per-transaction verification and a spend trends dashboard.
+Local web UI for a [`usertrust`](https://usertrust.ai) audit vault: one desk that shows what a vault has spent, where it went, a filterable live-tailing ledger of every governed agent action, and what is happening now, with built-in per-transaction verification.
 
 ```bash
 npx usertrust-ui            # serve the vault in the current directory
@@ -10,11 +10,16 @@ Then open `http://127.0.0.1:4180` (opens automatically unless `--no-open`).
 
 ## What you get
 
-- **Audit ledger** — every ledger event as a row: its transfer's outcome, the model, the time in UTC, the actor, the kind, the transfer id, the cost in dollars, then in UT, the ledger's unit (1 UT = $0.0001, one hundredth of a cent; an estimated cost is marked) and chain integrity. Full-text search, faceted filters with counts, sorting, virtualized for large vaults.
+- **One desk** — Spend, Share of spend, Ledger and Now sit side by side, and any window fills the screen from its title bar. Which window fills the desk, the spend range and the split are kept in memory only, so a reload or a followed link opens the defaults.
+- **Spend** — what the vault has spent over time, per bucket, over a range you choose.
+- **Share of spend** — where the spend went, by lane, role, model, kind or provider.
+- **Ledger** — every ledger event as a row: its transfer's outcome, the model, the time in UTC, the actor, the kind, the transfer id, the cost in dollars, then in UT, the ledger's unit (1 UT = $0.0001, one hundredth of a cent; an estimated cost is marked) and chain integrity. Full-text search, faceted filters with counts, sorting, virtualized for large vaults.
+
 - **Live tail** — new events stream in over SSE as they are written; each appended event is re-verified (hash + linkage) before it renders. Tampering mid-session raises a red integrity banner. A project with no vault yet shows "No governed calls yet", and its first calls appear as they are written.
 - **Inspector** — select a row to see its call, cost and chain fields, docked beside the list on a wide screen, and a one-click **Verify** that runs the `usertrust-verify` check and renders a thermal-receipt style result under its verdict: verified (only when the receipt proves inclusion against an anchor), consistent, unanchored (the chain agrees with itself, with no anchor to check it against), failed, or not found in any of the vault's audit segments.
-- **Trends** — cost over time (UTC), by kind, by model and by job type, for the records in view. The job type is what the caller declared when it authorized the job; the server does not check it: it is a label, it prices nothing, and a record with no type counts as `untyped`, so the job-type totals add up to the total in view. The same type is a filter (with who declared it), a column in the CSV export and a field in the inspector.
-- **Summary** — spend, the budget and where it came from, chain status, and whether an anchor file is present (file presence, not a verification verdict), always visible.
+- **Now** — the vault's facts (spend, the budget and where it came from, chain status, and whether an anchor file is present: file presence, not a verification verdict) and what it is doing now: the spend rate, a projection and the last record.
+
+The job type is what the caller declared when it authorized the job; the server does not check it: it is a label and it prices nothing. It is a filter in the ledger, a field in the inspector and the `job_type_declared_not_checked` column of the CSV export, and a record with no type counts as `untyped`.
 
 The header shows the usertrust logo, bundled into the page (it works offline and costs no request). The logo and the name are trademarks of Usertools, Inc. and are not licensed under Apache-2.0: see `brand/LICENSE` and the repository's `TRADEMARKS.md`. A fork or modified version must remove the mark and rename.
 
@@ -34,6 +39,12 @@ npx usertrust-ui [rootDir] [--port N] [--no-open]
 | `--allow-host NAME` | Also answer requests whose `Host` is `NAME` (repeatable; see [Reaching it from another device](#reaching-it-from-another-device-opt-in)) |
 
 If `usertrust` (the core CLI) is installed alongside, `usertrust ui` launches the same server.
+
+## A past position
+
+Open the dashboard with `#at=N` in the address to see the vault as it was recorded at record `N + 1`, and Back returns to live. `N` is a position counted from 0, so `#at=0` is the first record; the page names a position `N` record `N + 1`. The point is kept in the address, so a link opens the same point. At the point, the Ledger lists the records up to it. The Spend and Share windows keep running to now whatever is pinned. The page holds the newest 100,000 records of a vault. In a larger vault, a point older than those has an empty list (it says the point is before the first record it holds).
+
+The page reads it from `GET /api/at`, which takes exactly one of `?pos=N` (a position counted from 0, a whole number; past the last record it answers the last one, with `clamped: true`) or `?t=<ISO-8601 time with Z or an offset>` (the last position whose records are all at or before that time; send a `+` as `%2B`). Giving both or neither is a 400, a `pos` that is not a whole number or a `t` that is not a time is a 400, and a `t` before the first record, or any `pos` in an empty vault, is a 404. `GET /api/totals` answers each category's spend and calls over every record of the vault, with the top 100 keys per dimension and a `more` count for the rest. Both are read-only `GET`s, answered only for the host names the server accepts: loopback by default, and any name allowed with `--allow-host` (see below).
 
 ## Security model
 

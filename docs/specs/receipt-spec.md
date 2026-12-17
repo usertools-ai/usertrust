@@ -1051,9 +1051,10 @@ contradicted it) (proxy profile: the audit writer's envelope
   `{ apiVersion, status, receipt, anchorEvidence?, checkpointHistory?,
   display? }` (history field added R3-8; `display` per §10.1 — unsigned,
   explicitly not-chain-committed display data). Evidence formats are
-  normative: **Rekor** = the repo's existing `RekorReceipt` shape (stored
-  bytes + artifact hash + log inclusion proof + signed log checkpoint +
-  pinned log key) — independently verifiable offline. **S3 Object Lock** =
+  normative: **Rekor** = a transparency-log receipt (stored bytes +
+  artifact hash + log inclusion proof + signed log checkpoint + pinned log
+  key; usertrust's open-source package no longer carries code for it) —
+  independently verifiable offline. **S3 Object Lock** =
   operator-asserted configuration probes (anchor-doctor output); it is
   labeled as such and can NEVER by itself reach `VERIFIED_ANCHORED`.
 - Unknown fields in the signed receipt → FAIL. The unsigned envelope may
@@ -1383,7 +1384,7 @@ Levels (renamed, R2-2 — names must not overclaim):
   `VERIFIED_ANCHORED` rewards, and precisely why this level's fork
   disclaimer REMAINS.
 - **`VERIFIED_ANCHORED`** — additionally, independent anchor evidence
-  (usertrust's `RekorReceipt` format, §5) validates offline against a pinned
+  (a transparency-log receipt, §5) validates offline against a pinned
   log key. S3 Object Lock evidence is operator-asserted configuration and
   upgrades NO cryptographic verdict (it may be displayed as context only).
 - External publication by itself upgrades NOTHING (R3-8):

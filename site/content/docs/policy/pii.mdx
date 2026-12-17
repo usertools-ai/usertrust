@@ -60,13 +60,13 @@ Each string is tested against these patterns. A match anywhere inside the string
 | `ssn` | `XXX-XX-XXXX`, or a bare or space-separated nine digits that pass the Social Security Administration's structural rules |
 | `credit_card` | 13 to 19 digits, Luhn-validated |
 | `ipv4` | `0-255.0-255.0-255.0-255` |
-| `api_key` | `sk-` (OpenAI and Anthropic) and `sk_live_` / `sk_test_` (Stripe) keys |
-| `aws_key` | `AKIA` followed by 16 upper-case letters or digits |
-| `github_token` | `ghp_`, `gho_`, `ghs_`, `ghr_` or `github_pat_` tokens |
+| `api_key` | `sk-` (OpenAI and Anthropic) keys; Stripe `sk_live_`, `sk_test_`, `rk_live_`, `rk_test_` and `sk_org_` keys; Google `AIza` keys; and xAI (`xai-`), Groq (`gsk_`) and Perplexity (`pplx-`) keys |
+| `aws_key` | `AKIA` followed by 16 upper-case letters or digits, or a temporary `ASIA` key id |
+| `github_token` | `ghp_`, `gho_`, `ghs_`, `ghr_`, `ghu_` or `github_pat_` tokens, the fine-grained form and the stateless installation token included |
 | `bearer_token` | `Bearer` followed by a token of 20 or more characters |
 | `jwt` | `eyJ...` three-part JSON Web Tokens |
 | `private_key` | a PEM `-----BEGIN ... PRIVATE KEY-----` header |
-| `generic_secret` | Slack (`xox...`), SendGrid (`SG.`), GitLab (`glpat-`) and npm (`npm_`) tokens, and hex strings of 64 or more characters |
+| `generic_secret` | Slack (`xox...`, `xapp-`, `xwfp-`), SendGrid (`SG.`), GitLab (`glpat-` and its other token types) and npm (`npm_`) tokens, webhook signing secrets (`whsec_`), and hex strings of 64 or more characters |
 | `unscannable` | not a pattern: a value the patterns could not finish reading, because V8's regular-expression engine ran out of stack on a run of millions of characters. It is treated as holding a secret: refused under `"block"` and replaced whole with `[REDACTED:unscannable]` under `"redact"`. The values beside it are checked as usual |
 
 **Not detected:** personal names, postal addresses, dates of birth, IPv6 addresses, national identifiers other than the US Social Security number, bank account and IBAN numbers, health information, and any value written in a form the patterns above do not match (for example `name at example dot com`, or a number split across fields).

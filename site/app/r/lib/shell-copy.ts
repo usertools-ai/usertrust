@@ -8,7 +8,7 @@
  * (local, R37).
  *
  * Every quoted string in this file is a VERBATIM transcription of
- * `docs/specs/2026-08-11-verify-page-design.md` §7 (or, where §7 itself
+ * the verify-page design spec (not in this repository) §7 (or, where §7 itself
  * quotes the resolver's own doc, that quote carried through unchanged) — the
  * source of truth is the spec, this file is the pin, and
  * `lib/shell-copy.test.ts` / `states.test.tsx` are what keep them from

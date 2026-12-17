@@ -100,7 +100,7 @@ function usertokens(ut: number, nominal = false): string {
  * and a charge capped at its hold says what was posted.
  */
 export function formatReceipt(receipt: ReceiptFields): string {
-	// A local model's cost is a nominal unit, not a dollar: it is shown as units, never as money.
+	// A cost recorded in nominal units (a local model's, unless its rates are set as amortized dollars) is shown as units, never as money.
 	const nominal = receipt.meter?.costBasis === "nominal";
 	const cost = nominal
 		? `${usertokens(receipt.cost, true)} (nominal units: no dollars were spent)`

@@ -120,8 +120,7 @@ produce a `role: "toolResult"` message, and cannot influence which envelope pays
 
 ### Security model — attribution authority vs. labeling (the carve-out)
 
-Reproduced verbatim from the design spec (`docs/superpowers/specs/2026-08-07-ship2-openclaw-envelopes-design.md`,
-"Security model — attribution authority vs. labeling"):
+The rule this package enforces, in full:
 
 > The core invariant stands: **no cc string ever originates outside operator config.** Map
 > values and `default` are the only strings that reach `withCostCenter`; they are validated at

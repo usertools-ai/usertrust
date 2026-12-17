@@ -2,7 +2,7 @@
  * The verify page's TRANSPORT layer — the only place `/r/<receiptId>` (and
  * its two JSON siblings) talk to the resolver over the network.
  *
- * Sources: `docs/specs/2026-08-11-verify-page-design.md` D1 (SSR `no-store`,
+ * Sources: the verify-page design spec (not in this repository) D1 (SSR `no-store`,
  * the `?include=checkpointHistory` opt-in, the closed §3 HTTP table) and R37
  * (every transport failure fails closed to the protocol-error shell,
  * distinct from 503's own wording).

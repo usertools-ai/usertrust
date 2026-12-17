@@ -51,7 +51,8 @@ and any third-party verifier.
    two-contracts-one-version defect the spec's own title bump fixed, pointing
    the other way. Its **§10** enumerates
    the sixteen companion updates this revision applies.
-2. **`2026-08-11-verify-page-design.md` — v0.5, FROZEN FOR BUILD** (usertrust;
+2. **The verify-page design — v0.5, FROZEN FOR BUILD** (a companion document
+   that is not in this repository; usertrust;
    v0.3 froze the schema, v0.4 carried the registryBinding conformity
    correction, v0.5 the failure-union completion and the rate-limit/opt-in
    syncs — the version-history block in that document names each; this
@@ -852,10 +853,11 @@ shape). Four tiers, and a consumer must not blur them:
   //                                      // ── UNSIGNED, OPTIONAL. A CONTAINER, not a
   //                                      // single-format union: the Rekor evidence is the
   //                                      // `rekor` MEMBER, with an optional `s3ObjectLock`
-  //                                      // sibling. `rekor` = the repo's existing
-  //                                      // RekorReceipt shape (stored bytes + artifact hash
-  //                                      // + log inclusion proof + signed log checkpoint +
-  //                                      // pinned log key). ONLY `rekor` can move the
+  //                                      // sibling. `rekor` = a transparency-log receipt
+  //                                      // (stored bytes + artifact hash + log inclusion
+  //                                      // proof + signed log checkpoint + pinned log key;
+  //                                      // the open-source package no longer carries code
+  //                                      // for it). ONLY `rekor` can move the
   //                                      // ladder: S3 Object Lock evidence is
   //                                      // OPERATOR-ASSERTED configuration probing
   //                                      // (anchor-doctor output), labeled as such, and can
@@ -1539,8 +1541,7 @@ Design intents behind the shape:
   get float representation, and deriving from ASSESSED is what lets a
   `usagePosture: "provider"` receipt make its claim honestly.
 - **Amount fidelity — the claim, scoped honestly (§10.5a; validated
-  2026-08-08 against the SDK's cache-tier pricing work, `usertrust` repo
-  `docs/superpowers/plans/2026-08-08-cache-tier-pricing.md`).** The draft's
+  2026-08-08 against the SDK's cache-tier pricing work).** The draft's
   unconditional *"public amounts must never UNDERSTATE what the work cost"* is
   RETIRED AS WRITTEN. The honest form is scoped:
 

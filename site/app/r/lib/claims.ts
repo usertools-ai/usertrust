@@ -16,7 +16,7 @@
  *      `amountUsd`, the disclosure rules), §6a (distinct rendering, the
  *      minter-asserted clock claim), §7 (the ladder, the four-valued results,
  *      the per-kind consumer rules), §8 (trust snapshots).
- *   2. `docs/specs/2026-08-11-verify-page-design.md` v0.5 — §5 R5-R34 (the
+ *   2. the verify-page design spec (not in this repository) v0.5 — §5 R5-R34 (the
  *      numbered rendering obligations), §6 (the design binding), §7 (the copy
  *      anchors), §8 (the fixture matrix each string is asserted against).
  *

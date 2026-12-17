@@ -47,11 +47,11 @@ output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation pr
 | `claude-haiku-4-5` | 10 | 50 | 1 | 12.5 | 20 |
 | `claude-3-5-haiku` (retired) | 8 | 40 | 0.8 | 10 | 16 |
 
-usertrust 5.5.0 has no rate row for `claude-fable-5-2` or `claude-mythos-5-2`, so calls to them are
-metered at the fallback rate (250 / 1250 usertokens per 1,000 tokens in / out). Until the next
-release, set `"pricing": "custom"` in `usertrust.config.json` and add each id you call to
+usertrust 4.0.0 through 5.5.0 have no rate row for `claude-fable-5-2` or `claude-mythos-5-2`, so calls to them are
+metered at the fallback rate (250 / 1250 usertokens per 1,000 tokens in / out). usertrust 6.0.0 prices both. On those versions,
+set `"pricing": "custom"` in `usertrust.config.json` and add each id you call to
 `customRates` with `inputPer1k` 80, `outputPer1k` 400, `cacheReadPer1k` 2, `cacheWritePer1k` 100 and
-`cacheWrite1hPer1k` 160; a dated id needs its own entry, and `usertrust-server` must be restarted.
+`cacheWrite1hPer1k` 160 (read from 4.1.0 on; 4.0.0 does not read it); a dated id needs its own entry, and `usertrust-server` must be restarted.
 
 Rates re-verified against Anthropic's published pricing page
 (`platform.claude.com/docs/en/about-claude/pricing`) on 2026-10-07; the 1-hour write column was re-read
@@ -103,7 +103,7 @@ exactly, settle each request on its own.
 **Holds.** `trust()` and `createGovernor().authorize()` size a hold from an *estimated* prompt,
 which cannot tell which side of the threshold the request will land on. They hold the **higher**
 tier; the settle posts the actual tier and the two-phase post releases the difference at once. A
-short Haiku 5.5 call therefore reserves about 5× what it settles at. The `@usertrust/openshell` gate
+short Haiku 5.5 call therefore reserves about 5× what it settles at. The OpenShell integration's gate
 sizes from an upper bound on the prompt, so it holds the lower tier whenever that bound is at or
 under 100,000 tokens.
 

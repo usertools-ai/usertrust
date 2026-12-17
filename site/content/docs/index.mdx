@@ -21,16 +21,17 @@ await client.destroy(); // required — flushes the audit chain and releases its
 - **Two-phase spend lifecycle** — every governed LLM call follows `PENDING hold → LLM call → POST (success) or VOID (failure)`. The same pattern banks use for credit card holds.
 - **SHA-256 hash-chained audit trail** — append-only JSONL. Each event chains from the previous via deterministic canonicalization. Tamper-evident by construction.
 - **Merkle proofs (RFC 6962)** — domain-separated hashing with inclusion and consistency proofs for public verifiability.
-- **Real double-entry accounting** — TigerBeetle ledger with nine transfer codes. Not a counter.
+- **Real double-entry accounting** — TigerBeetle ledger with nine usertoken transfer codes. Not a counter.
 - **Duck-typed client detection** — works with any Anthropic, OpenAI, or Google SDK. No direct imports.
 
 ## Explore the docs
 
 <Cards>
   <Card title="Quickstart" description="Install and make your first governed LLM call in 2 minutes" href="/docs/quickstart" />
+  <Card title="See it work" description="npx usertrust demo: no key, no money" href="/docs/cli" />
   <Card title="Two-phase spend" description="How the banking hold pattern keeps your budget atomic" href="/docs/concepts/two-phase-spend" />
   <Card title="API reference" description="trust(), defineConfig(), error classes, types" href="/docs/api/trust" />
-  <Card title="CLI commands" description="init, inspect, health, policy, verify, export, anchor, snapshot, tb, pricing, budget, completions, secret, skill, ui, audit, report" href="/docs/cli" />
+  <Card title="CLI commands" description="demo, init, inspect, health, policy, verify, export, anchor, snapshot, tb, pricing, budget, completions, secret, skill, ui, audit, report" href="/docs/cli" />
   <Card title="Policy engine" description="12 operators, YAML rules, scope globs, time windows" href="/docs/policy/rules" />
   <Card title="Standalone verifier" description="Zero-dependency vault verification" href="/docs/verify" />
 </Cards>

@@ -517,6 +517,18 @@
 					"text": "The receipt's verdict line reads `* VERIFIED *` only when its Merkle row is `INCLUSION VERIFIED`, which needs an anchor that covers the transaction and a pinned key. A chain that checks out without one reads `CHAIN INTACT, NOT ANCHORED`."
 				},
 				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "The receipt's verdict line reads `* VERIFIED *` only when its Merkle row is `INCLUSION VERIFIED`, which needs an anchor that covers the transaction and a pinned key. A chain that checks out without one reads `CHAIN INTACT, NOT ANCHORED`."
+				},
+				{
+					"file": "README.md",
+					"text": "Its verdict reads `* VERIFIED *` only when the Merkle row is `INCLUSION VERIFIED` (an anchor covers the transaction and a key is pinned); a chain that merely checks out reads `CHAIN INTACT, NOT ANCHORED`."
+				},
+				{
+					"file": "packages/core/README.md",
+					"text": "Its verdict reads `* VERIFIED *` only when the Merkle row is `INCLUSION VERIFIED` (an anchor covers the transaction and a key is pinned); a chain that merely checks out reads `CHAIN INTACT, NOT ANCHORED`."
+				},
+				{
 					"file": "CHANGELOG.md",
 					"text": "- **A `--tx` receipt no longer prints `* VERIFIED *` for a chain that is only consistent with itself.** The verdict line reads `* VERIFIED *` only when the Merkle row is `INCLUSION VERIFIED` (an anchor covers the transaction and a key is pinned). Otherwise a chain that checks out reads `CHAIN INTACT, NOT ANCHORED`, which is also what sits beside an unanchored Merkle row. The footer's date row is now `Checked`, not `Verified`. `usertrust-verify --tx` exit codes are unchanged."
 				}
@@ -639,6 +651,10 @@
 				{
 					"file": "README.md",
 					"text": "Giving `usertrust-verify` the project root reports a missing audit directory, not a tampered chain."
+				},
+				{
+					"file": "packages/core/README.md",
+					"text": "Giving `usertrust-verify` the project root reports a missing audit directory, not a tampered chain."
 				}
 			],
 			"proofs": [
@@ -747,6 +763,10 @@
 			"statements": [
 				{
 					"file": "README.md",
+					"text": "Every governed LLM call becomes a tamper-evident, auditable transaction."
+				},
+				{
+					"file": "packages/core/README.md",
 					"text": "Every governed LLM call becomes a tamper-evident, auditable transaction."
 				},
 				{
@@ -1078,6 +1098,10 @@
 					"text": "PENDING holds reserve the budget atomically."
 				},
 				{
+					"file": "packages/core/README.md",
+					"text": "PENDING holds reserve the budget atomically."
+				},
+				{
 					"file": "LIMITATIONS.md",
 					"text": "Every claim about atomic budget enforcement (an over-budget PENDING hold rejected by the ledger before the provider is called) applies to full mode with a live TigerBeetle instance."
 				}
@@ -1104,6 +1128,10 @@
 			"statements": [
 				{
 					"file": "README.md",
+					"text": "an audit log whose newest events were removed can read as verified. Without anchors the chain is checked only against itself, so a vault whose newest events were cut, and whose `.meta` file was deleted or rewritten to match, passes `usertrust verify` and `usertrust-verify` (exit 0, `UNANCHORED`). If the `.meta` file is left alone, the cut is reported only until the next governed call from a freshly started process; after that, verification passes over the shortened chain. To detect a removal, enable anchoring and run with `--anchors <file>` and `--pubkey <pem>`: a rollback below an anchor then fails with `ANCHOR_MISMATCH`. Without `--pubkey` the anchors are not checked, and the vault still passes as `ANCHOR_UNVERIFIABLE`. `usertrust verify --receipts <file>` also fails (exit 1, `INCOMPLETE`) when a receipt you kept names an event the log no longer holds. An anchor catches the deletion of the records it covers (those up to the tree size it recorded); records appended after the last anchor are still unanchored. Emptying `events.jsonl` while its `.meta` sidecar remains is not silent: the next append continues from the sidecar's hash and verification reports the gap. Enable [external anchoring](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) if the chain is your evidence. See `LIMITATIONS.md` section 8."
+				},
+				{
+					"file": "packages/core/README.md",
 					"text": "an audit log whose newest events were removed can read as verified. Without anchors the chain is checked only against itself, so a vault whose newest events were cut, and whose `.meta` file was deleted or rewritten to match, passes `usertrust verify` and `usertrust-verify` (exit 0, `UNANCHORED`). If the `.meta` file is left alone, the cut is reported only until the next governed call from a freshly started process; after that, verification passes over the shortened chain. To detect a removal, enable anchoring and run with `--anchors <file>` and `--pubkey <pem>`: a rollback below an anchor then fails with `ANCHOR_MISMATCH`. Without `--pubkey` the anchors are not checked, and the vault still passes as `ANCHOR_UNVERIFIABLE`. `usertrust verify --receipts <file>` also fails (exit 1, `INCOMPLETE`) when a receipt you kept names an event the log no longer holds. An anchor catches the deletion of the records it covers (those up to the tree size it recorded); records appended after the last anchor are still unanchored. Emptying `events.jsonl` while its `.meta` sidecar remains is not silent: the next append continues from the sidecar's hash and verification reports the gap. Enable [external anchoring](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) if the chain is your evidence. See `LIMITATIONS.md` section 8."
 				},
 				{
@@ -1146,6 +1174,10 @@
 				{
 					"file": "CHANGELOG.md",
 					"text": "When the transaction is found, it is `true` only when its inclusion was proven against a verified anchor root (the receipt's `INCLUSION VERIFIED (anchor #n)`), and `false` otherwise."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "// when found: true only when the transaction's inclusion was proven against a verified anchor root; read it here, never from the receipt text"
 				},
 				{
 					"file": "CHANGELOG.md",
@@ -1217,7 +1249,17 @@
 			"why": "introduces the receipt example"
 		},
 		{
+			"file": "packages/core/README.md",
+			"text": "The `receipt` returned from every governed call:",
+			"why": "introduces the receipt example"
+		},
+		{
 			"file": "README.md",
+			"text": "It asks for your provider API key (Anthropic `sk-ant-`, OpenAI `sk-` and Google `AIza` keys are detected from their prefix; any other provider you name yourself) and writes it to `.usertrust/.env`.",
+			"why": "provider API key detection in the setup wizard"
+		},
+		{
+			"file": "packages/core/README.md",
 			"text": "It asks for your provider API key (Anthropic `sk-ant-`, OpenAI `sk-` and Google `AIza` keys are detected from their prefix; any other provider you name yourself) and writes it to `.usertrust/.env`.",
 			"why": "provider API key detection in the setup wizard"
 		},
@@ -1238,6 +1280,11 @@
 		},
 		{
 			"file": "README.md",
+			"text": "| Chain: 847 events | Integrity: SHA-256 verified |",
+			"why": "sample header of `usertrust inspect`; it shows a chain check, not an anchoring or tamper-proof claim"
+		},
+		{
+			"file": "packages/core/README.md",
 			"text": "| Chain: 847 events | Integrity: SHA-256 verified |",
 			"why": "sample header of `usertrust inspect`; it shows a chain check, not an anchoring or tamper-proof claim"
 		},
@@ -1320,11 +1367,6 @@
 			"file": "packages/claude-code-plugin/README.md",
 			"text": "By default, PreToolUse sends the tool input (truncated at 16 KiB) to **your self-hosted** server for the PII policy, and never to a third party.",
 			"why": "the plugin's permission and metering behaviour, not the audit chain"
-		},
-		{
-			"file": "packages/core/README.md",
-			"text": "The `receipt` returned from every call:",
-			"why": "introduces the receipt example"
 		},
 		{
 			"file": "packages/core/README.md",
@@ -1645,13 +1687,7 @@
 			"contradictedBy": {
 				"file": "LIMITATIONS.md",
 				"text": "Anyone who can rewrite both the vault file and its sidecar can produce a chain that verifies on its own."
-			},
-			"pendingCopy": [
-				{
-					"file": "packages/core/README.md",
-					"text": "Every LLM call becomes an immutable, auditable transaction."
-				}
-			]
+			}
 		},
 		{
 			"id": "denied-tamper-proof",

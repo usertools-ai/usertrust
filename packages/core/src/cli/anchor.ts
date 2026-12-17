@@ -10,10 +10,10 @@
  * export         Print mirror records (JSONL) for pull-mode shipping
  * export-bundle  Records as one auditor artifact
  * doctor         Probe what this identity can delete/overwrite in the store
- * rotate         Cross-signed key rotation (spec §6)
+ * rotate         Cross-signed key rotation (see docs/anchoring.md)
  * resume         Re-seed a lost mirror from the store's newest record
  *
- * Spec: docs/superpowers/specs/2026-07-26-external-anchoring-design.md
+ * See docs/anchoring.md.
  */
 
 import { createPublicKey } from "node:crypto";

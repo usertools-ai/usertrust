@@ -3,7 +3,7 @@
  *
  * Every assertion below re-states a spec-mandated string INDEPENDENTLY of the
  * module under test — transcribed from `docs/specs/receipt-spec.md` §2/§6a/§7
- * and `docs/specs/2026-08-11-verify-page-design.md` §5/§6/§7 — so an edit to
+ * and the verify-page design spec (not in this repository) §5/§6/§7 — so an edit to
  * `claims.ts` that softens a disclaimer fails here instead of shipping. This is
  * the motion-doctrine-test pattern (`app/lib/motion-doctrine.test.ts`) applied
  * to normative copy: the spec's own §8 closes with "copy that the spec mandates
