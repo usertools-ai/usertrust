@@ -434,7 +434,8 @@ function meterRows(data: object): Array<[string, string]> {
 
 /**
  * The Charge check rows: whether the event's `cost` is what its own counts and rates add up to. Every string here is
- * fixed text or a number the check computed: nothing the event under audit wrote is echoed.
+ * fixed text or a number the check computed: nothing the event under audit wrote is echoed. (A mismatch's formula is
+ * one of the two this verifier knows by name; any other value is `unknown-formula` and is not printed.)
  */
 function chargeCheckRows(check: ChargeCheck | undefined): string[] {
 	if (check === undefined) return [];
@@ -445,7 +446,8 @@ function chargeCheckRows(check: ChargeCheck | undefined): string[] {
 			// The figure gets a row of its own: a long one beside its sentence ran past the row and was cut.
 			return [
 				dotted("  Charge check", "MISMATCH", WIDTH - 1),
-				"  The counts and rates add up to:",
+				// Under the older formula this is the fold's charge, which can be one usertoken above the exact sum.
+				`  The charge under ${check.formula} is:`,
 				`    ${check.expected} UT`,
 			];
 		case "unknown-formula":

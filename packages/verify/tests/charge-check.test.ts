@@ -279,8 +279,28 @@ describe("verifyTransaction: the Charge check row", () => {
 		expect(result.valid).toBe(false);
 		expect(result.errors.join("\n")).toContain("charge does not match its counts and rates");
 		expect(result.receipt).toMatch(/Charge check \.+ MISMATCH/);
-		expect(result.receipt).toContain("add up to:");
+		expect(result.receipt).toContain("The charge under exact-ceil-1 is:");
 		expect(result.receipt).toContain(`    ${v.exact} UT`);
+	});
+
+	it("under float-ceil-0 the MISMATCH row names that formula and prints the fold's charge, not the exact sum", () => {
+		// The first golden vector: the fold charges 322, the exact sum is 321. A record that names the old formula and
+		// carries 321 is wrong BY THE OLD RULE, and the figure the row prints is that rule's 322.
+		const first = VECTORS.cases[0] as Vector;
+		expect([first.float, first.exact]).toEqual([322, 321]);
+		for (const extra of [{ chargeFormula: "float-ceil-0" }, {}]) {
+			const result = run([llmCall(eventData(first, first.exact, extra))]);
+			expect(result.valid).toBe(false);
+			expect(result.receipt).toMatch(/Charge check \.+ MISMATCH/);
+			expect(result.receipt).toContain("The charge under float-ceil-0 is:");
+			expect(result.receipt).toContain("    322 UT");
+			expect(result.receipt).not.toContain("    321 UT");
+			expect(result.receipt).not.toContain("add up to");
+		}
+		// and under the exact formula the same record is printed with the exact figure
+		const exact = run([llmCall(eventData(first, first.float, { chargeFormula: "exact-ceil-1" }))]);
+		expect(exact.receipt).toContain("The charge under exact-ceil-1 is:");
+		expect(exact.receipt).toContain("    321 UT");
 	});
 
 	it("an unknown formula is invalid and named", () => {

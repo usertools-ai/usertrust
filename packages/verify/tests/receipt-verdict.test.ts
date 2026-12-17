@@ -136,7 +136,7 @@ describe("the Charge check rows are never cut", () => {
 				data({ chargeCheck: { result: "mismatch", formula: "exact-ceil-1", expected, actual: 1 } }),
 			);
 			expect(chargeRows(box), String(expected)).toEqual([
-				"The counts and rates add up to:",
+				"The charge under exact-ceil-1 is:",
 				`${expected} UT`,
 			]);
 		}
