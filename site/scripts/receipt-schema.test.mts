@@ -367,10 +367,11 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * throws on a keyword it does not know how to compare.
  *
  * A release's example receipts are what its own schema ships as `examples`, the same receipt cut down to the
- * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h` (its 1-hour share
- * held within `usage.cacheWriteTokens`, as the field's description requires, so it is a receipt a release could
- * have written). Each is first checked against its OWN release's schema, so none of them is a receipt that
- * release could not have written.
+ * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h` (shaped as a release
+ * could write it: its usage fields are consistent, the 1-hour share held within `usage.cacheWriteTokens`, as the
+ * field's description requires; its cost is not recomputed, because recomputing it here would use the formula
+ * under test). Each is first checked against its OWN release's schema, so none of them is a shape that release's
+ * schema refuses.
  * They are examples, not every receipt a release wrote: the structural check covers the declared properties; a
  * property newly declared on an open object is outside it (a follow-up).
  */
@@ -394,7 +395,8 @@ function receiptsWrittenUnder(schema: Schema): Array<[string, Record<string, Jso
 		out.push([`example ${i}, required fields only`, minimal]);
 		if (schema.properties?.cacheWrite1h !== undefined) {
 			// The 1-hour share is a SUBSET of usage.cacheWriteTokens (the field's own description), so the variant's
-			// cache writes are raised to hold it: a receipt a release could have written.
+			// cache writes are raised to hold it. The cost is left as the example's and is not recomputed (that would
+			// use the formula under test): the variant is a shape, not a priced call.
 			const usage = (full.usage ?? {}) as Record<string, number>;
 			const cacheWriteTokens = Math.max(usage.cacheWriteTokens ?? 0, 8_000);
 			out.push([
@@ -470,6 +472,16 @@ function assertKeywordsKnown(schema: Schema, path: string): void {
 				`receipt-schema.test: schema uses keyword "${key}" at ${path}, which the history check does not compare: teach tighterThan about it.`,
 			);
 		}
+	}
+	// Neither the validator nor the comparison implements a schema-valued additionalProperties (both read it as a
+	// boolean), so one would constrain every undeclared key without anything noticing.
+	if (
+		schema.additionalProperties !== undefined &&
+		typeof schema.additionalProperties !== "boolean"
+	) {
+		throw new Error(
+			`receipt-schema.test: schema uses a non-boolean additionalProperties at ${path}, which the history check does not compare: teach tighterThan about it.`,
+		);
 	}
 	for (const [key, child] of Object.entries(schema.properties ?? {})) {
 		assertKeywordsKnown(child, `${path}.${key}`);
@@ -604,6 +616,33 @@ test("negative control: the structural check names each way a later schema could
 				"x",
 			),
 		/keyword "maximum" at x\.oneOf\[0\]/,
+	);
+	// a schema-valued additionalProperties is refused too, at the root, on a property, and on the earlier side
+	for (const where of ["root", "property"]) {
+		assert.throws(
+			() =>
+				edit((c) => {
+					const target = where === "root" ? c : (c.properties?.meter as Schema);
+					(target as Record<string, Json>).additionalProperties = { maximum: 1 };
+				}),
+			/non-boolean additionalProperties at x/,
+			where,
+		);
+	}
+	assert.throws(
+		() =>
+			tighterThan(
+				{ additionalProperties: { maximum: 1 } as unknown as boolean },
+				{ additionalProperties: true },
+				"x",
+			),
+		/non-boolean additionalProperties at x/,
+	);
+	assert.deepEqual(
+		edit((c) => {
+			c.additionalProperties = true;
+		}),
+		[],
 	);
 	assert.throws(
 		() =>
