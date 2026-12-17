@@ -177,3 +177,43 @@ export interface TotalsPayload {
 	dims: Record<Dimension, KeyTotal[]>;
 	more: Record<Dimension, number>;
 }
+
+/** One checkpoint of the anchor mirror, as the desk shows it: its number, how many events it covers, and when it was made. */
+export interface CheckpointFact {
+	/** The checkpoint's number (`anchorSeq`), 1 for the first. */
+	seq: number;
+	/** The number of events the checkpoint covers (`treeSize`). */
+	treeSize: number;
+	/** When the checkpoint was made (ISO-8601, as recorded). */
+	at: string;
+}
+
+/**
+ * GET /api/vault-facts: what the vault itself says about its chain and its checkpoints, for the boot and the medals.
+ * Every field is read from this machine's vault: the checkpoints are the vault-local mirror (`audit/anchors/anchors.jsonl`),
+ * which is a cache, read here and NOT verified (the desk has no pinned key; `usertrust verify` is the check). A medal
+ * earned from them is "on this machine", never more.
+ */
+export interface VaultFacts {
+	/** The chain's event count (`summary.chain.events`). */
+	events: number;
+	/** Whether the last full read of the vault verified its chain (`summary.chain.valid`). */
+	chainValid: boolean;
+	/** The first event's recorded time, or null when the vault has no event. */
+	firstEventAt: string | null;
+	/** The vault id the checkpoints name, or null when there is no checkpoint (a vault with none has no id to show). */
+	vaultId: string | null;
+	/** How many checkpoints the mirror holds. */
+	checkpointCount: number;
+	/** The first checkpoint, or null when there is none. */
+	firstCheckpoint: CheckpointFact | null;
+	/** The newest checkpoint (the highest number), or null when there is none. */
+	newestCheckpoint: CheckpointFact | null;
+	/**
+	 * At most `MAX_WAVES` checkpoints spread evenly over the mirror, first and newest included, oldest first: the boot
+	 * draws one wave per entry. The mirror itself can hold thousands, so it is never sent whole.
+	 */
+	checkpointSample: CheckpointFact[];
+	/** How many mirror lines could not be read (a malformed or unsupported line); they are not counted above. */
+	mirrorUnreadable: number;
+}
