@@ -146,6 +146,18 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 		env.onEnd();
 	};
 
+	// The drawing is the one thing here that can throw (a canvas with no height cannot be read): when it does, the boot
+	// ends, so the cover lifts and the keys are the desk's again, rather than the cover staying over a stopped boot.
+	const drawn = (draw: () => void): boolean => {
+		try {
+			draw();
+			return true;
+		} catch {
+			end();
+			return false;
+		}
+	};
+
 	const onKey = (e: BootKeyEvent): void => {
 		const verdict = bootKey(e, env.offFocused(), over);
 		if (verdict === "pass") return;
@@ -165,18 +177,22 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 		const frames = env.build(facts, mark);
 		if (frames === null) return end();
 
+		// The time last drawn: resizing a canvas clears it, so the frame on it is drawn again at once, not at the next tick.
+		let current = 0;
 		const onResize = (): void => {
 			clock.cancelFrame(resizing);
 			resizing = clock.requestFrame(() => {
-				frames.resize();
-				if (gate.mode === "still") frames.paint(frames.still);
+				drawn(() => {
+					frames.resize();
+					frames.paint(gate.mode === "still" ? frames.still : current);
+				});
 			});
 		};
 		target.addEventListener("resize", onResize, false);
 		teardown.add(() => target.removeEventListener("resize", onResize, false));
 
 		if (gate.mode === "still") {
-			frames.paint(frames.still);
+			if (!drawn(() => frames.paint(frames.still))) return;
 			timer = clock.after(end, STILL_MS);
 			return;
 		}
@@ -184,7 +200,8 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 		const tick = (now: number): void => {
 			if (over) return;
 			const t = now - t0;
-			frames.paint(Math.min(t, frames.total));
+			current = Math.min(t, frames.total);
+			if (!drawn(() => frames.paint(current))) return;
 			if (t >= frames.total) end();
 			else frame = clock.requestFrame(tick);
 		};

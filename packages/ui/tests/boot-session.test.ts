@@ -307,7 +307,7 @@ describe("skipping by key", () => {
 		expect(r.counts.ended).toBe(1);
 	});
 
-	it("does not take a browser shortcut or a bare modifier", async () => {
+	it("does not take a key held with Ctrl or Meta, or a bare modifier", async () => {
 		const r = rig();
 		await flush();
 		for (const init of [
@@ -489,6 +489,104 @@ describe("a boot that does not run", () => {
 		await flush();
 		r.time.advance(100);
 		expect(r.painted.length).toBeGreaterThan(0);
+	});
+});
+
+describe("a resize during the animation", () => {
+	it("draws the frame it had again at once, right after the canvas is rebuilt", async () => {
+		const log: string[] = [];
+		const r = rig({
+			frames: {
+				total: 3000,
+				still: 2500,
+				paint: (t) => void log.push(`paint ${t}`),
+				resize: () => void log.push("resize"),
+			},
+		});
+		await flush();
+		r.time.advance(500);
+		r.resize();
+		r.time.advance(16);
+		const at = log.indexOf("resize");
+		expect(at).toBeGreaterThan(0);
+		expect(log[at - 1]).toMatch(/^paint /);
+		// resizing clears the canvas, so what comes straight after is a paint of the time last drawn, not of a later one
+		expect(log[at + 1]).toBe(log[at - 1]);
+		expect(r.counts.ended).toBe(0);
+	});
+});
+
+describe("a drawing that throws", () => {
+	const boom = (): never => {
+		throw new Error("the canvas cannot be read");
+	};
+	const frames = (paint: (t: number) => void, resize = (): void => {}): Frames => ({
+		total: 3000,
+		still: 2500,
+		paint,
+		resize,
+	});
+	/** What an ended boot leaves: the cover lifted, no listener, no frame or timer, and every key the desk's. */
+	const leavesNothing = (r: ReturnType<typeof rig>): void => {
+		expect(r.counts.ended).toBe(1);
+		expect(r.count()).toBe(0);
+		expect(r.time.pending()).toBe(0);
+		const key = r.key({ key: "a" });
+		expect(key.prevented).toBe(false);
+		expect(key.stopped).toBe(false);
+	};
+
+	it("ends at once when the first frame cannot be drawn", async () => {
+		const r = rig({ frames: frames(boom) });
+		await flush();
+		r.time.advance(16);
+		leavesNothing(r);
+	});
+
+	it("ends when a later frame cannot be drawn, and draws no more", async () => {
+		let calls = 0;
+		const r = rig({
+			frames: frames(() => {
+				calls++;
+				if (calls === 5) boom();
+			}),
+		});
+		await flush();
+		r.time.advance(500);
+		leavesNothing(r);
+		expect(calls).toBe(5);
+		r.time.advance(5000);
+		expect(calls).toBe(5);
+	});
+
+	it("ends when the finished mark cannot be shown under reduced motion", async () => {
+		const r = rig({ gate: { mode: "still", clearOff: false }, frames: frames(boom) });
+		await flush();
+		leavesNothing(r);
+	});
+
+	it("ends when a resize repaint cannot be drawn", async () => {
+		let calls = 0;
+		const r = rig({
+			gate: { mode: "still", clearOff: false },
+			frames: frames(() => {
+				calls++;
+				if (calls === 2) boom();
+			}),
+		});
+		await flush();
+		r.resize();
+		r.time.advance(16);
+		leavesNothing(r);
+	});
+
+	it("ends when the resize itself throws", async () => {
+		const r = rig({ frames: frames(() => {}, boom) });
+		await flush();
+		r.time.advance(100);
+		r.resize();
+		r.time.advance(16);
+		leavesNothing(r);
 	});
 });
 

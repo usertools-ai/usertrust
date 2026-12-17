@@ -45,7 +45,7 @@ const MODIFIER_KEYS: ReadonlySet<string> = new Set([
 export function bootKey(e: BootKeyInput, onOffLink: boolean, over: boolean): BootKeyVerdict {
 	// After the end every key is the desk's.
 	if (over) return "pass";
-	// A browser or system shortcut (reload, close the tab, switch tabs) is never taken away, and does not skip.
+	// A key held with Ctrl, Alt or Meta is never taken away, and does not skip.
 	if (e.ctrlKey === true || e.metaKey === true || e.altKey === true) return "pass";
 	if (e.isComposing === true || MODIFIER_KEYS.has(e.key)) return "pass";
 	// Tab, with or without Shift, stays on the link: the desk behind the boot is not reachable while it is up.

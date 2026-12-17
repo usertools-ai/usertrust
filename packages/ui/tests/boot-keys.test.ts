@@ -23,7 +23,7 @@ describe("bootKey", () => {
 		expect(bootKey({ key: " " }, false, false)).toBe("skip");
 	});
 
-	it("leaves a browser or system shortcut alone, and a bare modifier or an IME key", () => {
+	it("leaves a key held with Ctrl, Alt or Meta alone, and a bare modifier or an IME key", () => {
 		expect(bootKey({ key: "r", metaKey: true }, false, false)).toBe("pass");
 		expect(bootKey({ key: "w", ctrlKey: true }, false, false)).toBe("pass");
 		expect(bootKey({ key: "Tab", ctrlKey: true }, false, false)).toBe("pass");

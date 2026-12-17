@@ -5,10 +5,10 @@
  * The vault boot: when the desk opens, the vault's record is written out as blocks, wave by wave, and the blocks become
  * the usertrust mark. It is drawn from this vault's own facts (`GET /api/vault-facts`), so a week-old vault and a year-old
  * one boot differently. It runs once per session. Any key but a modifier, a click or a tap skips it at once (Tab keeps
- * focus on its link, so a keyboard reader can reach it); a link in the corner turns it off for good; and a reader who
+ * focus on its link, so a keyboard reader can reach it); a link turns it off for good; and a reader who
  * asked for reduced motion is shown the finished mark without any.
  *
- * It claims nothing: it has no words. When the facts or the mark cannot be had, or the vault's own record does not hold
+ * It claims nothing. When the facts or the mark cannot be had, or the vault's own record does not hold
  * up (a chain that does not verify, or a checkpoint record that cannot be read or contradicts itself), it draws nothing:
  * the black cover that lies over the desk from the first frame lifts as soon as that is known, after up to 3 s for a
  * server that does not answer. Its life, from the listeners it adds to the one way it ends, is `boot-session.ts`.
