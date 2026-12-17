@@ -24,6 +24,7 @@ function facts(over: Partial<VaultFacts> = {}): VaultFacts {
 		newestCheckpoint: cp(53, 52_000, "2026-12-16T09:30:00.000Z"),
 		checkpointSample: [],
 		mirrorUnreadable: 0,
+		mirrorContradictions: 0,
 		...over,
 	};
 }
@@ -111,11 +112,46 @@ describe("earnedMedals", () => {
 		expect(anchored?.age).toBeLessThan(chained?.age ?? 0);
 	});
 
-	it("never counts a negative age: a checkpoint ahead of the chain is clamped", () => {
-		const m = earnedMedals(
-			facts({ events: 10, firstCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z") }),
+	it("earns no Anchored medal for a checkpoint that covers more events than the chain holds, and says why", () => {
+		const past = facts({
+			events: 10,
+			firstCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
+			newestCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
+			checkpointCount: 1,
+		});
+		expect(earnedMedals(past).map((m) => m.id)).toEqual(["chained"]);
+		expect(mirrorProblem(past)).toBe(
+			"The checkpoint record on this machine disagrees with itself or with the chain, so no checkpoint is counted.",
 		);
-		expect(m[1]?.eventsSince).toBe(0);
+		const atEdge = facts({
+			events: 500,
+			firstCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
+			newestCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
+			checkpointCount: 1,
+		});
+		expect(earnedMedals(atEdge).map((m) => m.id)).toEqual(["chained", "anchored"]);
+		expect(mirrorProblem(atEdge)).toBeNull();
+	});
+
+	it("earns no Anchored medal from a mirror that contradicts itself, and says why", () => {
+		const bad = facts({ mirrorContradictions: 1 });
+		expect(earnedMedals(bad).map((m) => m.id)).toEqual(["chained"]);
+		expect(mirrorProblem(bad)).toContain("disagrees with itself or with the chain");
+	});
+
+	it("engraves FIRST CHECKPOINT, its date and its age only for a mirror that starts at number 1", () => {
+		const resumed = facts({
+			firstCheckpoint: cp(40, 40_000, "2026-12-01T09:00:00.000Z"),
+			checkpointCount: 14,
+		});
+		const m = earnedMedals(resumed)[1];
+		expect(m?.id).toBe("anchored");
+		expect(m?.engraving.back).toEqual(["ON THIS · MACHINE"]);
+		expect(m?.eventsSince).toBe(0);
+		expect(m?.text).not.toContain("first checkpoint");
+		const whole = earnedMedals(facts())[1];
+		expect(whole?.engraving.back).toContain("FIRST CHECKPOINT");
+		expect(whole?.eventsSince).toBe(51_835);
 	});
 
 	it("earns Anchored from nothing when any line of the mirror cannot be read, and says why beside the medals", () => {

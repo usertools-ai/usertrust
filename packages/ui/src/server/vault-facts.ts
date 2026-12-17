@@ -9,9 +9,9 @@
  * these facts support is "on this machine".
  */
 
-import { statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readAnchorMirror } from "usertrust-verify";
+import { type AnchorRecord, dedupeAnchorSet, parseAnchorsContent } from "usertrust-verify";
 import type { CheckpointFact, VaultFacts } from "../shared/api.js";
 import { MAX_WAVES, sampleEvenly } from "../shared/boot-plan.js";
 import type { LedgerState } from "./state.js";
@@ -24,6 +24,8 @@ export interface CheckpointDigest {
 	newest: CheckpointFact | null;
 	sample: CheckpointFact[];
 	unreadable: number;
+	/** How many ways the mirror contradicts itself (see `digestCheckpoints`); 0 for a consistent mirror. */
+	contradictions: number;
 }
 
 const NONE: CheckpointDigest = {
@@ -33,63 +35,83 @@ const NONE: CheckpointDigest = {
 	newest: null,
 	sample: [],
 	unreadable: 0,
+	contradictions: 0,
 };
 
+/** A mirror that is there and cannot be read as a file: one unreadable part, nothing counted. */
+const UNREADABLE: CheckpointDigest = { ...NONE, unreadable: 1 };
+
 /**
- * Digests the mirror's text-parsed records: ordered by number, one per number (the first line wins), and the vault id
- * of the first. Exported for the test; the reader below adds the file and the cache.
+ * Digests the mirror's parsed records: ordered by number, one per number, with the vault id of the first. It also counts
+ * the ways the mirror contradicts itself, by the checks `usertrust verify` makes on a mirror without any key: records of
+ * more than one vault; two records at one number whose committed content differs (a repeat that differs only in its
+ * time or signature is a benign twin); a number skipped; a tree size that falls as the number rises. A consistent
+ * mirror has none. Exported for the test; the reader below adds the file and the cache.
  */
 export function digestCheckpoints(
-	records: readonly { anchorSeq: number; treeSize: number; timestamp: string; vaultId: string }[],
+	records: readonly AnchorRecord[],
 	unreadable: number,
 ): CheckpointDigest {
-	const bySeq = new Map<number, CheckpointFact>();
-	let vaultId: string | null = null;
-	const sorted = [...records].sort((a, b) => a.anchorSeq - b.anchorSeq);
-	for (const r of sorted) {
-		if (bySeq.has(r.anchorSeq)) continue;
-		bySeq.set(r.anchorSeq, { seq: r.anchorSeq, treeSize: r.treeSize, at: r.timestamp });
-		vaultId ??= r.vaultId;
+	const dedup = dedupeAnchorSet(records);
+	const unique = dedup.unique;
+	let contradictions = dedup.mismatchReasons.length;
+	if (new Set(records.map((r) => r.vaultId)).size > 1) contradictions += 1;
+	for (let i = 1; i < unique.length; i++) {
+		const prev = unique[i - 1] as AnchorRecord;
+		const r = unique[i] as AnchorRecord;
+		if (r.anchorSeq !== prev.anchorSeq + 1) contradictions += 1;
+		if (r.treeSize < prev.treeSize) contradictions += 1;
 	}
-	const all = [...bySeq.values()];
+	const all: CheckpointFact[] = unique.map((r) => ({
+		seq: r.anchorSeq,
+		treeSize: r.treeSize,
+		at: r.timestamp,
+	}));
 	return {
-		vaultId,
+		vaultId: unique[0]?.vaultId ?? null,
 		count: all.length,
 		first: all[0] ?? null,
 		newest: all[all.length - 1] ?? null,
 		sample: sampleEvenly(all, MAX_WAVES),
 		unreadable,
+		contradictions,
 	};
 }
 
 /**
- * A reader of the mirror that reads the file again only when it changed (its size or modified time): the page asks on
- * every load, and a long-lived vault's mirror can be megabytes. A mirror that is absent, or cannot be read, is an empty
- * digest, never a throw.
+ * A reader of the mirror that reads the file again only when it changed: the page asks on every load, and a long-lived
+ * vault's mirror can be megabytes. The file is opened without blocking and without following a link, and only a regular
+ * file is read (a pipe or a device left at that path would otherwise hold the server). A mirror that is absent is an
+ * empty digest; one that is there and cannot be read is an "unreadable" digest, and a failed read is never kept: the
+ * next ask tries again. The change stamp covers the file's identity as well as its size and times, so a replacement of
+ * the same size and time is read too.
  */
 export function createCheckpointReader(vaultPath: string): () => CheckpointDigest {
 	const path = join(vaultPath, "audit", "anchors", "anchors.jsonl");
 	let stamp: string | undefined;
 	let digest: CheckpointDigest = NONE;
 	return () => {
-		let now: string | undefined;
+		let fd: number | undefined;
 		try {
-			const st = statSync(path, { bigint: true });
-			now = `${st.size}:${st.mtimeNs}`;
-		} catch {
-			now = undefined;
-		}
-		if (now === undefined) {
-			stamp = undefined;
-			digest = NONE;
+			fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+			const st = fstatSync(fd, { bigint: true });
+			if (!st.isFile()) {
+				stamp = undefined;
+				return UNREADABLE;
+			}
+			const now = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+			if (now !== stamp) {
+				const { records, errors } = parseAnchorsContent(readFileSync(fd, "utf-8"));
+				digest = digestCheckpoints(records, errors.length);
+				stamp = now;
+			}
 			return digest;
+		} catch (err) {
+			stamp = undefined;
+			return (err as NodeJS.ErrnoException).code === "ENOENT" ? NONE : UNREADABLE;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
 		}
-		if (now !== stamp) {
-			const { records, errors } = readAnchorMirror(vaultPath);
-			digest = digestCheckpoints(records, errors.length);
-			stamp = now;
-		}
-		return digest;
 	};
 }
 
@@ -106,5 +128,6 @@ export function vaultFactsOf(state: LedgerState, checkpoints: CheckpointDigest):
 		newestCheckpoint: checkpoints.newest,
 		checkpointSample: checkpoints.sample,
 		mirrorUnreadable: checkpoints.unreadable,
+		mirrorContradictions: checkpoints.contradictions,
 	};
 }

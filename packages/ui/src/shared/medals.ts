@@ -108,16 +108,25 @@ function chained(facts: VaultFacts, id: string | null): Medal {
 
 function anchored(facts: VaultFacts, id: string | null, first: CheckpointFact): Medal {
 	const newest = facts.newestCheckpoint ?? first;
-	const date = engravedDate(first.at);
+	// After a mirror was resumed it starts at a later checkpoint: the first one it holds is then not the first one made,
+	// so nothing is engraved or counted from it.
+	const isFirst = first.seq === 1;
+	const date = isFirst ? engravedDate(first.at) : null;
 	const front = ["usertrust", "ANCHORED", ...(id === null ? [] : [`VAULT · ${id}`])];
-	const back = [...(date === null ? [] : [date]), "FIRST CHECKPOINT", "ON THIS · MACHINE"];
+	const back = [
+		...(date === null ? [] : [date]),
+		...(isFirst ? ["FIRST CHECKPOINT"] : []),
+		"ON THIS · MACHINE",
+	];
 	return medal(
 		"anchored",
 		"Anchored",
 		{ front, back },
 		`newest checkpoint #${newest.seq}, on this machine, live`,
-		Math.max(0, facts.events - first.treeSize),
-		"Earned when the first checkpoint was written on this machine.",
+		isFirst ? Math.max(0, facts.events - first.treeSize) : 0,
+		isFirst
+			? "Earned when the first checkpoint was written on this machine."
+			: "Earned by a checkpoint written on this machine.",
 	);
 }
 
@@ -135,18 +144,30 @@ export function earnedMedals(facts: VaultFacts): Medal[] {
 	return out;
 }
 
-/** Whether any line of the checkpoint mirror could not be read: one such line and the mirror is not trusted at all. */
+/**
+ * Whether the mirror cannot be trusted to count: a line that could not be read, or a mirror that contradicts itself or
+ * the chain. One such thing and the whole mirror earns nothing.
+ */
 function mirrorDamaged(facts: VaultFacts): boolean {
-	return facts.mirrorUnreadable > 0;
+	return facts.mirrorUnreadable > 0 || mirrorDisagrees(facts);
+}
+
+/** Whether the mirror contradicts itself, or has a checkpoint covering more events than the chain holds. */
+function mirrorDisagrees(facts: VaultFacts): boolean {
+	const newest = facts.newestCheckpoint ?? facts.firstCheckpoint;
+	return facts.mirrorContradictions > 0 || (newest !== null && newest.treeSize > facts.events);
 }
 
 /**
- * The honest status line for a checkpoint mirror that cannot be read cleanly, or null when it can (or when there is no
- * mirror). It is shown beside the medals, never as one: a damaged record is exactly when no Anchored medal may appear,
- * and a medal drawn from it would claim more than this machine can read.
+ * The honest status line for a checkpoint mirror that cannot be counted, or null when it can (or when there is no
+ * mirror). It is shown beside the medals, never as one: a damaged or contradictory record is exactly when no Anchored
+ * medal may appear, and a medal drawn from it would claim more than this machine can read.
  */
 export function mirrorProblem(facts: VaultFacts): string | null {
-	return mirrorDamaged(facts)
-		? "The checkpoint record on this machine cannot be read cleanly, so no checkpoint is counted."
+	if (facts.mirrorUnreadable > 0) {
+		return "The checkpoint record on this machine cannot be read cleanly, so no checkpoint is counted.";
+	}
+	return mirrorDisagrees(facts)
+		? "The checkpoint record on this machine disagrees with itself or with the chain, so no checkpoint is counted."
 		: null;
 }

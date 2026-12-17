@@ -27,6 +27,7 @@ function facts(events: number, sizes: readonly number[]): VaultFacts {
 		newestCheckpoint: all[all.length - 1] ?? null,
 		checkpointSample: all,
 		mirrorUnreadable: 0,
+		mirrorContradictions: 0,
 	};
 }
 

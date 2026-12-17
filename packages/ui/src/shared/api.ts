@@ -216,4 +216,6 @@ export interface VaultFacts {
 	checkpointSample: CheckpointFact[];
 	/** How many mirror lines could not be read (a malformed or unsupported line); they are not counted above. */
 	mirrorUnreadable: number;
+	/** How many ways the mirror contradicts itself (more than one vault, a number repeated with different content or skipped, a tree size that falls); 0 when consistent. */
+	mirrorContradictions: number;
 }
