@@ -155,14 +155,15 @@ function sourceFiles(): string[] {
  * is what these tests cost, so a file is parsed only when it could. The filter keeps every file the
  * full parse could have flagged or counted, whether the name is written out or spelled with escapes:
  * a violation or a site needs a token whose VALUE is `minimatch` or `optimizationLevel` (an
- * identifier, a string or a template literal), so the text, with its escapes resolved
- * (`cookEscapes`, pinned to the TypeScript scanner's own reading by `cook-escapes.test.ts`), holds
- * the name. It may keep a file that holds none; it must never drop one that does. The rows under "the
- * pre-filter keeps every file the scan could flag or count" pin that.
+ * identifier, a string or a template literal), so the text as written, or with its escapes
+ * resolved (`cookEscapes`, pinned to the TypeScript scanner's own reading by `cook-escapes.test.ts`),
+ * holds the name. It may keep a file that holds none; it must never drop one that does. The rows
+ * under "the pre-filter keeps every file the scan could flag or count" pin that.
  */
 function couldHoldAUse(text: string): boolean {
-	const cooked = cookEscapes(text);
-	return cooked.includes("minimatch") || cooked.includes("optimizationLevel");
+	return [text, cookEscapes(text)].some(
+		(view) => view.includes("minimatch") || view.includes("optimizationLevel"),
+	);
 }
 
 const EMPTY_SCAN: Scan = { violations: [], sites: 0 };

@@ -49,27 +49,34 @@ function literalText(node: ts.Node | undefined): string | undefined {
 }
 
 /**
+ * The white space TypeScript skips between a keyword and its parenthesis: JavaScript's `\s`, plus
+ * U+0085 and U+200B, which TypeScript reads as white space and `\s` does not.
+ */
+const GAP = "[\\s\\u0085\\u200B]*";
+const LOAD_CALL = new RegExp(`(?:import|require)${GAP}[(?/<]`);
+
+/**
  * Could the scanner report anything in this file? Parsing every source file is what this test
  * costs, so a file is parsed only when it could hold a hit. The filter keeps every file the full
- * parse could have flagged, whether the name is written out or spelled with escapes. It reads the
- * text with its escapes resolved first (`cookEscapes`, pinned to the TypeScript scanner's own
- * reading by `cook-escapes.test.ts`), then asks two things:
+ * parse could have flagged, whether the name is written out or spelled with escapes. It asks two
+ * things of the text as written and again of the text with its escapes resolved (`cookEscapes`,
+ * pinned to the TypeScript scanner's own reading by `cook-escapes.test.ts`):
  *
- *  - a hit is a string or template literal whose VALUE is a provider specifier, so the text, read
- *    that way, holds the provider's name (`"open\u0061i"`, `"\x6fpenai"`, a name split by a line
- *    continuation);
+ *  - a hit is a string or template literal whose VALUE is a provider specifier, so the text holds
+ *    the provider's name (`"open\u0061i"` holds it only resolved, a name split by a line
+ *    continuation likewise);
  *  - or a hit is an `import(...)` or `require(...)` whose argument is not a literal, which names no
- *    provider at all: the keyword is followed, past white space, by `(`, by `?` (`require?.(`), by
- *    `<` (`require<T>(`), or by `/` (a comment between the keyword and the parenthesis).
+ *    provider at all: the keyword is followed, past what TypeScript reads as white space, by `(`, by
+ *    `?` (`require?.(`), by `<` (`require<T>(`), or by `/` (a comment between the keyword and the
+ *    parenthesis). There is no word boundary before the keyword: resolving a line continuation can
+ *    glue the keyword to the word before it, and the text as written is asked as well.
  *
  * It may keep a file that holds no hit (a comment that mentions a package); it must never drop one
  * that does. The rows under "the pre-filter keeps every file the scan could report" pin that.
  */
 function couldHoldAHit(text: string): boolean {
-	const cooked = cookEscapes(text);
-	return (
-		PROVIDERS.some((name) => cooked.includes(name)) ||
-		/\b(?:import|require)\b\s*[(?/<]/.test(cooked)
+	return [text, cookEscapes(text)].some(
+		(view) => PROVIDERS.some((name) => view.includes(name)) || LOAD_CALL.test(view),
 	);
 }
 
@@ -218,6 +225,22 @@ const unnamed: Array<[string, string]> = [
 	["a comment between import and its parenthesis", "const m = await import /* c */ (name);"],
 	["a line comment between require and its parenthesis", "const m = require // c\n(name);"],
 	["a line break between import and its parenthesis", "const m = await import\n(name);"],
+	[
+		"a zero-width space between require and its parenthesis",
+		`const m = require${String.fromCharCode(0x200b)}(name);`,
+	],
+	[
+		"a next-line character between require and its parenthesis",
+		`const m = require${String.fromCharCode(0x85)}(name);`,
+	],
+	[
+		"a zero-width space between import and its parenthesis",
+		`const m = await import${String.fromCharCode(0x200b)}(name);`,
+	],
+	[
+		"a keyword glued to a word by a line continuation in the comment before it",
+		'const a = 1; // sdk\\\nimport("open" + "ai");',
+	],
 ];
 
 describe("no source file loads a provider SDK at runtime, but the Google request pipeline", () => {
@@ -257,6 +280,42 @@ describe("no source file loads a provider SDK at runtime, but the Google request
 				expect(couldHoldAHit(text)).toBe(true);
 			});
 		}
+
+		it("every character the TypeScript scanner skips before a parenthesis passes the filter", () => {
+			const skipped: string[] = [];
+			for (let code = 0; code <= 0xffff; code++) {
+				if (code >= 0xd800 && code <= 0xdfff) continue;
+				const ch = String.fromCharCode(code);
+				const scanner = ts.createScanner(
+					ts.ScriptTarget.Latest,
+					true,
+					ts.LanguageVariant.Standard,
+					`r${ch}(`,
+				);
+				// `r` alone is the identifier (the character is not part of its name) and the next
+				// token is the parenthesis: the character was skipped
+				if (
+					scanner.scan() === ts.SyntaxKind.Identifier &&
+					scanner.getTokenText() === "r" &&
+					scanner.scan() === ts.SyntaxKind.OpenParenToken
+				) {
+					skipped.push(ch);
+				}
+			}
+			// the sweep reaches the characters `\s` lacks: it found more than the ASCII ones
+			expect(skipped).toContain(String.fromCharCode(0x85));
+			expect(skipped).toContain(String.fromCharCode(0x200b));
+			expect(skipped.length).toBeGreaterThan(20);
+			for (const ch of skipped) {
+				const text = `const m = require${ch}(name);`;
+				const label = `U+${ch.charCodeAt(0).toString(16).padStart(4, "0")}`;
+				expect(
+					scanSource("fixture.ts", text).length,
+					`${label}: the scan reports it`,
+				).toBeGreaterThan(0);
+				expect(couldHoldAHit(text), `${label}: the filter keeps it`).toBe(true);
+			}
+		});
 
 		it("a file with no provider name and no dynamic load is dropped (the filter filters)", () => {
 			expect(couldHoldAHit('import { x } from "./a.js";\nexport const y = x + 1;\n')).toBe(false);
