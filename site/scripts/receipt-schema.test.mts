@@ -371,7 +371,8 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * held within `usage.cacheWriteTokens`, as the field's description requires, so it is a receipt a release could
  * have written). Each is first checked against its OWN release's schema, so none of them is a receipt that
  * release could not have written.
- * They are examples, not every receipt a release wrote: the structural check is what covers the rest.
+ * They are examples, not every receipt a release wrote: the structural check covers the declared properties; a
+ * property newly declared on an open object is outside it (a follow-up).
  */
 const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
 const HISTORY: Array<[string, Schema]> = ["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"].map(
