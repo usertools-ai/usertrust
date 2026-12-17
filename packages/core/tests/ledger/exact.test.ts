@@ -371,7 +371,7 @@ describe("a count taken off a count, and a sum converted to a flow figure", () =
 		expect(exactSum([{ count: 5, less: 9, ratePer1k: 1 }]).numerator).toBe(0n);
 	});
 
-	it("exactSumAsNumber is the double nearest the exact value, so a flow exactly at a threshold equals it", () => {
+	it("exactSumAsNumber is the double nearest the exact value", () => {
 		// 100 tokens at 1 per 1,000 is 0.1, not 0.09999999999999998; at 60 a minute it is 6.
 		expect(costFromRatesUnfloored({ inputPer1k: 1, outputPer1k: 1 }, 100, 0)).toBe(0.1);
 		expect(costFromRatesUnfloored({ inputPer1k: 1, outputPer1k: 1 }, 100, 0) * 60).toBe(6);

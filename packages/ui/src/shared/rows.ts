@@ -301,11 +301,15 @@ export function toLedgerRows(
 		// Present when the record names one, whatever it says: `chargeOf` decides what a name it does not know means.
 		// A value that is not a string is kept as a name no formula has, so `chargeOf` reads it as unknown: it is never
 		// coerced (`String(["exact-ceil-1"])` would read as the exact formula, and `String({toString: 1})` throws).
+		// An empty string is a name too (no formula is called ""), so it gets a marker: left empty it would export as an
+		// empty CSV cell, the same as a record that names none (which is `float-ceil-0`).
 		if (e.data.chargeFormula !== undefined)
 			row.chargeFormula =
-				typeof e.data.chargeFormula === "string"
-					? e.data.chargeFormula.slice(0, 40)
-					: "(not a string)";
+				typeof e.data.chargeFormula !== "string"
+					? "(not a string)"
+					: e.data.chargeFormula === ""
+						? "(empty)"
+						: e.data.chargeFormula.slice(0, 40);
 		return row;
 	});
 }

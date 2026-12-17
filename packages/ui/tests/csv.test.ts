@@ -310,6 +310,24 @@ describe("the charge columns", () => {
 			"float-ceil-0",
 		);
 		expect(cell(bare(1, "llm_call", "a"))).toBe("");
+		// An empty name and a record with none are told apart in the file: the first is a marker, the second is empty.
+		const recorded = (chargeFormula?: unknown) => {
+			const event: PersistedAuditEvent = {
+				id: "id-1",
+				timestamp: TS,
+				previousHash: "0".repeat(64),
+				hash: "a".repeat(64),
+				kind: "llm_call",
+				actor: "local",
+				data: { cost: 1, ...(chargeFormula === undefined ? {} : { chargeFormula }) },
+				sequence: 1,
+			};
+			const rows = toLedgerRows([event], { valid: true, breakIndex: null }, undefined, 0);
+			return (toCsv(rows).split("\r\n")[1] as string).split(",").at(-1);
+		};
+		expect(recorded()).toBe("");
+		expect(recorded("")).toBe("(empty)");
+		expect(recorded(["exact-ceil-1"])).toBe("(not a string)");
 		// A name is text like any other cell: one that would run as a spreadsheet formula is made inert.
 		expect(cell({ ...bare(1, "llm_call", "a"), chargeFormula: "=1+1" })).toBe(`"'=1+1"`);
 	});

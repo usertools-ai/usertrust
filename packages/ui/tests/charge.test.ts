@@ -149,6 +149,28 @@ describe("chargeOf", () => {
 			expect(rows[0]?.chargeFormula).toBe("exact-ceil-1");
 		});
 
+		it("an empty formula name is kept as a marker, not left empty: it reads as unknown, never as absent", () => {
+			const rows = toLedgerRows(
+				[
+					{
+						id: "e1",
+						timestamp: "2026-12-01T00:00:00.000Z",
+						previousHash: "0".repeat(64),
+						kind: "llm_call",
+						actor: "local",
+						data: { cost: 3, settled: true, chargeFormula: "", ...residue },
+						hash: "a".repeat(64),
+						sequence: 1,
+					} as PersistedAuditEvent,
+				],
+				{ valid: true, breakIndex: null },
+				undefined,
+				0,
+			);
+			expect(rows[0]?.chargeFormula).toBe("(empty)");
+			expect(chargeOf({ ...residue, costUt: 3, chargeFormula: "(empty)" }).computedUt).toBeNull();
+		});
+
 		it("a formula that is not a string is never coerced: it reads as an unknown name and breaks nothing", () => {
 			const rowsFor = (chargeFormula: unknown) =>
 				toLedgerRows(

@@ -185,8 +185,9 @@ const bitLength = (n: bigint): number => n.toString(2).length;
 
 /**
  * An exact sum as one number, rounded ONCE to the nearest double and never through a ceiling or a floor. For a figure that
- * is a flow measurement (spend velocity), where a true 0.03 must stay 0.03 and not become 1, and where a flow exactly at a
- * threshold must compare equal to it.
+ * is a flow measurement (spend velocity), where a true 0.03 must stay 0.03 and not become 1. It is the nearest double to
+ * the exact figure and nothing more: a caller that compares the result with a threshold after its own float arithmetic
+ * can still miss an exact tie.
  */
 export function exactSumAsNumber(sum: ExactSum): number {
 	if (sum.numerator <= 0n) return 0;
