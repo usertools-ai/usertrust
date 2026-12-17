@@ -233,6 +233,14 @@ const REGISTRY: Readonly<Record<string, ParseSiteDisposition>> = {
 		policy: "NO PARSE SITE — selects a transfer's verdict from already-parsed events.",
 	},
 	"constants.ts": { sites: 0, policy: "NO PARSE SITE — string constants only." },
+	"exact.ts": {
+		sites: 0,
+		policy: "NO PARSE SITE — integer arithmetic over already-parsed numbers.",
+	},
+	"charge-check.ts": {
+		sites: 0,
+		policy: "NO PARSE SITE — recomputes a charge from an already-parsed event's own fields.",
+	},
 	// ── Mirrored into packages/core. Enumerated here so the assertion below stays
 	// exhaustive; the frozen numeric rule is deliberately NOT applied on this side.
 	// The parity contract holds the two implementations byte-identical and §13 rules

@@ -8,6 +8,7 @@
  * ZERO DEPENDENCIES — Node built-ins only.
  */
 
+import type { ChargeCheck } from "./charge-check.js";
 import type { TransferStatus } from "./verdict.js";
 
 // ── Types ──
@@ -76,6 +77,11 @@ export interface ReceiptData {
 	 * of printing a position, which would name a place in the chain the event does not hold.
 	 */
 	readonly outsideCheckedChain?: true | undefined;
+	/**
+	 * What re-adding the event's own counts and rates says about its `cost` (`checkCharge`). Absent for a caller that did
+	 * not run the check, which prints no Charge check row.
+	 */
+	readonly chargeCheck?: ChargeCheck | undefined;
 }
 
 // ── Formatting helpers ──
@@ -426,6 +432,30 @@ function meterRows(data: object): Array<[string, string]> {
 	return out;
 }
 
+/**
+ * The Charge check rows: whether the event's `cost` is what its own counts and rates add up to. Every string here is
+ * fixed text or a number the check computed: nothing the event under audit wrote is echoed.
+ */
+function chargeCheckRows(check: ChargeCheck | undefined): string[] {
+	if (check === undefined) return [];
+	switch (check.result) {
+		case "match":
+			return [dotted("  Charge check", "VERIFIED", WIDTH - 1)];
+		case "mismatch":
+			return [
+				dotted("  Charge check", "MISMATCH", WIDTH - 1),
+				`  The counts and rates add up to ${check.expected} UT.`,
+			];
+		case "unknown-formula":
+			return [
+				dotted("  Charge check", "UNKNOWN FORMULA", WIDTH - 1),
+				"  This verifier cannot recompute the charge.",
+			];
+		case "unchecked":
+			return [dotted("  Charge check", "NOT CHECKED", WIDTH - 1), `  ${check.reason}`];
+	}
+}
+
 // ── Receipt renderer ──
 
 export function renderReceipt(data: ReceiptData): string {
@@ -506,6 +536,7 @@ export function renderReceipt(data: ReceiptData): string {
 			lines.push(row(pad("  No token counts in this receipt: Spend")));
 			lines.push(row(pad("  cannot be rebuilt from counts.")));
 		}
+		for (const text of chargeCheckRows(data.chargeCheck)) lines.push(row(pad(text)));
 	}
 
 	lines.push(row(`${dotted("  Status", status, WIDTH - 1)} `));
