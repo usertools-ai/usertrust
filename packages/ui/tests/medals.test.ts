@@ -3,7 +3,13 @@
 
 import { describe, expect, it } from "vitest";
 import type { CheckpointFact, VaultFacts } from "../src/shared/api.js";
-import { earnedMedals, engravedDate, medalAge, shortVaultId } from "../src/shared/medals.js";
+import {
+	earnedMedals,
+	engravedDate,
+	medalAge,
+	mirrorProblem,
+	shortVaultId,
+} from "../src/shared/medals.js";
 
 const cp = (seq: number, treeSize: number, at: string): CheckpointFact => ({ seq, treeSize, at });
 
@@ -110,6 +116,16 @@ describe("earnedMedals", () => {
 			facts({ events: 10, firstCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z") }),
 		);
 		expect(m[1]?.eventsSince).toBe(0);
+	});
+
+	it("earns Anchored from nothing when any line of the mirror cannot be read, and says why beside the medals", () => {
+		const damaged = facts({ mirrorUnreadable: 1 });
+		expect(earnedMedals(damaged).map((m) => m.id)).toEqual(["chained"]);
+		expect(mirrorProblem(damaged)).toBe(
+			"The checkpoint record on this machine cannot be read cleanly, so no checkpoint is counted.",
+		);
+		expect(mirrorProblem(facts())).toBeNull();
+		expect(mirrorProblem(facts({ checkpointCount: 0, firstCheckpoint: null }))).toBeNull();
 	});
 
 	it("never earns Verified or Off-machine, and no text claims more than the vault shows", () => {

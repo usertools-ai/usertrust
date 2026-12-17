@@ -8,7 +8,7 @@ import type { UiServer } from "../src/server/server.js";
 import { digestCheckpoints } from "../src/server/vault-facts.js";
 import type { VaultFacts } from "../src/shared/api.js";
 import { MAX_WAVES } from "../src/shared/boot-plan.js";
-import { earnedMedals } from "../src/shared/medals.js";
+import { earnedMedals, mirrorProblem } from "../src/shared/medals.js";
 import { useVaultServer } from "./helpers/vault-server.js";
 
 const VAULT_ID = "8f3a1c2e-0b7d-4e55-9a10-6c1d2e3f4a5b";
@@ -99,13 +99,15 @@ describe("GET /api/vault-facts", () => {
 		expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained", "anchored"]);
 	});
 
-	it("counts the mirror lines it cannot read, keeps the readable ones, and counts the bad ones as no checkpoint", async () => {
+	it("counts the mirror lines it cannot read, and a damaged mirror earns no Anchored medal", async () => {
 		await seed(3);
 		writeMirror([record(1, 2, "2026-11-03T15:00:00.000Z"), "{not json", { v: 2 }], 1_000);
 		await start();
 		const { body } = await facts();
 		expect(body.checkpointCount).toBe(1);
 		expect(body.mirrorUnreadable).toBe(2);
+		expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
+		expect(mirrorProblem(body)).not.toBeNull();
 	});
 
 	it("re-reads the mirror when it changes, so a checkpoint written while the desk is open shows", async () => {

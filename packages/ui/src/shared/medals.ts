@@ -129,8 +129,24 @@ export function earnedMedals(facts: VaultFacts): Medal[] {
 	if (!facts.chainValid || facts.events < 1) return [];
 	const id = shortVaultId(facts.vaultId);
 	const out = [chained(facts, id)];
-	if (facts.checkpointCount >= 1 && facts.firstCheckpoint !== null) {
+	if (facts.checkpointCount >= 1 && facts.firstCheckpoint !== null && !mirrorDamaged(facts)) {
 		out.push(anchored(facts, id, facts.firstCheckpoint));
 	}
 	return out;
+}
+
+/** Whether any line of the checkpoint mirror could not be read: one such line and the mirror is not trusted at all. */
+function mirrorDamaged(facts: VaultFacts): boolean {
+	return facts.mirrorUnreadable > 0;
+}
+
+/**
+ * The honest status line for a checkpoint mirror that cannot be read cleanly, or null when it can (or when there is no
+ * mirror). It is shown beside the medals, never as one: a damaged record is exactly when no Anchored medal may appear,
+ * and a medal drawn from it would claim more than this machine can read.
+ */
+export function mirrorProblem(facts: VaultFacts): string | null {
+	return mirrorDamaged(facts)
+		? "The checkpoint record on this machine cannot be read cleanly, so no checkpoint is counted."
+		: null;
 }
