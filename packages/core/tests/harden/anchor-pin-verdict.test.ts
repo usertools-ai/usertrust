@@ -56,7 +56,7 @@ describe("false OK — an unparseable --successor-pin", () => {
 	});
 
 	it("makes the PUBLIC verdict fail, not just an error string", () => {
-		// The finding Codex caught in the first cut of this fix: `errors` does not
+		// The finding review caught in the first cut of this fix: `errors` does not
 		// reach the verdict. `evaluateAnchoredVault` derives it from
 		// `invalidReasons` + `mismatchReasons` alone, so recording only the error
 		// left `verifyVaultWithAnchors` still answering ANCHORED_VERIFIED with exit

@@ -4,7 +4,7 @@
 /**
  * AGREEMENT IS NOT CONFORMANCE.
  *
- * A third Codex Tier-0 round found three P1s in the offline receipt verifier
+ * A third Tier-0 review round found three P1s in the offline receipt verifier
  * and they were one defect three times. The verifier checked that the RECEIPT
  * AGREES WITH THE SNAPSHOT and stopped there — but in this threat model both
  * documents are inputs, and two inputs agreeing proves only that one party

@@ -48,7 +48,7 @@ export function createMockGovernor(opts: { budget?: number } = {}): { governor: 
 		},
 		async settle(auth: Authorization, params?: SettleParams): Promise<TrustReceipt> {
 			holds.delete(auth.transferId);
-			// ALL FOUR disjoint tiers (spec D4 row 7 / Codex PR-85 P2-6). The mock's
+			// ALL FOUR disjoint tiers (spec D4 row 7 / review PR-85 P2-6). The mock's
 			// cost model is "1 token = 1 usertoken", and since the ACS token counters
 			// went four-tier, `CompositeEvaluator.budgetsEnvelope().token_count` sums
 			// all four. Charging input+output only made the demo's receipt disagree

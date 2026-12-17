@@ -432,7 +432,7 @@ describe("a numeric refusal is classified only once the bytes are known to be a 
 	});
 
 	it("ATTACK: a duplicate key BEHIND an illegal literal is syntax, not schema", () => {
-		// Codex's vector. `1.5` is met first, so the numeric branch fires; the
+		// The reviewer's vector. `1.5` is met first, so the numeric branch fires; the
 		// duplicate keys behind it are what actually decide the class.
 		const refusal = refusalFor('{"x":1.5,"a":1,"a":2}');
 		expect(refusal.kind).toBe("unparseable");
@@ -1576,7 +1576,7 @@ describe("§8 — a publicKey must SPAN the bytes it was decoded from", () => {
 // So the rule is a ROUND TRIP. Node normalizes on parse, so exporting the
 // parsed key back to SPKI DER and demanding byte equality with the input
 // refuses every non-canonical spelling at once, including ones nobody here has
-// thought of. These tests grade that claim as a CLASS: the vector Codex named,
+// thought of. These tests grade that claim as a CLASS: the vector the reviewer named,
 // plus the same defect at a different depth, refused by the same check with the
 // same reason.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1632,7 +1632,7 @@ describe("§8 — a publicKey must be the CANONICAL DER of the key it decodes to
 		// Everything below rests on the assembler, so it is checked against the
 		// key the harness actually minted before any mutant is trusted.
 		expect(spki("canonical")).toEqual(CLEAN_DER);
-		// And the named vector really is the one Codex named.
+		// And the named vector really is the one the reviewer named.
 		expect(spki("algorithm").subarray(0, 5).toString("hex")).toBe("302b308105");
 	});
 
@@ -1668,7 +1668,7 @@ describe("§8 — a publicKey must be the CANONICAL DER of the key it decodes to
 		}
 	});
 
-	it("REFUSES the non-minimal INNER length Codex named — and at TWO more depths", () => {
+	it("REFUSES the non-minimal INNER length the reviewer named — and at TWO more depths", () => {
 		// Depth 2 (the AlgorithmIdentifier SEQUENCE) is the reported instance;
 		// depth 3 (inside the OID) and depth 2's sibling (the BIT STRING) are the
 		// proof that what was fixed is the class. One check, one reason, every

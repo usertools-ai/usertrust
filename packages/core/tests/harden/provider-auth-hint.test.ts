@@ -200,7 +200,7 @@ describe("FIRST-RUN-A: the hint rides the ORIGINAL provider error", () => {
 
 	it("keeps the chain verbatim when the SAME instance passes through TWICE", async () => {
 		// Regression for a defect found independently by the security review and the
-		// Codex gate. The hint mutates the CALLER's error object and that mutation
+		// review gate. The hint mutates the CALLER's error object and that mutation
 		// persists, so an SDK that caches its auth error — or a caller retrying with
 		// what it caught — can send one instance through twice. Before the fix, pass 2
 		// serialized the already-hinted message and the chain recorded usertrust's

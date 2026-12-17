@@ -20,7 +20,7 @@
  * way around a blocked network and is version-checked the same way: a binary that reports another
  * version is refused, not run.
  *
- * Native features first (CLAUDE.md rule 10): TigerBeetle, SurrealDB and Pinecone provide no installer,
+ * Native features first: TigerBeetle provides no installer,
  * and `tigerbeetle-node` ships the client only, not the server, so this module is what is left to build.
  */
 
@@ -213,7 +213,7 @@ function removeQuietly(path: string): void {
 /**
  * Stream `url` to `tmp`, return the sha256 of what was written. Cut and refuse past `limit` bytes.
  *
- * Native route (CLAUDE.md rule 10): `fs.createWriteStream` plus `stream/promises.pipeline`. The sha256 and the byte cap sit in a Transform that
+ * Native route: `fs.createWriteStream` plus `stream/promises.pipeline`. The sha256 and the byte cap sit in a Transform that
  * errors BEFORE it passes an over-cap chunk on, so nothing past the cap is hashed or written. Node's write stream retries a partial write until
  * the whole chunk is on disk and fails when a write makes no progress, so a full disk surfaces as an error instead of a silently truncated file
  * whose streamed hash still matches. `pipeline` also destroys every stage on the first error, which cancels the response body. A hand-written

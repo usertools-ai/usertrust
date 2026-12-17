@@ -289,7 +289,7 @@ describe("D2 row: OpenAI completions (core direct) — prompt_tokens is INCLUSIV
 });
 
 /**
- * Codex PR-85 [P2-5], investigated and REFUTED — pinned here so the question
+ * review PR-85 [P2-5], investigated and REFUTED — pinned here so the question
  * does not get re-opened from first principles.
  *
  * The claim was that OpenRouter's `cached_tokens` is INCLUSIVE of
@@ -318,7 +318,7 @@ describe("D2 row: OpenAI completions (core direct) — prompt_tokens is INCLUSIV
  * "both fields present" rule would silently reprice plain OpenAI traffic too —
  * which the finding itself says must not change.
  */
-describe("both-cache-counter payloads: reads and writes are DISJOINT (Codex PR-85 P2-5)", () => {
+describe("both-cache-counter payloads: reads and writes are DISJOINT (review PR-85 P2-5)", () => {
 	const cases: Array<{
 		name: string;
 		usage: Record<string, unknown>;
@@ -480,7 +480,7 @@ describe("D2 row: Gemini (core direct) — inclusive prompt, thinking billed as 
 		expect(fromGeminiUsage({ promptTokenCount: 5 }).source).toBe("estimated");
 	});
 
-	// Codex PR-85 [P1-3]. @google/genai 1.52.0 documents
+	// review PR-85 [P1-3]. @google/genai 1.52.0 documents
 	// GenerateContentResponseUsageMetadata.totalTokenCount as "the sum of
 	// prompt_token_count, candidates_token_count, tool_use_prompt_token_count, and
 	// thoughts_token_count" — so toolUsePromptTokenCount is a SEPARATE summand, not
