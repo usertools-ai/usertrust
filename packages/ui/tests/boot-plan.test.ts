@@ -28,6 +28,7 @@ function facts(events: number, sizes: readonly number[]): VaultFacts {
 		checkpointSample: all,
 		mirrorUnreadable: 0,
 		mirrorContradictions: 0,
+		mirrorAhead: false,
 	};
 }
 

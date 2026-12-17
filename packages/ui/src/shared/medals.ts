@@ -145,29 +145,28 @@ export function earnedMedals(facts: VaultFacts): Medal[] {
 }
 
 /**
- * Whether the mirror cannot be trusted to count: a line that could not be read, or a mirror that contradicts itself or
- * the chain. One such thing and the whole mirror earns nothing.
+ * Whether the mirror cannot be counted yet or at all: a line that could not be read, a mirror that contradicts itself,
+ * or a checkpoint that covers more events than this server has read so far. One such thing and the whole mirror earns
+ * nothing for now.
  */
 function mirrorDamaged(facts: VaultFacts): boolean {
-	return facts.mirrorUnreadable > 0 || mirrorDisagrees(facts);
-}
-
-/** Whether the mirror contradicts itself, or has a checkpoint covering more events than the chain holds. */
-function mirrorDisagrees(facts: VaultFacts): boolean {
-	const newest = facts.newestCheckpoint ?? facts.firstCheckpoint;
-	return facts.mirrorContradictions > 0 || (newest !== null && newest.treeSize > facts.events);
+	return facts.mirrorUnreadable > 0 || facts.mirrorContradictions > 0 || facts.mirrorAhead;
 }
 
 /**
  * The honest status line for a checkpoint mirror that cannot be counted, or null when it can (or when there is no
  * mirror). It is shown beside the medals, never as one: a damaged or contradictory record is exactly when no Anchored
- * medal may appear, and a medal drawn from it would claim more than this machine can read.
+ * medal may appear, and a medal drawn from it would claim more than this machine can read. A mirror that is only ahead
+ * of what has been read so far is told apart from one that contradicts itself: it passes, and says so.
  */
 export function mirrorProblem(facts: VaultFacts): string | null {
 	if (facts.mirrorUnreadable > 0) {
 		return "The checkpoint record on this machine cannot be read cleanly, so no checkpoint is counted.";
 	}
-	return mirrorDisagrees(facts)
-		? "The checkpoint record on this machine disagrees with itself or with the chain, so no checkpoint is counted."
+	if (facts.mirrorContradictions > 0) {
+		return "The checkpoint record on this machine disagrees with itself, so no checkpoint is counted.";
+	}
+	return facts.mirrorAhead
+		? "The checkpoint record on this machine is ahead of the events read so far, so no checkpoint is counted yet."
 		: null;
 }

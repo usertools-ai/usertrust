@@ -166,5 +166,6 @@ export function vaultFactsOf(state: LedgerState, checkpoints: CheckpointDigest):
 		checkpointSample: checkpoints.sample,
 		mirrorUnreadable: checkpoints.unreadable,
 		mirrorContradictions: checkpoints.contradictions,
+		mirrorAhead: checkpoints.newest !== null && checkpoints.newest.treeSize > chain.events,
 	};
 }

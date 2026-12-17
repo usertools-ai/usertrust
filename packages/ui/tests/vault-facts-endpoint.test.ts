@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type AnchorRecord,
@@ -122,6 +122,7 @@ describe("GET /api/vault-facts", () => {
 			checkpointSample: [],
 			mirrorUnreadable: 0,
 			mirrorContradictions: 0,
+			mirrorAhead: false,
 		});
 		expect(Number.isFinite(Date.parse(body.firstEventAt as string))).toBe(true);
 		expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
@@ -504,20 +505,22 @@ describe("the mirror checks agree with usertrust verify", () => {
 
 describe("a checkpoint written after the state was cached", () => {
 	const vault = useVaultServer();
-	const { start, seed, tamper, dir } = vault;
+	const { start, seed, dir } = vault;
 	const original = { ...__tailTestSeam };
 	class Silent extends EventEmitter {
 		close(): void {}
 	}
-	afterEach(() => Object.assign(__tailTestSeam, original));
+	afterEach(() => {
+		Object.assign(__tailTestSeam, original);
+		loadSeam.afterDescriptor = undefined;
+	});
 
-	it("reads the new events once before judging, so a healthy vault shows no contradiction", async () => {
-		// The watcher never fires and the backstop is an hour away: only the route can bring the state up to date.
-		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
-		__tailTestSeam.backstopMs = 3_600_000;
-		await seed(3);
-		await start();
-		await seed(3);
+	const url = (): string => `http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`;
+	const askFacts = async (): Promise<VaultFacts> =>
+		(await (await fetch(url())).json()) as VaultFacts;
+
+	/** A mirror of two checkpoints over the vault's first six events: the first inside a 3-event state, the newest not. */
+	function writeHealthyMirror(): void {
 		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
 		const at = (seq: number, size: number) => ({
 			...record(seq, size, "2026-11-03T15:00:00.000Z"),
@@ -526,211 +529,74 @@ describe("a checkpoint written after the state was cached", () => {
 		});
 		const folder = join(dir.vaultPath, "audit", "anchors");
 		mkdirSync(folder, { recursive: true });
-		// The first checkpoint is inside the state the server held; the newest is not.
 		writeFileSync(
 			join(folder, "anchors.jsonl"),
 			`${linked([at(1, 2), at(2, 6)])
 				.map((r) => JSON.stringify(r))
 				.join("\n")}\n`,
 		);
-		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
-		const body = (await res.json()) as VaultFacts;
-		expect(body.events).toBe(6);
-		expect(mirrorProblem(body)).toBeNull();
-		expect(earnedMedals(body).map((x) => x.id)).toContain("anchored");
-	});
+	}
 
-	it("still reads a mirror that is ahead of the chain after the refresh as ahead", async () => {
+	it("is reported as mirrorAhead: not a contradiction, no Anchored medal, and no read of the vault by the route", async () => {
+		// The watcher never fires and the backstop is an hour away: only the route could bring the state up to date.
 		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
 		__tailTestSeam.backstopMs = 3_600_000;
 		await seed(3);
 		await start();
-		const folder = join(dir.vaultPath, "audit", "anchors");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(
-			join(folder, "anchors.jsonl"),
-			`${JSON.stringify(linked([record(1, 99, "2026-11-03T15:00:00.000Z")])[0])}\n`,
-		);
-		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
-		const body = (await res.json()) as VaultFacts;
-		expect(mirrorProblem(body)).not.toBeNull();
-		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
-	});
-
-	it("reads a segment that arrives after a request already saw its checkpoint", async () => {
-		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
-		__tailTestSeam.backstopMs = 3_600_000;
-		await start();
 		await seed(3);
-		const audit = join(dir.vaultPath, "audit");
-		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
-		// The events are not in the vault yet: they are held outside it while the checkpoint is written first.
-		const held = join(dir.tempDir, "held.jsonl");
-		renameSync(join(audit, "events.jsonl"), held);
-		renameSync(join(audit, "events.jsonl.meta"), join(dir.tempDir, "held.meta"));
-		const folder = join(audit, "anchors");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(
-			join(folder, "anchors.jsonl"),
-			`${JSON.stringify(
-				linked([
-					{
-						...record(1, 3, "2026-11-03T15:00:00.000Z"),
-						lastHash: hashes[2],
-						merkleRoot: buildMerkleTree(hashes.slice(0, 3)).root,
-					},
-				])[0],
-			)}\n`,
-		);
-		const url = `http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`;
-		// A request in between: the checkpoint covers events the server cannot find, and says so.
-		const between = (await (await fetch(url)).json()) as VaultFacts;
-		expect(between.events).toBe(0);
-		expect(mirrorProblem(between)).not.toBeNull();
-		// Then the rotated segment arrives, and nothing else changes: the next request sees it.
-		renameSync(held, join(audit, "events.0001.jsonl"));
-		const after = (await (await fetch(url)).json()) as VaultFacts;
-		expect(after.events).toBe(3);
-		expect(mirrorProblem(after)).toBeNull();
-		expect(earnedMedals(after).map((x) => x.id)).toContain("anchored");
-	});
-
-	it("does not extend the old state onto a replaced audit directory that keeps the live log", async () => {
-		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
-		__tailTestSeam.backstopMs = 3_600_000;
-		await seed(3);
-		await start();
-		// The directory is replaced by another that holds the same log file (same inode, rotated segments gone), then one
-		// event is appended and a checkpoint covering it is written: the mirror is ahead of the cached state.
-		const audit = join(dir.vaultPath, "audit");
-		renameSync(join(audit, "events.jsonl"), join(dir.vaultPath, "events.keep"));
-		renameSync(audit, join(dir.vaultPath, "audit.old"));
-		mkdirSync(audit);
-		renameSync(join(dir.vaultPath, "events.keep"), join(audit, "events.jsonl"));
-		await seed(1);
-		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
-		const folder = join(audit, "anchors");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(
-			join(folder, "anchors.jsonl"),
-			`${JSON.stringify(
-				linked([
-					{
-						...record(1, 4, "2026-11-03T15:00:00.000Z"),
-						lastHash: hashes[3],
-						merkleRoot: buildMerkleTree(hashes.slice(0, 4)).root,
-					},
-				])[0],
-			)}\n`,
-		);
-		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
-		const body = (await res.json()) as VaultFacts;
-		expect(body.chainValid).toBe(false);
-		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
-	});
-
-	it("reads the whole vault once per change: repeated requests on a mirror that stays ahead cause no further reload", async () => {
-		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
-		__tailTestSeam.backstopMs = 3_600_000;
-		await seed(3);
-		// A chain that does not verify, so the mirror stays ahead after its reload.
-		tamper(1);
-		await start();
-		// Each pass of a full load calls the seam once (a consistent load is one pass), so its calls count the reloads.
+		writeHealthyMirror();
 		let loads = 0;
 		loadSeam.afterDescriptor = () => {
 			loads += 1;
 		};
+		for (let i = 0; i < 4; i++) {
+			const body = await askFacts();
+			expect(body.events).toBe(3);
+			expect(body.mirrorAhead).toBe(true);
+			expect(body.mirrorContradictions).toBe(0);
+			expect(body.mirrorUnreadable).toBe(0);
+			expect(body.chainValid).toBe(true);
+			// Chained stands on its own; Anchored waits; the status line says what is true.
+			expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
+			expect(mirrorProblem(body)).toContain("ahead of the events read so far");
+			expect(mirrorProblem(body)).not.toContain("disagrees");
+		}
+		// A request never reads the vault: that is the watcher's work.
+		expect(loads).toBe(0);
+	});
+
+	it("earns Anchored once the watcher has caught up, and no longer reports ahead", async () => {
+		__tailTestSeam.backstopMs = 50;
+		await seed(3);
+		await start();
+		await seed(3);
+		writeHealthyMirror();
+		let body = await askFacts();
+		for (let i = 0; i < 100 && body.mirrorAhead; i++) {
+			await new Promise((r) => setTimeout(r, 50));
+			body = await askFacts();
+		}
+		expect(body.mirrorAhead).toBe(false);
+		expect(body.events).toBe(6);
+		expect(mirrorProblem(body)).toBeNull();
+		expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained", "anchored"]);
+	});
+
+	it("keeps reporting ahead for a mirror the chain never reaches, and never calls it a contradiction", async () => {
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await seed(3);
+		await start();
 		const folder = join(dir.vaultPath, "audit", "anchors");
 		mkdirSync(folder, { recursive: true });
 		writeFileSync(
 			join(folder, "anchors.jsonl"),
 			`${JSON.stringify(linked([record(1, 99, "2026-11-03T15:00:00.000Z")])[0])}\n`,
 		);
-		const base = `http://127.0.0.1:${(vault.ui as UiServer).port}`;
-		for (let i = 0; i < 4; i++) {
-			const body = (await (await fetch(`${base}/api/vault-facts`)).json()) as VaultFacts;
-			expect(mirrorProblem(body)).not.toBeNull();
-		}
-		expect(loads).toBe(1);
-		// A change to the log is a new reason to read once more, and a segment arriving is another, and then no more.
-		await seed(1);
-		for (let i = 0; i < 3; i++) await fetch(`${base}/api/vault-facts`);
-		expect(loads).toBe(2);
-		writeFileSync(join(dir.vaultPath, "audit", "events.0001.jsonl"), "");
-		for (let i = 0; i < 3; i++) await fetch(`${base}/api/vault-facts`);
-		expect(loads).toBe(3);
-	});
-
-	it("reads a segment that arrives beside a live log that holds later events and does not change", async () => {
-		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
-		__tailTestSeam.backstopMs = 3_600_000;
-		await seed(6);
-		const audit = join(dir.vaultPath, "audit");
-		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
-		// The first three events become the segment; the live log keeps the last three. The segment is held outside the
-		// vault until it is its turn, so the server starts on a vault that holds only events 4-6.
-		const all = readFileSync(join(audit, "events.jsonl"), "utf-8").split("\n").filter(Boolean);
-		const segment = join(dir.tempDir, "segment.jsonl");
-		writeFileSync(segment, `${all.slice(0, 3).join("\n")}\n`);
-		writeFileSync(join(audit, "events.jsonl"), `${all.slice(3).join("\n")}\n`);
-		await start();
-		const folder = join(audit, "anchors");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(
-			join(folder, "anchors.jsonl"),
-			`${JSON.stringify(
-				linked([
-					{
-						...record(1, 6, "2026-11-03T15:00:00.000Z"),
-						lastHash: hashes[5],
-						merkleRoot: buildMerkleTree(hashes.slice(0, 6)).root,
-					},
-				])[0],
-			)}\n`,
-		);
-		const url = `http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`;
-		// A request before the segment is here: the checkpoint covers events the server cannot find, and says so.
-		const between = (await (await fetch(url)).json()) as VaultFacts;
-		expect(mirrorProblem(between)).not.toBeNull();
-		expect(earnedMedals(between).map((x) => x.id)).not.toContain("anchored");
-		// The segment arrives and the live log does not change at all.
-		renameSync(segment, join(audit, "events.0001.jsonl"));
-		const after = (await (await fetch(url)).json()) as VaultFacts;
-		expect(after.events).toBe(6);
-		expect(mirrorProblem(after)).toBeNull();
-		expect(earnedMedals(after).map((x) => x.id)).toContain("anchored");
-	});
-
-	it("reads a vault whose events arrive only in a rotated segment, with no live log and no anchor file", async () => {
-		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
-		__tailTestSeam.backstopMs = 3_600_000;
-		await start();
-		// The state holds no events. Then a segment arrives with its checkpoint, and nothing else changes.
-		await seed(3);
-		const audit = join(dir.vaultPath, "audit");
-		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
-		renameSync(join(audit, "events.jsonl"), join(audit, "events.0001.jsonl"));
-		renameSync(join(audit, "events.jsonl.meta"), join(dir.tempDir, "meta.keep"));
-		const folder = join(audit, "anchors");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(
-			join(folder, "anchors.jsonl"),
-			`${JSON.stringify(
-				linked([
-					{
-						...record(1, 3, "2026-11-03T15:00:00.000Z"),
-						lastHash: hashes[2],
-						merkleRoot: buildMerkleTree(hashes.slice(0, 3)).root,
-					},
-				])[0],
-			)}\n`,
-		);
-		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
-		const body = (await res.json()) as VaultFacts;
-		expect(body.events).toBe(3);
-		expect(mirrorProblem(body)).toBeNull();
-		expect(earnedMedals(body).map((x) => x.id)).toContain("anchored");
+		const body = await askFacts();
+		expect(body.mirrorAhead).toBe(true);
+		expect(body.mirrorContradictions).toBe(0);
+		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
 	});
 });
 

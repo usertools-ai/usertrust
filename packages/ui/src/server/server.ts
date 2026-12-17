@@ -44,7 +44,6 @@ import { type RowStatus, spendFactsOf, statusFor, toLedgerRows } from "../shared
 import { hostAllowed, originAllowed, parseAllowHosts } from "./allow-host.js";
 import { parseZonedTime } from "./position-index.js";
 import {
-	auditFilesStamp,
 	budgetSummary,
 	contentHash,
 	type DeletionCause,
@@ -395,8 +394,6 @@ export async function createUiServer(
 	let state: LedgerState = loadState(vaultPath, rowCap);
 	// The anchor mirror's digest, re-read only when the mirror file changes (`/api/vault-facts`).
 	const readCheckpoints = createCheckpointReader(vaultPath);
-	/** The mirror and the log a checkpoint-ahead refresh was last asked for (`/api/vault-facts`); none yet. */
-	let refreshedFor: string | undefined;
 	/**
 	 * Whether this process has ever seen the vault's audit directory, listable or not. A resync that finds it gone
 	 * after that is a deletion, not a first run (`loadState`'s `auditDirSeen`); a verified append proves it exists.
@@ -881,25 +878,11 @@ export async function createUiServer(
 		if (url.pathname === "/api/vault-facts") {
 			// Same shape as /api/totals: a fault is a 500 with a fixed message, never a throw out of the listener.
 			try {
+				// The mirror is read now; the events are the state the watcher last built. A checkpoint written just after
+				// that state reads as ahead (`mirrorAhead`), a state that passes: this route never reads the log itself, so
+				// it cannot race an append, cannot be made to read the whole vault by what it is asked, and has nothing to
+				// remember. The watcher's own reload catches up and the next ask shows it.
 				const checkpoints = readCheckpoints();
-				// The mirror is read now but the events come from the state the last full load built. A checkpoint written
-				// just after that load covers events it has not read yet, so the whole vault is read again before judging
-				// (a full load goes through every identity check a resync does). Only a mirror still ahead after that
-				// reads as ahead. At most once per change: a mirror that is still ahead after its reload (a log cut under
-				// its checkpoints) stays ahead until the mirror or the audit files change, and asking again would only
-				// repeat the read.
-				const ahead = checkpoints.newest?.treeSize ?? 0;
-				if (ahead > state.summary.chain.events) {
-					// A checkpoint can be written before the events it covers arrive, in the live log or in a rotated segment
-					// (the segment for events 1-3 beside a live log holding 4-6). One rule, whatever the log looks like: the
-					// first request to see a new mirror or new audit files reads the whole vault again, once. The key is the
-					// mirror's stamp and a stat of every `*.jsonl` (`auditFilesStamp`, which opens no file).
-					const key = `${ahead}:${checkpoints.count}:${auditFilesStamp(join(vaultPath, "audit"))}`;
-					if (key !== refreshedFor) {
-						refreshedFor = key;
-						handleResync();
-					}
-				}
 				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
 			} catch {
 				if (!res.headersSent) sendJson(res, 500, { error: "vault facts failed" });

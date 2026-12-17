@@ -25,6 +25,7 @@ function facts(over: Partial<VaultFacts> = {}): VaultFacts {
 		checkpointSample: [],
 		mirrorUnreadable: 0,
 		mirrorContradictions: 0,
+		mirrorAhead: false,
 		...over,
 	};
 }
@@ -112,17 +113,19 @@ describe("earnedMedals", () => {
 		expect(anchored?.age).toBeLessThan(chained?.age ?? 0);
 	});
 
-	it("earns no Anchored medal for a checkpoint that covers more events than the chain holds, and says why", () => {
+	it("earns no Anchored medal while a checkpoint covers more events than have been read, and says so without calling it a contradiction", () => {
 		const past = facts({
 			events: 10,
 			firstCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
 			newestCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
 			checkpointCount: 1,
+			mirrorAhead: true,
 		});
 		expect(earnedMedals(past).map((m) => m.id)).toEqual(["chained"]);
 		expect(mirrorProblem(past)).toBe(
-			"The checkpoint record on this machine disagrees with itself or with the chain, so no checkpoint is counted.",
+			"The checkpoint record on this machine is ahead of the events read so far, so no checkpoint is counted yet.",
 		);
+		expect(mirrorProblem(past)).not.toContain("disagrees");
 		const atEdge = facts({
 			events: 500,
 			firstCheckpoint: cp(1, 500, "2026-11-03T15:00:00Z"),
@@ -136,7 +139,7 @@ describe("earnedMedals", () => {
 	it("earns no Anchored medal from a mirror that contradicts itself, and says why", () => {
 		const bad = facts({ mirrorContradictions: 1 });
 		expect(earnedMedals(bad).map((m) => m.id)).toEqual(["chained"]);
-		expect(mirrorProblem(bad)).toContain("disagrees with itself or with the chain");
+		expect(mirrorProblem(bad)).toContain("disagrees with itself");
 	});
 
 	it("engraves FIRST CHECKPOINT, its date and its age only for a mirror that starts at number 1", () => {
