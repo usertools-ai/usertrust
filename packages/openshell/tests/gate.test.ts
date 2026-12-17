@@ -515,6 +515,19 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 				expect(result && "hold" in result, `${route.host} ${field} holds nothing`).toBe(false);
 			}
 		}
+		// A value that is only floating-point noise away from a six-place decimal (the earlier wizard's `0.07 * 10`) is
+		// that decimal: it prices and allows.
+		expect(
+			gate(
+				OPENAI,
+				"/v1/chat/completions",
+				{ model: "op-gpt", max_tokens: 5, messages: [] },
+				{
+					...DEFAULT_GATE_CONFIG,
+					customRates: { "op-gpt": { inputPer1k: 0.07 * 10, outputPer1k: 0.57 * 10 } },
+				},
+			).decision,
+		).toBe("allow");
 		// Control: six places prices and allows.
 		expect(
 			gate(

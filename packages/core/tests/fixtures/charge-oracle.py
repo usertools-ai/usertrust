@@ -20,8 +20,9 @@ import json
 import math
 import os
 import re
+import struct
 import sys
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
 MASK = (1 << 64) - 1
@@ -83,8 +84,26 @@ def draw(rng):
     return counts, rates
 
 
+NOISE_ULPS = 4
+
+
+def read_rate(r):
+    """The decimal a rate is priced at: its shortest round-trip text, unless that has more than six places and the rate is
+    within NOISE_ULPS doubles of the double nearest a six-place decimal, which it is then read as (0.7000000000000001 is 0.7).
+    Every rate in the vectors has at most six places, so only the noise cases below reach the second branch."""
+    text = Decimal(repr(r))
+    if -text.as_tuple().exponent <= 6:
+        return text
+    nearest = float(Decimal(r).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+    bits = lambda x: struct.unpack(">Q", struct.pack(">d", x))[0]
+    # a rate that rounds to zero is never read as zero: a few doubles above 0 are denormals, not rounding noise
+    if nearest != 0 and abs(bits(r) - bits(nearest)) <= NOISE_ULPS:
+        return Decimal(repr(nearest))
+    raise ValueError("rate %r cannot be priced exactly" % r)
+
+
 def exact_charge(counts, rates):
-    total = sum(Fraction(c) * Fraction(Decimal(repr(r))) / 1000 for c, r in zip(counts, rates))
+    total = sum(Fraction(c) * Fraction(read_rate(r)) / 1000 for c, r in zip(counts, rates))
     return max(1, math.ceil(total))
 
 
@@ -127,6 +146,9 @@ FIXED = [
     ([5e-324, 0, 0, 0, 0], [999.999999, 0, 0, 0, 0]),
     # a total of exactly 579 that the float fold charged as 580 (claude-opus-5-5 rates 40/200/2/50 per 1,000 tokens)
     ([2, 340, 237110, 734, 0], [40, 200, 2, 50, 0]),
+    # the rates the old `usertrust init` wrote (dollars per million x 10: 0.07, 0.3 and 0.57 give these): read as 0.7, 3, 5.7
+    ([1000000, 1000000, 1000000, 0, 0], [0.07 * 10, 0.3 * 10, 0.57 * 10, 0, 0]),
+    ([1, 0, 0, 0, 0], [0.07 * 10, 0, 0, 0, 0]),
 ]
 
 

@@ -371,8 +371,11 @@ rounded up. When the true total was a whole number the float total could land a 
 charge one whole extra usertoken (580 where the terms add to exactly 579). The verifier still
 accepts every such receipt as it was written, and never re-prices it.
 
-A rate with more than six decimal places per 1,000 tokens cannot be added up exactly, so a
-`customRates` or `local` rate like that is refused when the config loads. A token count is a whole
+Rates finer than six decimal places per 1,000 tokens are refused: a `customRates` or `local` rate
+like that fails when the config loads, and `costFromRates()` and `estimateCost()` throw
+`InexactRateError` for it. A value that is only binary floating-point noise away from a six-place
+decimal is read as that decimal (`0.07 * 10` is `0.7000000000000001`, and is read as `0.7`), so a
+config that an earlier `usertrust init` wrote keeps loading. A token count is a whole
 number of tokens when a provider reports it. A count that is not whole (an estimate you pass to
 `estimateCost()`) is added up at the exact value it holds, not rounded first.
 

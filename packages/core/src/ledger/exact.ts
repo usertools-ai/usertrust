@@ -20,10 +20,12 @@
  * only so a receipt written before this one still verifies; every charge now is `exact-ceil-1`.
  *
  * What a rate is: a decimal with at most {@link RATE_PLACES} places, read from its shortest round-trip text (the text
- * `String(rate)` gives, which Python `repr` and Go `strconv.FormatFloat(x, 'g', -1, 64)` reproduce). A rate with more
- * places, a negative rate and a non-finite rate cannot be priced exactly and throw {@link InexactRateError}; the config
- * schema refuses them at load, so this is a backstop and not a user-facing path. A rate that prices no tokens is never
- * read, so a tier a call did not use cannot refuse the call.
+ * `String(rate)` gives, which Python `repr` and Go `strconv.FormatFloat(x, 'g', -1, 64)` reproduce). A value that is only
+ * binary floating-point noise away from such a decimal is read AS that decimal: a rate within {@link NOISE_ULPS}
+ * representable doubles of the double nearest a six-place decimal (0.7000000000000001, which `0.07 * 10` gives, is read as
+ * 0.7). A rate genuinely finer than that (0.1234567, 1e-7), a negative rate and a non-finite rate cannot be priced
+ * exactly and throw {@link InexactRateError}; the config schema refuses them at load, so this is a backstop and not a
+ * user-facing path. A rate that prices no tokens is never read, so a tier a call did not use cannot refuse the call.
  *
  * What a count is: the exact value the number holds. A count that is not finite and above zero is zero (the same clamp
  * every caller applies). A fractional count (a request's `max_tokens: 100.5`, an estimate passed to `estimateCost`) is
@@ -37,6 +39,13 @@
 
 /** The finest rate a charge is computed from: six decimal places per 1,000 tokens. */
 export const RATE_PLACES = 6;
+
+/**
+ * How many representable doubles a rate may sit from the double nearest a six-place decimal and still be read as that
+ * decimal. The old `usertrust init` stored `dollars * 10`, which is off by one or two doubles (0.07 gives 0.7000000000000001,
+ * 0.57 gives 5.699999999999999), and a vault it wrote must keep loading.
+ */
+export const NOISE_ULPS = 4n;
 
 /** The name a receipt and a chain event give to this arithmetic. */
 export const CHARGE_FORMULA = "exact-ceil-1" as const;
@@ -83,8 +92,27 @@ const DENOMINATOR = 1000n * RATE_SCALE;
 /** `String(x)` for a finite number >= 0: digits, an optional fraction, an optional exponent. */
 const NUMBER_TEXT = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/;
 
+const bitsOf = (x: number): bigint => {
+	const view = new DataView(new ArrayBuffer(8));
+	view.setFloat64(0, x);
+	return view.getBigUint64(0);
+};
+
+/**
+ * The six-place decimal a rate is only floating-point noise away from, as a number, or the rate itself when it is not
+ * within {@link NOISE_ULPS} doubles of one. `toFixed` rounds the exact value the double holds, and the distance is counted
+ * on the doubles' bit patterns (for non-negative finite numbers they are ordered like the numbers).
+ */
+function noiseFree(rate: number): number {
+	const nearest = Number(rate.toFixed(RATE_PLACES));
+	// A rate that rounds to zero is never read as zero: a few doubles above 0 are denormals, not rounding noise.
+	if (nearest === 0) return rate;
+	const gap = bitsOf(rate) - bitsOf(nearest);
+	return (gap < 0n ? -gap : gap) <= NOISE_ULPS ? nearest : rate;
+}
+
 /** A rate, as a whole number of 10^-RATE_PLACES units. */
-function rateUnits(rate: number): bigint {
+function rateUnits(rate: number, original: number = rate): bigint {
 	if (!Number.isFinite(rate)) throw new InexactRateError(rate, "it is not finite");
 	if (rate < 0) throw new InexactRateError(rate, "it is negative");
 	const match = NUMBER_TEXT.exec(String(rate));
@@ -95,14 +123,20 @@ function rateUnits(rate: number): bigint {
 	// The shortest round-trip text carries no trailing zero, so every place it names is a place the rate has.
 	const places = fraction.length - exponent;
 	if (places > RATE_PLACES) {
-		throw new InexactRateError(rate, `it has more than ${RATE_PLACES} decimal places`);
+		const clean = noiseFree(rate);
+		if (clean !== rate) return rateUnits(clean, original);
+		throw new InexactRateError(
+			original,
+			`it has more than ${RATE_PLACES} decimal places (a rate finer than that is refused; a value that is only binary floating-point noise away from a ${RATE_PLACES}-place decimal is read as that decimal)`,
+		);
 	}
 	return BigInt(whole + fraction) * 10n ** BigInt(RATE_PLACES - places);
 }
 
 /**
- * Whether a rate can be priced exactly: finite, not negative, at most {@link RATE_PLACES} places. The config schema
- * calls this to refuse a custom rate at load, so a rate that {@link exactSum} would throw on never reaches a call.
+ * Whether a rate can be priced exactly: finite, not negative, at most {@link RATE_PLACES} places, or only floating-point
+ * noise away from a decimal that has. The config schema and openshell call this to refuse a custom rate before any call,
+ * so a rate that {@link exactSum} would throw on never reaches one.
  */
 export function isExactRate(rate: number): boolean {
 	try {
@@ -111,6 +145,15 @@ export function isExactRate(rate: number): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * The number a rate is priced as: the rate itself, or the six-place decimal it is only floating-point noise away from
+ * (0.7000000000000001 is 0.7), or `undefined` when it cannot be priced exactly. The config schema stores this value, so
+ * a rate that loads is the rate every receipt shows and every charge uses.
+ */
+export function pricedRate(rate: number): number | undefined {
+	return isExactRate(rate) ? noiseFree(rate) : undefined;
 }
 
 /** A count as `mantissa / 2^shift`, exactly: zero unless finite and above zero. */

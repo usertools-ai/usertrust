@@ -2,7 +2,7 @@
 // Copyright 2026 Usertools, Inc.
 
 import { z } from "zod";
-import { isExactRate } from "../ledger/exact.js";
+import { isExactRate, pricedRate } from "../ledger/exact.js";
 import { DEFAULT_TIGERBEETLE_ADDRESS } from "./constants.js";
 import { parentUserIdRefusal } from "./ids.js";
 
@@ -252,13 +252,19 @@ export interface TrustedResponse<T> {
  * an explicit 0, which `costFromRates` honours as a deliberate override.
  */
 // A rate is priced exactly (`ledger/exact.ts`), so one with more than six decimal places is refused at load rather
-// than rounded: a charge must be the sum its receipt shows.
+// than rounded: a charge must be the sum its receipt shows. A value that is only binary floating-point noise away from a
+// six-place decimal (0.7000000000000001, which the earlier `usertrust init` wrote for $0.07 per million) is read AS that
+// decimal and stored as it, so the config, the receipts and the charges all carry the same rate.
 const exactRate = () =>
 	z
 		.number()
 		.finite()
 		.nonnegative()
-		.refine(isExactRate, { message: "a rate may have at most 6 decimal places" });
+		.refine(isExactRate, {
+			message:
+				"a rate may have at most 6 decimal places (a value only floating-point noise away from one is read as that decimal)",
+		})
+		.transform((rate) => pricedRate(rate) ?? rate);
 
 const RateSchema = z.object({
 	inputPer1k: exactRate(),

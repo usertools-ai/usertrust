@@ -172,7 +172,7 @@ describe("the golden vectors (written by charge-oracle.py)", () => {
 	});
 
 	it("the TypeScript generator reproduces the Python one, call for call, from the seed", () => {
-		const fixed = 14; // the hand-picked shapes that open the file
+		const fixed = 16; // the hand-picked shapes that open the file
 		const rng = new SplitMix64(BigInt(VECTORS.seed));
 		for (let i = 0; i < 2000; i++) {
 			const [counts, rates] = draw(rng);
@@ -484,5 +484,91 @@ describe("the price table cannot be edited by a caller, so a settle never meets 
 		expect(costFromRates(getModelRates("claude-sonnet-4-6"), 1000, 1000, 0, 0, 0)).toBeGreaterThan(
 			0,
 		);
+	});
+});
+
+describe("a rate that is only floating-point noise away from a six-place decimal is read as that decimal", () => {
+	const bits = (x: number): bigint => {
+		const view = new DataView(new ArrayBuffer(8));
+		view.setFloat64(0, x);
+		return view.getBigUint64(0);
+	};
+	const fromBits = (b: bigint): number => {
+		const view = new DataView(new ArrayBuffer(8));
+		view.setBigUint64(0, b);
+		return view.getFloat64(0);
+	};
+	const unitsOf = (rate: number): bigint => exactSum([{ count: 1, ratePer1k: rate }]).numerator;
+
+	it("the rates the earlier `usertrust init` wrote load and charge exactly as the decimals they stand for", () => {
+		// `dollars * 10`: 0.07 -> 0.7000000000000001, 0.57 -> 5.699999999999999 (0.3 -> 3 is already clean).
+		const cases: Array<[number, number]> = [
+			[0.07 * 10, 0.7],
+			[0.57 * 10, 5.7],
+			[0.1 + 0.2, 0.3],
+			[0.3 * 3, 0.9],
+			[0.1 * 3, 0.3],
+		];
+		for (const [noisy, clean] of cases) {
+			expect(noisy, `${noisy} is a noisy value`).not.toBe(clean);
+			expect(isExactRate(noisy), String(noisy)).toBe(true);
+			expect(unitsOf(noisy), String(noisy)).toBe(unitsOf(clean));
+			for (const count of [1, 7, 1000, 123_456, 9_999_999]) {
+				expect(chargeExact([{ count, ratePer1k: noisy }]), `${count} x ${noisy}`).toBe(
+					chargeExact([{ count, ratePer1k: clean }]),
+				);
+				expect(costFromRates({ inputPer1k: noisy, outputPer1k: noisy }, count, count)).toBe(
+					costFromRates({ inputPer1k: clean, outputPer1k: clean }, count, count),
+				);
+			}
+		}
+		expect(
+			costFromRates({ inputPer1k: 0.07 * 10, outputPer1k: 0.3 * 10 }, 1_000_000, 1_000_000),
+		).toBe(3700);
+	});
+
+	it("a rate genuinely finer than six places is still refused", () => {
+		for (const bad of [
+			0.1234567, 1e-7, 0.0000015, 6.0000001, 0.0000005, 5e-324, 1e-300, 123.4567891,
+		]) {
+			expect(isExactRate(bad), String(bad)).toBe(false);
+			expect(() => exactSum([{ count: 1, ratePer1k: bad }]), String(bad)).toThrow(InexactRateError);
+		}
+	});
+
+	it("within four doubles of a six-place decimal is read as it, five or more is refused (10,000 seeded decimals)", () => {
+		let state = 0x401en;
+		const next = () => {
+			state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+			return Number(state >> 11n) / 2 ** 53;
+		};
+		for (let i = 0; i < 10_000; i++) {
+			const units = Math.floor(next() * 1_000_000_000) + 1; // 0.000001 .. 1000
+			const decimal = Number(
+				`${Math.floor(units / 1_000_000)}.${String(units % 1_000_000).padStart(6, "0")}`,
+			);
+			const base = bits(decimal);
+			for (let k = -4n; k <= 4n; k++) {
+				const rate = fromBits(base + k);
+				expect(isExactRate(rate), `${decimal} ${k > 0n ? "+" : ""}${k} doubles`).toBe(true);
+				expect(unitsOf(rate), `${decimal} ${k > 0n ? "+" : ""}${k} doubles`).toBe(BigInt(units));
+			}
+			for (const k of [-5n, 5n]) {
+				const rate = fromBits(base + k);
+				expect(isExactRate(rate), `${decimal} ${k > 0n ? "+" : ""}${k} doubles`).toBe(false);
+			}
+		}
+	});
+
+	it("the error says what is refused and what is read as the nearby decimal", () => {
+		let message = "";
+		try {
+			exactSum([{ count: 1, ratePer1k: 0.1234567 }]);
+		} catch (e) {
+			message = (e as Error).message;
+		}
+		expect(message).toContain("0.1234567");
+		expect(message).toContain("more than 6 decimal places");
+		expect(message).toContain("binary floating-point noise");
 	});
 });
