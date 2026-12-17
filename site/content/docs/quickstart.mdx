@@ -17,7 +17,7 @@ No provider key, no network and no money: `demo` runs in a temporary vault with 
 npm install usertrust @anthropic-ai/sdk
 ```
 
-usertrust wraps your provider's own client and does not install it. Install the SDK for the provider you use beside it: `@anthropic-ai/sdk` for the example below, `openai`, or `@google/genai` for Google Gemini. All three are declared as optional peer dependencies (`@anthropic-ai/sdk` 0.116.0 or newer, `openai` 7.4.0 or newer, `@google/genai` 1.52.0 or newer), so none of them is installed for you.
+usertrust wraps your provider's own client and does not install it. Install the SDK for the provider you use beside it: `@anthropic-ai/sdk` for the example below, `openai`, or `@google/genai` for Google Gemini. All three are declared as optional peer dependencies (`@anthropic-ai/sdk` 0.116.0 or newer, below 2, `openai` 7.4.0 or newer, `@google/genai` 1.52.0 or newer), so none of them is installed for you.
 
 Requires Node 22 or later. The package ships a single ESM build; `require()` also works on Node 22.12+ via `require(esm)`.
 
