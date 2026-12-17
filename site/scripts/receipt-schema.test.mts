@@ -363,10 +363,14 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * The page promises that a published version only gains optional properties, that every receipt usertrust wrote
  * under it stays valid, and that anything which could reject such a receipt gets a new URL. receipt.v2 has been
  * edited in place since it shipped, so the promise is checked against the bytes each release really published
- * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now). Two
- * checks, and only these: each release's EXAMPLE receipts must be accepted by every later release's schema, and a
- * structural check between consecutive releases refuses a newly required, dropped, closed or narrowed property and
- * throws on a keyword it does not know how to compare.
+ * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now). Three
+ * checks, and only these: each release's EXAMPLE receipts must be accepted by every later release's schema; a
+ * structural check between every release and every later one refuses a newly required, dropped, closed or narrowed
+ * property and throws on a keyword it does not know how to compare (or a schema that is not an object); and, the
+ * other way round, each release's example receipts must be accepted by every EARLIER release's schema and by
+ * receipt.v1, because a receipt written later that an earlier validator refuses (a value added to an enum, a key
+ * declared inside a closed object) is the same break seen from the new side. The page promises the first two; the
+ * third is the test's own addition and the page does not say it.
  *
  * A release's example receipts are what its own schema ships as `examples`, the same receipt cut down to the
  * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h` (shaped as a release
@@ -477,11 +481,6 @@ test("every release's receipt.v2 accepts the example receipts of every earlier r
 	assert.ok(pairs >= 20, `only ${pairs} receipt/schema pairs were replayed`);
 });
 
-/**
- * Why `later` could reject a receipt `was` accepts, one line per way, empty if it cannot: a new required
- * property, a closed object that was open, a dropped property, or any keyword that is tighter than it was.
- * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
- */
 /** A declared property: an own key, never one inherited from Object.prototype (`constructor`, `toString`). */
 function ownProperty(properties: Record<string, Schema> | undefined, key: string): boolean {
 	return properties !== undefined && Object.hasOwn(properties, key);
@@ -501,6 +500,31 @@ function historyProblems(released: Array<[string, Schema]>): string[] {
 	return out;
 }
 
+/**
+ * The reverse replay: every release's example receipts against every EARLIER release's schema and against
+ * receipt.v1. Empty if each earlier validator accepts them.
+ */
+function forwardProblems(released: Array<[string, Schema]>): string[] {
+	const out: string[] = [];
+	const earlierSchemas = (i: number): Array<[string, Schema]> => [
+		["receipt.v1", v1],
+		...released.slice(0, i),
+	];
+	for (const [i, [later, laterSchema]] of released.entries()) {
+		for (const [label, receipt] of receiptsWrittenUnder(laterSchema)) {
+			for (const [earlier, earlierSchema] of earlierSchemas(i)) {
+				out.push(...validate(receipt, earlierSchema, `${earlier} reading ${later}: ${label}`));
+			}
+		}
+	}
+	return out;
+}
+
+/**
+ * Why `later` could reject a receipt `was` accepts, one line per way, empty if it cannot: a new required
+ * property, a closed object that was open, a dropped property, or any keyword that is tighter than it was.
+ * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
+ */
 function tighterThan(was: Schema, now: Schema, path: string): string[] {
 	assertKeywordsKnown(was, path);
 	assertKeywordsKnown(now, path);
@@ -513,6 +537,13 @@ function tighterThan(was: Schema, now: Schema, path: string): string[] {
  * silently, in a place no example receipt walks.
  */
 function assertKeywordsKnown(schema: Schema, path: string): void {
+	// A boolean schema (`true` accepts anything, `false` nothing) has no keys to look at and the validator skips it, so
+	// `false` would reject every receipt carrying the property without a single test noticing.
+	if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+		throw new Error(
+			`receipt-schema.test: schema at ${path} is ${JSON.stringify(schema)}, not an object, which the history check does not compare: teach tighterThan about it.`,
+		);
+	}
 	for (const key of Object.keys(schema)) {
 		if (!SUPPORTED_KEYS.has(key) && !ANNOTATION_KEYS.has(key)) {
 			throw new Error(
@@ -586,6 +617,37 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 
 test("a published version only gains optional properties: nothing is newly required, dropped, closed or narrowed", () => {
 	assert.deepEqual(historyProblems(RELEASED), []);
+});
+
+test("every release's example receipts are accepted by every earlier release's schema and by receipt.v1", () => {
+	assert.deepEqual(forwardProblems(RELEASED), []);
+});
+
+test("negative control: a value added to an enum, used in an example, is refused by every earlier validator", () => {
+	const [, base] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const mutant = structuredClone(base);
+	const meterSchema = (mutant.properties as Record<string, Schema>).meter as Schema;
+	const rateSource = (meterSchema.properties as Record<string, Schema>).rateSource as Schema;
+	rateSource.enum = [...(rateSource.enum ?? []), "new-source"];
+	const example = (mutant.examples as Array<Record<string, Json>>)[0] as Record<string, Json>;
+	(example.meter as Record<string, Json>).rateSource = "new-source";
+	// the mutant is itself a valid release by its own schema ...
+	assert.deepEqual(validate(example, mutant, "mutant"), []);
+	// ... and the forward replay names it against v1 and every earlier release
+	const problems = forwardProblems([...RELEASED, ["mutant", mutant]]);
+	assert.match(
+		problems.join("\n"),
+		/receipt\.v1 reading mutant: example 0\.meter\.rateSource: new-source is not one of/,
+	);
+	assert.match(problems.join("\n"), /current reading mutant: example 0\.meter\.rateSource/);
+	// the structural check alone does not see an added enum value (the replay is what covers it)
+	assert.deepEqual(
+		historyProblems([
+			["current", base],
+			["mutant", mutant],
+		]),
+		[],
+	);
 });
 
 test("negative control: a change that is harmless step by step is still caught against the release before the step", () => {
@@ -785,15 +847,29 @@ test("negative control: the structural check names each way a later schema could
 	// later schema that declares its own `constructor` inside a closed object is named
 	assert.match(
 		edit((c) => {
-			(
-				((c.properties as Record<string, Schema>).meter as Schema).properties as Record<
-					string,
-					Schema
-				>
-			).constructor = { type: "string" };
+			const meterProperties = ((c.properties as Record<string, Schema>).meter as Schema)
+				.properties as Record<string, Schema>;
+			// an OWN property named constructor (a plain assignment would not typecheck against the inherited one)
+			Object.defineProperty(meterProperties, "constructor", {
+				value: { type: "string" },
+				enumerable: true,
+				writable: true,
+				configurable: true,
+			});
 		}).join(),
 		/meter: "constructor" is newly declared on a closed object/,
 	);
+	// a boolean schema is refused where it sits: `false` rejects every receipt that carries the property, and `true`
+	// is not compared either
+	const trace = (value: boolean): Schema =>
+		({ properties: { trace: value as unknown as Schema } }) as Schema;
+	const traceObject = { properties: { trace: {} } } as Schema;
+	assert.throws(
+		() => tighterThan(traceObject, trace(false), "x"),
+		/schema at x\.trace is false, not an object/,
+	);
+	assert.throws(() => tighterThan(trace(true), traceObject, "x"), /is true, not an object/);
+	assert.deepEqual(tighterThan(traceObject, traceObject, "x"), []);
 	// a property added as optional, and reworded descriptions, are allowed
 	assert.deepEqual(
 		edit((c) => {
