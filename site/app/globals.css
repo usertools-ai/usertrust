@@ -116,7 +116,7 @@
 	--color-ink: #16161e;
 	/* On-paper semantic accents — ink-tinted dark variants. The bright dark-ground
 	   accents (--color-ut, --color-warning, --color-danger, --color-tim) are
-	   FORBIDDEN as text on paper (1.67–3.27:1, Codex-verified failures).
+	   FORBIDDEN as text on paper (1.67–3.27:1, verified failures).
 	   All four validated ≥4.5:1 on --color-paper by the contrast gate (Step 13). */
 	--color-paper-emerald: #0b6b4f;
 	--color-paper-amber: #7a4d00;

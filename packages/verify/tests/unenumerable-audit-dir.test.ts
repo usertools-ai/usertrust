@@ -10,7 +10,7 @@
  * zero-dependency binary an auditor is pointed at *instead of* trusting the SDK,
  * so a clean bill of health from THIS package is the one that matters most.
  *
- * Caught by Codex review, not by a parity test — unlike `anchor-verify.ts`, this
+ * Caught by review, not by a parity test — unlike `anchor-verify.ts`, this
  * pair has no byte-identical seam, so nothing mechanical noticed the one-sided
  * edit. That gap is worth its own follow-up.
  */

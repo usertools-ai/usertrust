@@ -33,7 +33,7 @@
  *      "50,000") must be in the sanctioned set — built from facts.json values
  *      plus ALWAYS_SANCTIONED — or the build fails with file:line.
  *
- * STRIP, DON'T SKIP (Codex PR-88 P2). Step 3 used to PASS the whole line the
+ * STRIP, DON'T SKIP (review PR-88 P2). Step 3 used to PASS the whole line the
  * moment any fragment matched anywhere on it, which meant a single
  * `className=` exempted everything beside it: `<p className="x">9999
  * customers</p>` sailed through the gate this file exists to be. Stripping the

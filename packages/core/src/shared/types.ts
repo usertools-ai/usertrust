@@ -168,7 +168,7 @@ export interface TrustReceipt {
 	 * `ceil(sum(counts x rates / 1000))` floored at 1 reproduces `cost` exactly,
 	 * from the record alone.
 	 *
-	 * WHY THIS IS A TOP-LEVEL BLOCK AND NOT PART OF `meter` (Codex PR-85 P1-1).
+	 * WHY THIS IS A TOP-LEVEL BLOCK AND NOT PART OF `meter` (review PR-85 P1-1).
 	 * The published `receipt.v1.schema.json` sets `additionalProperties: false`
 	 * on `meter` while leaving the receipt ROOT open (`additionalProperties:
 	 * true`). Widening `meter` would therefore make every v1 validator REJECT
@@ -182,7 +182,7 @@ export interface TrustReceipt {
 	 * action receipts (which meter no tokens at all), but every LLM settle emits
 	 * it. When present, BOTH fields are present.
 	 *
-	 * FROZEN (Codex PR-85 P1-2). `appliedRates` is deep-immutable and is this
+	 * FROZEN (review PR-85 P1-2). `appliedRates` is deep-immutable and is this
 	 * receipt's own copy: a caller that mutates what it was handed cannot make
 	 * the rates recorded in the audit chain diverge from the rates the money was
 	 * computed with.

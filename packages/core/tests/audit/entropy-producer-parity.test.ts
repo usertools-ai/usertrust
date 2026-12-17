@@ -281,7 +281,7 @@ describe("entropy signals vs. what producers actually write", () => {
 // ── Drift detection against the producer SOURCE ──
 
 /**
- * The fixtures above are hand-copied literals, and Codex correctly pointed out
+ * The fixtures above are hand-copied literals, and review correctly pointed out
  * what that means: if `govern.ts` renames `piiDetected`, every test above stays
  * green, because the fixture would be renamed only if a human noticed. A test
  * whose fixtures and matchers were written together agrees with itself and with

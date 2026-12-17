@@ -37,7 +37,7 @@ describe("headerView", () => {
 		expect(headerView(9, pinned, waiting).at).toBe(pinned.at);
 	});
 
-	it("red-first (Codex P2): a preview that is loading or has failed says so, over the committed payload", () => {
+	it("red-first (review P2): a preview that is loading or has failed says so, over the committed payload", () => {
 		const loading = headerView(9, pinned, { ...LIVE_VIEW, wanted: 9 });
 		expect(pointLoading(loading)).toBe(true);
 		const failed = headerView(9, pinned, {
