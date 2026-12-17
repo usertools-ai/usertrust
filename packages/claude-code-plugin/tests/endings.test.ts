@@ -9,6 +9,7 @@
 // hook's own timer (`hang`), a connection refused before anything was sent (the server stops
 // listening first), a connection dropped once the request went out, and a 307 redirect to a
 // port fetch refuses outright: an answer, never followed, as the request may have been acted on.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from "node:fs/promises";
@@ -16,11 +17,17 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
-import { assertNotKilledAtHostDeadline, forgetPins, runHook } from "./helpers/run-hook.js";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+	assertNotKilledAtHostDeadline,
+	forgetPins,
+	runHook,
+	UNENFORCED_HANG_MS,
+} from "./helpers/run-hook.js";
 
 const HOOKS = join(import.meta.dirname, "..", "hooks");
 const CRASH_AT = join(import.meta.dirname, "helpers", "crash-at.mjs");
+const STALL_START = join(import.meta.dirname, "helpers", "stall-start.mjs");
 const SESSION = "55555555-2222-4333-8444-666666666666";
 const SONNET = "claude-sonnet-4-6";
 const HAIKU = "claude-haiku-4-5";
@@ -221,9 +228,10 @@ const run = async (
 	hook: string,
 	input: Record<string, unknown>,
 	extra: Record<string, string> = {},
+	nodeArgs: string[] = [],
 ) =>
 	assertNotKilledAtHostDeadline(
-		await runHook(join(HOOKS, `${hook}.mjs`), input, envFor(extra), [], {
+		await runHook(join(HOOKS, `${hook}.mjs`), input, envFor(extra), nodeArgs, {
 			enforceHostDeadline: !hasNoBudget(extra),
 		}),
 	);
@@ -1819,7 +1827,42 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 	);
 
 	describe("the host deadline is enforced on a SessionEnd hook", () => {
-		const sleepPastDeadline = async (timeoutMs?: number, enforceHostDeadline = true) => {
+		/**
+		 * A configured session whose SessionEnd hook reads its pin and then stays running 30 s: the launcher runs the hook as a
+		 * child. Returns the hooks directory (a copy with that stand-in) and the env to run it with, less the deadline.
+		 */
+		const configuredSleepingHook = async () => {
+			const copy = nodeFs.realpathSync(await mkdtemp(join(tmpdir(), "utcc-end-hooks-")));
+			onTestFinished(() => nodeFs.rmSync(copy, { recursive: true, force: true }));
+			nodeFs.cpSync(HOOKS, copy, { recursive: true });
+			await writeFile(
+				join(copy, "session-end.mjs"),
+				[
+					'import { settings } from "./config.mjs";',
+					'import { requireLaunch } from "./lib.mjs";',
+					"requireLaunch();",
+					"const { url, key } = settings();",
+					'await fetch(url + "/v1/health", { headers: { authorization: "Bearer " + key } });',
+					"await new Promise((resolve) => setTimeout(resolve, 30_000));",
+					"",
+				].join("\n"),
+			);
+			const anchor = join(home, ".config", "usertrust");
+			await mkdir(anchor, { recursive: true });
+			await chmod(anchor, 0o700);
+			const config = join(anchor, "session.json");
+			await writeFile(
+				config,
+				JSON.stringify({ url, key: "the-configured-key", mode: "watch", stateDir }),
+			);
+			await chmod(config, 0o600);
+			return {
+				hooksDir: copy,
+				env: { TEST_PASSWD_HOME: home, UT_CC_CONFIG: config },
+			};
+		};
+
+		const sleepPastDeadline = async (timeoutMs?: number) => {
 			await backdate();
 			await writeLines(main(), TWO());
 			// The first cursor save sleeps 2.5 s; the host deadline of a 1.2 s budget is 1.5 s.
@@ -1832,7 +1875,7 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 					UT_CC_FAULT_LOG: faultLogPath(),
 				}),
 				["--import", FAULT_AT],
-				{ ...(timeoutMs === undefined ? {} : { timeoutMs }), enforceHostDeadline },
+				timeoutMs === undefined ? {} : { timeoutMs },
 			);
 		};
 
@@ -1854,12 +1897,74 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 		);
 
 		it(
-			"a run whose host deadline is not enforced is still bounded: a hook that stays running is reported as a hang, not waited for",
+			"a run whose host deadline is not enforced is still bounded: a hook that stays running is reported as a hang, by name, and nothing of it survives",
 			async () => {
-				// The deadline is 1,500 ms and the hook sleeps 2,500 ms; unenforced, only the caller's bound (600 ms) can end it.
-				await expect(sleepPastDeadline(600, false)).rejects.toThrow(
-					/still running 600 ms after spawn with its host deadline not enforced: a hang/,
+				// A hang is reported by name only if the bound fires inside a row's own timeout: vitest's default is 5 s.
+				expect(UNENFORCED_HANG_MS).toBeLessThan(5_000);
+				// A configured session: the launcher runs the hook as a child, and the child stays running. Unenforced, only the
+				// caller's bound (3 s, inside the 4 s hang bound and long enough for the child to have started on a busy host) can end it, by the hang timer alone, so the call rejects whatever the order of two timers.
+				const { hooksDir, env } = await configuredSleepingHook();
+				const hung = await runHook(
+					join(HOOKS, "session-end.mjs"),
+					seInput(),
+					{ ...env, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "2000" },
+					[],
+					{ hooksDir, timeoutMs: 3_000, enforceHostDeadline: false },
+				).then(
+					() => undefined,
+					(err: Error & { pid?: number }) => err,
 				);
+				expect(hung?.message).toMatch(
+					/still running 3000 ms after spawn with its host deadline not enforced: a hang/,
+				);
+				// The child ran (it asked the server for its health), so a launcher AND a child were alive: the whole group is killed.
+				expect(seen.map((request) => request.path)).toEqual(["/v1/health"]);
+				const survivors = (): string => {
+					try {
+						return execFileSync("ps", ["-o", "pid=", "-g", String(hung?.pid)], {
+							encoding: "utf-8",
+						}).trim();
+					} catch {
+						return "";
+					}
+				};
+				// timing: waits up to 3 s for the kernel to finish reaping a SIGKILLed group; the 30 s sleeper must be gone, and a group left alive stays so for 30 s
+				await vi.waitFor(() => expect(survivors()).toBe(""), { timeout: 3_000, interval: 25 });
+			},
+			LONG,
+		);
+
+		// What pins `run`'s own choice: with it never enforcing, the first row is red; with it always enforcing, the second is.
+		it(
+			"run enforces the deadline of a run that has a budget: a hook past it is killed and the call fails naming it",
+			async () => {
+				await backdate();
+				await writeLines(main(), TWO());
+				await expect(
+					run(
+						"session-end",
+						seInput(),
+						{
+							...seBudget(1_200),
+							UT_CC_FAULT: "__main.json|1|sleep 2500",
+							UT_CC_FAULT_LOG: faultLogPath(),
+						},
+						["--import", FAULT_AT],
+					),
+				).rejects.toThrow(/still running at the host deadline of 1500 ms/);
+			},
+			LONG,
+		);
+
+		it(
+			"run does not enforce the deadline of a run with no budget: a node start held past 300 ms is not a kill",
+			async () => {
+				await writeTranscript();
+				// The preload holds the process 400 ms before the hook starts; the deadline of a zero budget is 300 ms.
+				const end = await run("session-end", seInput(), seBudget(0), ["--import", STALL_START]);
+				expect(end.hostDeadlineMs).toBe(300);
+				expect(end.killedAtHostDeadline).toBe(false);
+				expect(await phased("remainder")).toMatchObject([{ outcome: "deferred", agent: "main" }]);
 			},
 			LONG,
 		);
@@ -1943,40 +2048,13 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 		it(
 			"a configured session whose hook is still running at the deadline is reported killed, though the launcher exits 0",
 			async () => {
-				const copy = nodeFs.realpathSync(await mkdtemp(join(tmpdir(), "utcc-end-hooks-")));
-				onTestFinished(() => nodeFs.rmSync(copy, { recursive: true, force: true }));
-				nodeFs.cpSync(HOOKS, copy, { recursive: true });
-				await writeFile(
-					join(copy, "session-end.mjs"),
-					[
-						'import { settings } from "./config.mjs";',
-						'import { requireLaunch } from "./lib.mjs";',
-						"requireLaunch();",
-						"const { url, key } = settings();",
-						'await fetch(url + "/v1/health", { headers: { authorization: "Bearer " + key } });',
-						"await new Promise((resolve) => setTimeout(resolve, 30_000));",
-						"",
-					].join("\n"),
-				);
-				const anchor = join(home, ".config", "usertrust");
-				await mkdir(anchor, { recursive: true });
-				await chmod(anchor, 0o700);
-				const config = join(anchor, "session.json");
-				await writeFile(
-					config,
-					JSON.stringify({ url, key: "the-configured-key", mode: "watch", stateDir }),
-				);
-				await chmod(config, 0o600);
+				const { hooksDir, env } = await configuredSleepingHook();
 				const end = await runHook(
 					join(HOOKS, "session-end.mjs"),
 					seInput(),
-					{
-						TEST_PASSWD_HOME: home,
-						UT_CC_CONFIG: config,
-						CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "2000",
-					},
+					{ ...env, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "2000" },
 					[],
-					{ hooksDir: copy },
+					{ hooksDir },
 				);
 				// A CONFIGURED run whose child ran: the environment names no server, so the only way a
 				// request reaches this one, bearing the config file's key, is the child reading its pin.

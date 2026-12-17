@@ -44,10 +44,11 @@ export function assertNotKilledAtHostDeadline(result: HookRunResult): HookRunRes
 
 /**
  * How long a run whose host deadline is not enforced (`enforceHostDeadline: false`) may take before it is
- * reported as a hang: the bound that keeps such a run from ever hanging silently. Long beside any real
- * hook run, short of a test's own timeout (30 s).
+ * reported as a hang: the bound that keeps such a run from ever hanging silently. Ten times the longest an
+ * out-of-budget hook took in the rows on a heavily loaded host (347 ms), and inside vitest's 5 s default test
+ * timeout, so a hang is reported by name and not as the runner's generic timeout.
  */
-export const UNENFORCED_HANG_MS = 20_000;
+export const UNENFORCED_HANG_MS = 4_000;
 
 /** How long a killed hook gets to exit on SIGTERM before SIGKILL (launch.mjs forwards SIGTERM to its child). */
 const KILL_GRACE_MS = 1_000;
@@ -243,7 +244,13 @@ export function runHook(
 		const child = spawn(process.execPath, [...preload, ...nodeArgs, ...script], {
 			env: childEnv,
 			stdio: ["pipe", "pipe", "pipe"],
-			...(timeoutMs === undefined || hostFirst ? {} : { timeout: timeoutMs }),
+			// An unenforced run is ended by the hang timer alone (below): spawn's own `timeout` would fire at the same
+			// bound and, a few ms either way, close the call before the timer could reject it. It leads its own
+			// process group, so the hang kill reaches the launcher's child too, which a signal to the launcher alone does not.
+			...(enforceHostDeadline ? {} : { detached: true }),
+			...(timeoutMs === undefined || hostFirst || !enforceHostDeadline
+				? {}
+				: { timeout: timeoutMs }),
 		});
 		const sent = new Set<string>();
 		let hardKill: NodeJS.Timeout | undefined;
@@ -260,12 +267,20 @@ export function runHook(
 		let hang: NodeJS.Timeout | undefined;
 		if (hangBoundMs !== undefined) {
 			const bound = hangBoundMs;
-			// timing: a 20 s bound, reached only by a hang; the hook's whole run took 70-347 ms in the rows (idle and heavily loaded host), and a missed bound fails the call, never passes it
+			// timing: a 4 s bound (or the caller's shorter timeoutMs), reached only by a hang; the hook's whole run took 70-347 ms in the rows (idle and heavily loaded host), and a missed bound fails the call, never passes it
 			hang = setTimeout(() => {
-				child.kill("SIGKILL");
+				// The whole group: the launcher cannot forward SIGKILL to its child.
+				try {
+					process.kill(-(child.pid as number), "SIGKILL");
+				} catch {
+					child.kill("SIGKILL");
+				}
 				reject(
-					new Error(
-						`the hook was still running ${bound} ms after spawn with its host deadline not enforced: a hang, not an exit to assert on`,
+					Object.assign(
+						new Error(
+							`the hook was still running ${bound} ms after spawn with its host deadline not enforced: a hang, not an exit to assert on`,
+						),
+						{ pid: child.pid },
 					),
 				);
 			}, bound);
