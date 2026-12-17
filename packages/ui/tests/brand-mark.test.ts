@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MARK_H, MARK_W } from "../src/shared/boot-mark-close.js";
 import { budgetDisplay } from "../src/shared/budget-display.js";
 
 const PKG = join(import.meta.dirname, "..");
@@ -39,6 +40,15 @@ describe("the bundled usertrust mark", () => {
 			/https?:\/\/[^\s"'<>]+/g,
 		);
 		expect(urls).toEqual(["http://www.w3.org/2000/svg"]);
+	});
+
+	it("the size the boot takes the mark to be is the file's own viewBox, and its chip the full height", () => {
+		const svg = readFileSync(join(BRAND, "usertrust-mark.svg"), "utf-8");
+		expect(svg.match(/viewBox="([^"]*)"/)?.[1]).toBe(`0 0 ${MARK_W} ${MARK_H}`);
+		// The boot reads the chip as the left `MARK_H` square of the file, the way the favicon crops it.
+		expect(readFileSync(join(PKG, "src", "shared", "favicon.ts"), "utf-8")).toContain(
+			`viewBox="0 0 ${MARK_H} ${MARK_H}"`,
+		);
 	});
 
 	it("the LICENSE says the mark is not Apache-2.0", () => {

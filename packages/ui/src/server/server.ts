@@ -882,9 +882,10 @@ export async function createUiServer(
 				// that state reads as ahead (`mirrorAhead`): no checkpoint is counted until the events read reach it. This
 				// route never reads the log itself, so it cannot race an append, cannot be made to read the whole vault by
 				// what it is asked, and has nothing to remember. The watcher's own reload moves the state and the next ask
-				// shows the result.
-				const checkpoints = readCheckpoints();
-				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
+				// shows the result. `verifyPass` is always null in this release: nothing reads a pass record.
+				sendJson(res, 200, vaultFactsOf(state, readCheckpoints(), null), {
+					"cache-control": "no-store",
+				});
 			} catch {
 				if (!res.headersSent) sendJson(res, 500, { error: "vault facts failed" });
 				else res.destroy();

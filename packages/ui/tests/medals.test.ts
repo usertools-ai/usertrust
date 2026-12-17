@@ -26,6 +26,7 @@ function facts(over: Partial<VaultFacts> = {}): VaultFacts {
 		mirrorUnreadable: 0,
 		mirrorContradictions: 0,
 		mirrorAhead: false,
+		verifyPass: null,
 		...over,
 	};
 }

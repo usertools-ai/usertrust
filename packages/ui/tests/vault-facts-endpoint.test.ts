@@ -123,6 +123,7 @@ describe("GET /api/vault-facts", () => {
 			mirrorUnreadable: 0,
 			mirrorContradictions: 0,
 			mirrorAhead: false,
+			verifyPass: null,
 		});
 		expect(Number.isFinite(Date.parse(body.firstEventAt as string))).toBe(true);
 		expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
@@ -638,7 +639,7 @@ describe("a read the loader gave up on", () => {
 		// Control: an ordinary load is verified and earns both.
 		const ordinary = loadState(dir.vaultPath);
 		expect(ordinary.verified).toBe(true);
-		expect(earnedMedals(vaultFactsOf(ordinary, mirror)).map((m) => m.id)).toEqual([
+		expect(earnedMedals(vaultFactsOf(ordinary, mirror, null)).map((m) => m.id)).toEqual([
 			"chained",
 			"anchored",
 		]);
@@ -656,7 +657,7 @@ describe("a read the loader gave up on", () => {
 		const gaveUp = loadState(dir.vaultPath);
 		expect(gaveUp.verified).toBe(false);
 		expect(gaveUp.loadSucceeded).toBe(false);
-		const facts = vaultFactsOf(gaveUp, mirror);
+		const facts = vaultFactsOf(gaveUp, mirror, null);
 		expect(facts.chainValid).toBe(false);
 		expect(earnedMedals(facts)).toEqual([]);
 	});
