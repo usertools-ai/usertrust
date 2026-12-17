@@ -1084,10 +1084,32 @@ function distOf(version: string, d: string, bytes?: Buffer): string {
 	return `${NAMES[d]}@${version} dist sha512-${sha512} ${sha1}`;
 }
 
+/**
+ * What release.sh and its helpers may inherit from the machine that runs the test: where to find
+ * programs and a home and temp directory, and the locale. Nothing else. A runner exports a hundred
+ * variables or more (GITHUB_*, RUNNER_*, the CI's own), and release.sh looks at every exported
+ * name when it starts (the npm_config_tag scrub), so a copy of the whole environment makes each
+ * of the hundreds of calls here pay for the runner's size before it does anything: 18 ms with a
+ * two-variable environment, 122 ms with 58, 322 ms with 150. It also let the host decide a row's
+ * outcome. A row that tests how an inherited variable is handled passes that variable itself, in
+ * its own `env` argument (the npm_config_tag rows below do).
+ */
+const INHERITED = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "SHELL"] as const;
+
 /** The environment release.sh runs in under the fake npm and gh. */
 function releaseEnv(env: Record<string, string> = {}): NodeJS.ProcessEnv {
+	const inherited: NodeJS.ProcessEnv = {};
+	for (const name of INHERITED) {
+		if (process.env[name] !== undefined) inherited[name] = process.env[name];
+	}
 	return {
-		...gitEnv(),
+		...inherited,
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_AUTHOR_NAME: "t",
+		GIT_AUTHOR_EMAIL: "t@example.com",
+		GIT_COMMITTER_NAME: "t",
+		GIT_COMMITTER_EMAIL: "t@example.com",
 		PATH: `${join(dir, "bin")}:${process.env.PATH}`,
 		FAKE_REGISTRY: join(dir, "registry"),
 		FAKE_RUNS: join(dir, "runs.json"),
@@ -1302,50 +1324,77 @@ describe("release.sh publish", { timeout: 30_000 }, () => {
 		expect(log()).toEqual(published("1.0.0", DIRS.slice(2), false));
 	});
 
-	it("a republish refuses a version npm holds with other bytes, before publishing anything", () => {
+	// A version npm holds with other bytes, each digest mismatch its own row: each is two full
+	// `release.sh publish` runs (the dry run that leaves this run's tarball for its digest, and the
+	// refused republish), and the three cases in one row took ~8.5 s idle of the 30 s limit.
+	const holdsOtherBytes = (pick: (ours: string[], other: string[]) => [string, string]): void => {
 		const out = packAll();
 		expect(run(["publish", out, "HEAD", "--dry-run"], { REPUBLISH: "true" }).status).toBe(0);
+		// the dry run's calls are not the refused republish's: it must publish nothing
+		rmSync(join(dir, "log"), { force: true });
 		const ours = distOf("1.0.0", "verify").split(" ");
 		const other = distOf("1.0.0", "verify", Buffer.from("not this run's tarball")).split(" ");
-		for (const [integrity, shasum] of [
-			[other[2], other[3]],
-			[other[2], ours[3]],
-			[ours[2], other[3]],
-		]) {
-			rmSync(join(dir, "log"), { force: true });
-			setRegistry([
-				"usertrust@1.0.0 yes",
-				"usertrust-verify@1.0.0 yes",
-				distOf("1.0.0", "core"),
-				`usertrust-verify@1.0.0 dist ${integrity} ${shasum}`,
-			]);
-			const r = run(["publish", out, "HEAD"], { REPUBLISH: "true" });
-			expect(r.status).not.toBe(0);
-			expect(r.err).toContain("usertrust-verify@1.0.0 is on npm, but not as the tarball this run");
-			expect(log()).toEqual([]);
-		}
+		const [integrity, shasum] = pick(ours, other);
+		setRegistry([
+			"usertrust@1.0.0 yes",
+			"usertrust-verify@1.0.0 yes",
+			distOf("1.0.0", "core"),
+			`usertrust-verify@1.0.0 dist ${integrity} ${shasum}`,
+		]);
+		const r = run(["publish", out, "HEAD"], { REPUBLISH: "true" });
+		expect(r.status).not.toBe(0);
+		expect(r.err).toContain("usertrust-verify@1.0.0 is on npm, but not as the tarball this run");
+		expect(log()).toEqual([]);
+	};
+
+	it("a republish refuses a version npm holds with other bytes, before publishing anything: both digests differ", () => {
+		holdsOtherBytes((_ours, other) => [other[2] as string, other[3] as string]);
 	});
 
-	// Six registry answers, each a full `release.sh publish`: the pack is shared across the six,
-	// the publish is not, because each answer must reach the digest check on its own run. This
-	// is the slowest row in the file: ~12 s idle against the 30 s limit, which is the limit it
-	// had before the shared world and pack, and stays.
-	it("a republish refuses when npm's digest for a version it holds cannot be read", () => {
+	it("a republish refuses a version npm holds with other bytes, before publishing anything: only the integrity differs", () => {
+		holdsOtherBytes((ours, other) => [other[2] as string, ours[3] as string]);
+	});
+
+	it("a republish refuses a version npm holds with other bytes, before publishing anything: only the shasum differs", () => {
+		holdsOtherBytes((ours, other) => [ours[2] as string, other[3] as string]);
+	});
+
+	// A registry answer for the digest of a version it holds that cannot be read, each its own row:
+	// each is a full `release.sh publish` that must reach the digest check on its own run, and the
+	// six in one row took ~12 s idle of the 30 s limit (42 s in a loaded CI run). The pack is shared.
+	const unreadableDigest = (dist: string): void => {
 		const out = packAll();
-		for (const dist of [
-			"",
-			"usertrust-verify@1.0.0 dist error",
-			"usertrust-verify@1.0.0 dist raw:not-json",
-			"usertrust-verify@1.0.0 dist raw:{}",
+		setRegistry(["usertrust-verify@1.0.0 yes", dist]);
+		const r = run(["publish", out, "HEAD"], { REPUBLISH: "true" });
+		expect(r.status, dist).not.toBe(0);
+		expect(r.err).toContain("usertrust-verify@1.0.0");
+		expect(log()).toEqual([]);
+	};
+
+	it("a republish refuses when npm's digest for a version it holds cannot be read: no dist line at all", () => {
+		unreadableDigest("");
+	});
+
+	it("a republish refuses when npm's digest for a version it holds cannot be read: the dist query errors", () => {
+		unreadableDigest("usertrust-verify@1.0.0 dist error");
+	});
+
+	it("a republish refuses when npm's digest for a version it holds cannot be read: the answer is not JSON", () => {
+		unreadableDigest("usertrust-verify@1.0.0 dist raw:not-json");
+	});
+
+	it("a republish refuses when npm's digest for a version it holds cannot be read: the answer is an empty object", () => {
+		unreadableDigest("usertrust-verify@1.0.0 dist raw:{}");
+	});
+
+	it("a republish refuses when npm's digest for a version it holds cannot be read: only a sha1 integrity", () => {
+		unreadableDigest(
 			"usertrust-verify@1.0.0 dist sha1-abc= 0123456789abcdef0123456789abcdef01234567",
-			"usertrust-verify@1.0.0 dist sha512-QUJD none",
-		]) {
-			setRegistry(["usertrust-verify@1.0.0 yes", dist]);
-			const r = run(["publish", out, "HEAD"], { REPUBLISH: "true" });
-			expect(r.status, dist).not.toBe(0);
-			expect(r.err).toContain("usertrust-verify@1.0.0");
-			expect(log()).toEqual([]);
-		}
+		);
+	});
+
+	it("a republish refuses when npm's digest for a version it holds cannot be read: a sha512 that is not a digest", () => {
+		unreadableDigest("usertrust-verify@1.0.0 dist sha512-QUJD none");
 	});
 
 	it("an unreadable registry stops it before publishing anything, never reads as 'not published'", () => {
@@ -1856,25 +1905,43 @@ describe("release.sh publish: a release candidate is next, never latest", {
 		expect(r.err).toContain('has a top-level "tag", which npm would publish under');
 	});
 
-	it("the GitHub Release: a candidate is a prerelease and never Latest; the major after it takes both", () => {
+	// The world the next four rows start from: v1.0.0, then two candidates of 2.0.0, all on origin and
+	// all six packages on npm at them. The four were one row of ~30 `release.sh` runs, ~8 s idle of the
+	// 30 s limit (over it in a loaded CI run); each is a scenario of its own now.
+	const candidatesOnNpm = (): void => {
 		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
 		releaseCommit(RC);
 		releaseCommit("2.0.0-rc.2");
 		git("push", "-q", "origin", "master", "--tags");
 		setRegistry(DIRS.map((d) => `${NAMES[d]} versions 1.0.0,${RC},2.0.0-rc.2`));
+	};
+
+	it("the GitHub Release: a candidate is a prerelease and never Latest", () => {
+		candidatesOnNpm();
 		for (const v of [RC, "2.0.0-rc.2", "2.0.0-rc.3"]) {
 			expect(run(["latest-flag", v]).out.trim(), v).toBe("false");
 			expect(run(["prerelease-flag", v]).out.trim(), v).toBe("true");
 		}
-		// The release that finishes them: the candidates do not hold Latest or latest from it.
+	});
+
+	it("the GitHub Release: the major after the candidates takes Latest, and the candidates do not hold it from it", () => {
+		candidatesOnNpm();
 		releaseCommit("2.0.0");
 		expect(run(["latest-flag", "2.0.0"]).out.trim()).toBe("true");
 		expect(run(["prerelease-flag", "2.0.0"]).out.trim()).toBe("false");
 		expect(run(["dist-tag", "2.0.0"]).out.trim()).toBe("latest");
+	});
+
+	it("the major after the candidates publishes under latest", () => {
+		candidatesOnNpm();
+		releaseCommit("2.0.0");
 		const out = packAll();
 		const r = run(["publish", out, "HEAD", "--dry-run"]);
 		expect(r.status, r.err).toBe(0);
 		expect(log()).toEqual(published("2.0.0", DIRS, true, "latest"));
+	});
+
+	it("prerelease-flag refuses a version that is neither a release nor a candidate, and prints nothing", () => {
 		for (const bad of ["", "v2.0.0", "2.0.0-beta.1", "2.0.0-rc.0", "2.0"]) {
 			const f = run(["prerelease-flag", bad]);
 			expect(f.status, bad).not.toBe(0);
