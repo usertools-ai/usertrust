@@ -1376,7 +1376,7 @@ sequence such as `2.5` counted on from (`3.5`).
 
 **Readers and verifiers never write to the vault.** `packages/verify/src`,
 `packages/core/src/audit/read.ts`, `packages/core/src/audit/effective-budget.ts`, `packages/core/src/audit/dead-letters.ts`, and
-`packages/core/src/audit/verify.ts` contain zero filesystem write calls. Keep it that way — a verifier that mutates its subject is not a verifier.
+`packages/core/src/audit/verify.ts` contain zero filesystem write calls. Keep it that way — a verifier that mutates its subject is not a verifier. `usertrust verify` leaves a "last passed" note, but NOT in the vault: `audit/verify-pass.ts` writes it under the verifying user's own `~/.usertrust/verify/<id>/pass.json` (the last pass this user's verify recorded for this vault path; `<id>` hashes the vault's real path and its first event's hash), owner-only, never through a link, replacing only a record, never overlapping the vault. It is per user and per machine, and a note, not a signature. Nothing under the vault is ever written by a verify.
 
 **A vault reader's budget is the one the governor ENFORCES.** `createGovernor` and `trust()` resolve the budget from
 `opts.budget`, `opts.configPath`, the vault's `usertrust.config.json` or the default, then record the result in

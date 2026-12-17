@@ -619,7 +619,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 
 	const verifiedAt = new Date().toISOString();
 
-	// A pass is recorded in the vault (audit/verify-pass.ts) only when the verdict is one that exits 0, over a
+	// A pass is recorded in the user's own state directory, never in the vault (audit/verify-pass.ts), only when the verdict is one that exits 0, over a
 	// whole walk. A failed write is one line on stderr and changes neither the verdict nor the exit code.
 	const recordPass = (
 		passed: boolean,
@@ -631,7 +631,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 		});
 		if (!outcome.recorded && outcome.reason === "write-failed") {
 			process.stderr.write(
-				`${scrubForTerminal(`usertrust: could not record the pass in the vault: ${outcome.message}`)}\n`,
+				`${scrubForTerminal(`usertrust: could not record the pass: ${outcome.message}`)}\n`,
 			);
 		}
 		return outcome.recorded;
@@ -708,7 +708,8 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 			console.log(pc.yellow(`WARNING: ${w}`));
 		}
 		console.log(pc.dim(`Verified at: ${verifiedAt}`));
-		if (passRecorded) console.log(pc.dim("Pass recorded in the vault."));
+		if (passRecorded)
+			console.log(pc.dim("Pass recorded under ~/.usertrust/verify (outside the vault)."));
 		if (exitCode !== 0) process.exitCode = exitCode;
 		return;
 	}
@@ -772,5 +773,6 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 	}
 
 	console.log(pc.dim(`Verified at: ${verifiedAt}`));
-	if (passRecorded) console.log(pc.dim("Pass recorded in the vault."));
+	if (passRecorded)
+		console.log(pc.dim("Pass recorded under ~/.usertrust/verify (outside the vault)."));
 }

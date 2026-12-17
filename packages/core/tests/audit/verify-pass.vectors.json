@@ -1,5 +1,5 @@
 {
-	"_about": "Golden vectors for the pass record (audit/verify-pass.ts). `text` is the file's contents; `chain` is the vault read now (valid, stored hashes in chain order); `parses` is whether a strict reader accepts the text as a record; `holds` is whether the record then still describes that chain. Every reader of the format is tested against this one file.",
+	"_about": "Golden vectors for the pass record (audit/verify-pass.ts). `vectors`: `text` is the file's contents; `chain` is the vault read now (valid, stored hashes in chain order); `parses` is whether a strict reader accepts the text as a record; `holds` is whether the record then still describes that chain. `ids`: the record's directory name under ~/.usertrust/verify, the first 32 hex of SHA-256 over the UTF-8 of `vaultPath` (the real path of the vault directory verify reads), a newline, and `firstEventHash` (event 1 in chain order), no trailing newline. Every reader of the format is tested against this one file.",
 	"vectors": [
 		{
 			"name": "a record the writer wrote, chain exactly as verified",
@@ -486,6 +486,32 @@
 			},
 			"parses": false,
 			"holds": false
+		}
+	],
+	"ids": [
+		{
+			"name": "one vault, first event a",
+			"vaultPath": "/home/u/project/.usertrust",
+			"firstEventHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"id": "02555e8cb6845b69c2342556dd74c507"
+		},
+		{
+			"name": "same path, another first event: another id",
+			"vaultPath": "/home/u/project/.usertrust",
+			"firstEventHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"id": "8c24c8e8ef78f5d839880cd079042254"
+		},
+		{
+			"name": "same first event, another path (a moved or copied vault): another id",
+			"vaultPath": "/home/u/other/.usertrust",
+			"firstEventHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"id": "2e108ed616c833091ee574478f7214c1"
+		},
+		{
+			"name": "a non-ASCII path is hashed as UTF-8",
+			"vaultPath": "/srv/vault é/.usertrust",
+			"firstEventHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"id": "4ea4821da6247ee6d6642c23d38ca9a1"
 		}
 	]
 }
