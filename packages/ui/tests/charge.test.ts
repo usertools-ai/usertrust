@@ -148,6 +148,39 @@ describe("chargeOf", () => {
 			);
 			expect(rows[0]?.chargeFormula).toBe("exact-ceil-1");
 		});
+
+		it("a formula that is not a string is never coerced: it reads as an unknown name and breaks nothing", () => {
+			const rowsFor = (chargeFormula: unknown) =>
+				toLedgerRows(
+					[
+						{
+							id: "e1",
+							timestamp: "2026-12-01T00:00:00.000Z",
+							previousHash: "0".repeat(64),
+							kind: "llm_call",
+							actor: "local",
+							data: { cost: 3, settled: true, chargeFormula, ...residue },
+							hash: "a".repeat(64),
+							sequence: 1,
+						} as PersistedAuditEvent,
+					],
+					{ valid: true, breakIndex: null },
+					undefined,
+					0,
+				);
+			// `String(["exact-ceil-1"])` is "exact-ceil-1": an array must not read as the exact formula. `String({toString: 1})` throws.
+			for (const value of [["exact-ceil-1"], { toString: "invalid" }, 7, true, null]) {
+				const row = rowsFor(value)[0];
+				expect(row?.chargeFormula, JSON.stringify(value)).toBe("(not a string)");
+				expect(
+					chargeOf({
+						...residue,
+						costUt: 3,
+						...(row?.chargeFormula === undefined ? {} : { chargeFormula: row.chargeFormula }),
+					}).computedUt,
+				).toBeNull();
+			}
+		});
 	});
 
 	it("sums the terms in the order input, output, cache read, cache write", () => {

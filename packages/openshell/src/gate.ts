@@ -16,6 +16,7 @@
 import {
 	costFromRates,
 	getModelRates,
+	isExactRate,
 	isModelPriced,
 	type ModelRates,
 	requestDeclares1hCache,
@@ -624,11 +625,13 @@ function maxOutput(route: MeteredRoute, body: Json): number | null {
 	return limits.length === 0 ? null : Math.max(...limits);
 }
 
-const isRate = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
+// `isExactRate`: finite, not negative, and at most six decimal places. A rate finer than that cannot be added up exactly and
+// `costFromRates` throws on it, so it must be refused HERE (the model is unpriced) and never reach a hold or a settle.
+const isRate = (v: unknown): boolean => typeof v === "number" && isExactRate(v);
 
 /**
  * An operator's own rate for this model, if it has one, must be a price: every rate a finite,
- * non-negative number (the cache rates may be absent). A negative, NaN or infinite rate would
+ * non-negative number of at most six decimal places (the cache rates may be absent). A negative, NaN or infinite rate would
  * hold a negative, NaN or infinite amount, so the model is UNPRICED — and a broken override of a
  * table model is never quietly replaced by the table's rate.
  */

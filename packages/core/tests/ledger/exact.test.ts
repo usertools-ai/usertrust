@@ -30,6 +30,7 @@ import {
 } from "../../src/ledger/exact.js";
 import {
 	costFromRates,
+	costFromRatesUnfloored,
 	effectiveCacheWrite1hRate,
 	effectiveCacheWriteRate,
 	estimateCost,
@@ -329,6 +330,75 @@ describe("what a rate and a count are", () => {
 		const huge = chargeExact([{ count: 2 ** 53, ratePer1k: 1_000_000 }]);
 		expect(Number.isFinite(huge)).toBe(true);
 		expect(huge).toBeGreaterThan(2 ** 53);
+	});
+});
+
+describe("a count taken off a count, and a sum converted to a flow figure", () => {
+	it("the 5-minute share is the writes less the 1-hour share, exactly: a 1-hour share of 0.3 does not raise a write at equal rates", () => {
+		const rates = { inputPer1k: 1, outputPer1k: 1, cacheWritePer1k: 1, cacheWrite1hPer1k: 1 };
+		// 1000 - 0.3 is the double 999.7, whose value plus 0.3 is just above 1000: as a float subtraction this charged 2.
+		expect(costFromRates(rates, 0, 0, 0, 1000, 0.3)).toBe(1);
+		expect(costFromRates(rates, 0, 0, 0, 1000, 0)).toBe(1);
+		expect(costFromRates(rates, 0, 0, 0, 1000, 300)).toBe(1);
+		expect(
+			chargeExact([
+				{ count: 1000, less: 0.3, ratePer1k: 1 },
+				{ count: 0.3, ratePer1k: 1 },
+			]),
+		).toBe(1);
+	});
+
+	it("`less` takes the exact value off: (a - b) + b prices as a, and a difference not above zero prices nothing", () => {
+		let state = 0x1e55n;
+		const next = () => {
+			state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+			return Number(state >> 11n) / 2 ** 53;
+		};
+		for (let i = 0; i < 20_000; i++) {
+			const a = Math.floor(next() * 5000) + next();
+			const b = next() * a;
+			const split = exactSum([
+				{ count: a, less: b, ratePer1k: 3 },
+				{ count: b, ratePer1k: 3 },
+			]);
+			const whole = exactSum([{ count: a, ratePer1k: 3 }]);
+			// Equal as fractions: cross-multiplied.
+			expect(split.numerator * whole.denominator, `${a} less ${b}`).toBe(
+				whole.numerator * split.denominator,
+			);
+		}
+		expect(exactSum([{ count: 5, less: 5, ratePer1k: 1 }]).numerator).toBe(0n);
+		expect(exactSum([{ count: 5, less: 9, ratePer1k: 1 }]).numerator).toBe(0n);
+	});
+
+	it("exactSumAsNumber is the double nearest the exact value, so a flow exactly at a threshold equals it", () => {
+		// 100 tokens at 1 per 1,000 is 0.1, not 0.09999999999999998; at 60 a minute it is 6.
+		expect(costFromRatesUnfloored({ inputPer1k: 1, outputPer1k: 1 }, 100, 0)).toBe(0.1);
+		expect(costFromRatesUnfloored({ inputPer1k: 1, outputPer1k: 1 }, 100, 0) * 60).toBe(6);
+		expect(costFromRatesUnfloored({ inputPer1k: 1, outputPer1k: 1 }, 1000, 0)).toBe(1);
+		let state = 0xf10n;
+		const next = () => {
+			state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+			return Number(state >> 11n) / 2 ** 53;
+		};
+		for (let i = 0; i < 100_000; i++) {
+			const count = Math.floor(next() * 1e8);
+			const rate = Math.round(next() * 5e6) / 1e3;
+			const sum = exactSum([{ count, ratePer1k: rate }]);
+			// The decimal text of numerator / 10^9 is exact; Number() of a decimal string rounds to nearest.
+			const digits = sum.numerator.toString().padStart(10, "0");
+			const text = `${digits.slice(0, -9)}.${digits.slice(-9)}`;
+			expect(exactSumAsNumber(sum), `${count} x ${rate}`).toBe(Number(text));
+		}
+		expect(exactSumAsNumber({ numerator: 0n, denominator: 1000n })).toBe(0);
+	});
+
+	it("exact.ts opens with the licence and copyright lines, like every other file under src", () => {
+		const head = readFileSync(join(HERE, "..", "..", "src", "ledger", "exact.ts"), "utf-8").split(
+			"\n",
+		);
+		expect(head[0]).toBe("// SPDX-License-Identifier: Apache-2.0");
+		expect(head[1]).toBe("// Copyright 2026 Usertools, Inc.");
 	});
 });
 

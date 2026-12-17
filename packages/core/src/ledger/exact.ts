@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Usertools, Inc.
+
 /**
  * Exact whole-number charge arithmetic: the ONE place a charge is added up and rounded.
  *
@@ -44,6 +47,12 @@ export const LEGACY_CHARGE_FORMULA = "float-ceil-0" as const;
 /** One metered quantity and the per-1,000-token rate it is priced at. */
 export interface ChargeTerm {
 	readonly count: number;
+	/**
+	 * A count taken off `count` EXACTLY before it is priced (the 5-minute cache write is the writes less the 1-hour share).
+	 * The subtraction is done on the exact values the two numbers hold, never on doubles, so `(a - b) + b` prices as `a`
+	 * even when `b` is not whole. A term whose difference is not above zero prices nothing.
+	 */
+	readonly less?: number;
 	readonly ratePer1k: number;
 }
 
@@ -118,6 +127,19 @@ function countParts(count: number): { mantissa: bigint; shift: number } {
 	return { mantissa: biased === 0 ? fraction : fraction | (1n << 52n), shift: 1075 - exponent };
 }
 
+/** A term's count, `count - less`, as `mantissa / 2^shift`, exactly. The mantissa is not above zero for a term that prices nothing. */
+function termCount(term: ChargeTerm): { mantissa: bigint; shift: number } {
+	const whole = countParts(term.count);
+	if (term.less === undefined) return whole;
+	const off = countParts(term.less);
+	const shift = Math.max(whole.shift, off.shift);
+	return {
+		mantissa:
+			(whole.mantissa << BigInt(shift - whole.shift)) - (off.mantissa << BigInt(shift - off.shift)),
+		shift,
+	};
+}
+
 /**
  * The exact sum of `count x ratePer1k / 1000` over the terms, unrounded. The order of the terms does not matter: integer
  * addition is associative. A term with no tokens contributes exactly zero and its rate is not read.
@@ -126,8 +148,8 @@ export function exactSum(terms: readonly ChargeTerm[]): ExactSum {
 	const parts: { numerator: bigint; shift: number }[] = [];
 	let finest = 0;
 	for (const term of terms) {
-		const { mantissa, shift } = countParts(term.count);
-		if (mantissa === 0n) continue;
+		const { mantissa, shift } = termCount(term);
+		if (mantissa <= 0n) continue;
 		parts.push({ numerator: mantissa * rateUnits(term.ratePer1k), shift });
 		if (shift > finest) finest = shift;
 	}
@@ -158,13 +180,21 @@ export function chargeExact(terms: readonly ChargeTerm[]): number {
 	return ceilCharge(exactSum(terms));
 }
 
+/** The number of bits in a positive bigint. */
+const bitLength = (n: bigint): number => n.toString(2).length;
+
 /**
- * An exact sum as one number, converted ONCE and never through a ceiling or a floor. For a figure that is a flow
- * measurement (spend velocity), where a true 0.03 must stay 0.03 and not become 1.
+ * An exact sum as one number, rounded ONCE to the nearest double and never through a ceiling or a floor. For a figure that
+ * is a flow measurement (spend velocity), where a true 0.03 must stay 0.03 and not become 1, and where a flow exactly at a
+ * threshold must compare equal to it.
  */
 export function exactSumAsNumber(sum: ExactSum): number {
-	const whole = sum.numerator / sum.denominator;
-	const rest = sum.numerator % sum.denominator;
-	// The fraction to 53 bits, by integer division: the denominator can be too large for a double when a count is tiny.
-	return Number(whole) + Number((rest << 53n) / sum.denominator) / 2 ** 53;
+	if (sum.numerator <= 0n) return 0;
+	// Scale until the quotient has at least 64 bits, then keep one sticky bit for a non-zero remainder: Number() of a
+	// bigint rounds to nearest, so the result is the double nearest the exact value, not a truncation of it.
+	const k = Math.max(0, 64 + bitLength(sum.denominator) - bitLength(sum.numerator));
+	const scaled = sum.numerator << BigInt(k);
+	let quotient = scaled / sum.denominator;
+	if (scaled % sum.denominator !== 0n) quotient |= 1n;
+	return Number(quotient) * 2 ** -Math.min(k, 1000) * 2 ** -Math.max(0, k - 1000);
 }

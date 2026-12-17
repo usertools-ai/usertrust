@@ -299,8 +299,13 @@ export function toLedgerRows(
 			row.pricingTableVersion = pricingTableVersion;
 		}
 		// Present when the record names one, whatever it says: `chargeOf` decides what a name it does not know means.
+		// A value that is not a string is kept as a name no formula has, so `chargeOf` reads it as unknown: it is never
+		// coerced (`String(["exact-ceil-1"])` would read as the exact formula, and `String({toString: 1})` throws).
 		if (e.data.chargeFormula !== undefined)
-			row.chargeFormula = String(e.data.chargeFormula).slice(0, 40);
+			row.chargeFormula =
+				typeof e.data.chargeFormula === "string"
+					? e.data.chargeFormula.slice(0, 40)
+					: "(not a string)";
 		return row;
 	});
 }

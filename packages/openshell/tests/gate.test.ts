@@ -451,7 +451,17 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 				{ model, max_tokens: 5, messages: [] },
 				{ ...DEFAULT_GATE_CONFIG, customRates: { [model]: rates as never } },
 			);
-		const bad = [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "1", null];
+		// 0.0000015 and 6.0000001 have seven decimal places: the ledger cannot add them up exactly, so the model is unpriced.
+		const bad = [
+			-1,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+			"1",
+			null,
+			0.0000015,
+			6.0000001,
+		];
 		for (const field of [
 			"inputPer1k",
 			"outputPer1k",
@@ -473,6 +483,49 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 		expect(call("op-model", { inputPer1k: 0, outputPer1k: 0 }).decision).toBe("allow");
 		expect(
 			call("op-model", { inputPer1k: 1, outputPer1k: 2, cacheReadPer1k: undefined }).decision,
+		).toBe("allow");
+	});
+
+	it("a rate of more than six decimal places is refused AT AUTHORIZE: no throw, no hold, so no provider call and no settle", () => {
+		// The ledger cannot add such a rate up exactly and `costFromRates` throws on it. A gate that let it through would
+		// throw at authorize, or, for a 1-hour rate on a request that did not declare the 1-hour cache, only at settle,
+		// AFTER the provider call. Refusing it here keeps every such rate off the hold and the settle.
+		for (const field of [
+			"inputPer1k",
+			"outputPer1k",
+			"cacheReadPer1k",
+			"cacheWritePer1k",
+			"cacheWrite1hPer1k",
+		]) {
+			for (const route of [
+				{ host: ANTHROPIC, path: "/v1/messages", model: "op-claude" },
+				{ host: OPENAI, path: "/v1/chat/completions", model: "op-gpt" },
+			]) {
+				const rates = { inputPer1k: 1, outputPer1k: 2, [field]: 6.0000001 };
+				let result: GateResult | undefined;
+				expect(() => {
+					result = gate(
+						route.host,
+						route.path,
+						{ model: route.model, max_tokens: 5, messages: [{ role: "user", content: "hi" }] },
+						{ ...DEFAULT_GATE_CONFIG, customRates: { [route.model]: rates as never } },
+					);
+				}, `${route.host} ${field}`).not.toThrow();
+				expect(result && denied(result), `${route.host} ${field}`).toBe("model_unpriced");
+				expect(result && "hold" in result, `${route.host} ${field} holds nothing`).toBe(false);
+			}
+		}
+		// Control: six places prices and allows.
+		expect(
+			gate(
+				OPENAI,
+				"/v1/chat/completions",
+				{ model: "op-gpt", max_tokens: 5, messages: [] },
+				{
+					...DEFAULT_GATE_CONFIG,
+					customRates: { "op-gpt": { inputPer1k: 6.000001, outputPer1k: 2 } },
+				},
+			).decision,
 		).toBe("allow");
 	});
 });

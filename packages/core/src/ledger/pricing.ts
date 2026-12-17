@@ -1153,7 +1153,8 @@ function tieredCostSum(
 	);
 
 	// The 1-hour tokens are a SUBSET of cacheWriteTok (clamped to it), so the 5-minute
-	// term is the remainder and nothing is counted twice.
+	// term is the remainder and nothing is counted twice. The remainder is taken inside
+	// the exact sum (`less`), never as a float subtraction beforehand.
 	const write1hTok = clampWrite1h(cacheWrite1hTokens, cacheWriteTok);
 
 	// THE ARITHMETIC IS EXACT AND ITS ORDER DOES NOT MATTER. `exactSum` adds
@@ -1172,7 +1173,8 @@ function tieredCostSum(
 			ratePer1k: effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k),
 		},
 		{
-			count: cacheWriteTok - write1hTok,
+			count: cacheWriteTok,
+			less: write1hTok,
 			ratePer1k: effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k),
 		},
 		{ count: write1hTok, ratePer1k: effectiveCacheWrite1hRate(rates) },

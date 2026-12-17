@@ -158,8 +158,9 @@ export {
 	TrustTBClient,
 	XFER_SPEND,
 } from "./ledger/client.js";
-export type { LongPromptTier, ModelRates, RateResolution } from "./ledger/pricing.js";
 // Pricing
+export { isExactRate } from "./ledger/exact.js";
+export type { LongPromptTier, ModelRates, RateResolution } from "./ledger/pricing.js";
 export {
 	costFromRates,
 	estimateCost,
