@@ -14,10 +14,16 @@
  * usertoken (a charge of 580 where the terms add up to exactly 579). Every error seen in real records ran against the
  * payer. The float total can also land a hair BELOW a whole number, and there the exact charge is one usertoken higher
  * than the float one was: when the true sum is a whole number plus a fraction smaller than the float total can hold, the
- * float fold dropped the fraction and this one keeps it (a count of 5e-324 tokens, or a custom six-decimal rate on a sum
- * of about nine million usertokens or more). With the rates in the price table (at most two decimals) and any count
- * under the plausibility ceiling that cannot happen. The float rule survives as the named formula `float-ceil-0`, kept
- * only so a receipt written before this one still verifies; every charge now is `exact-ceil-1`.
+ * float fold dropped the fraction and this one keeps it. Cases found, not limits: a count of 5e-324 tokens; whole counts
+ * with a custom six-decimal rate on a sum of about 6.4 million usertokens (and one of about nine million, pinned in
+ * the tests); whole counts with a custom five-decimal rate on a sum of about 69 million. With the rates in the price
+ * table (at most two decimals) and whole counts of at most 100,000,000 tokens in any one tier (the plausibility ceiling,
+ * `MAX_PLAUSIBLE_TOKENS_PER_TIER` in `usage.ts`) that cannot happen: a rise needs the float fold to lose one whole step of
+ * the sum, which it cannot do until the sum is far above the largest one those counts reach at those rates (the test of
+ * the bound in `exact.test.ts` derives that line from each row's own rates and checks every row). The claim stops there:
+ * `costFromRates` itself has no ceiling, a fractional count is outside it, and a custom rate is not covered. The float
+ * rule survives as the named formula `float-ceil-0`, kept only so a receipt written before this one still verifies;
+ * every charge now is `exact-ceil-1`.
  *
  * What a rate is: a decimal with at most {@link RATE_PLACES} places, read from its shortest round-trip text (the text
  * `String(rate)` gives, which Python `repr` and Go `strconv.FormatFloat(x, 'g', -1, 64)` reproduce). A value that is only
@@ -25,7 +31,10 @@
  * representable doubles of the double nearest a six-place decimal (0.7000000000000001, which `0.07 * 10` gives, is read as
  * 0.7). A rate genuinely finer than that (0.1234567, 1e-7), a negative rate and a non-finite rate cannot be priced
  * exactly and throw {@link InexactRateError}; the config schema refuses them at load, so this is a backstop and not a
- * user-facing path. A rate that prices no tokens is never read, so a tier a call did not use cannot refuse the call.
+ * user-facing path. A rate that prices no tokens is never checked, so a tier with no tokens of its own does not refuse
+ * the call. A cache tier with no rate of its own is priced from the row's other rates (cache read and the 5-minute write
+ * from the input rate; a 1-hour write from the larger of the 5-minute write rate and twice the input rate), so a call
+ * whose only tokens are in such a tier can still be refused for the rate it is priced from.
  *
  * What a count is: the exact value the number holds. A count that is not finite and above zero is zero (the same clamp
  * every caller applies). A fractional count (a request's `max_tokens: 100.5`, an estimate passed to `estimateCost`) is

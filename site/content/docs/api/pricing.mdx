@@ -371,6 +371,10 @@ rounded up. When the true total was a whole number the float total could land a 
 charge one whole extra usertoken (580 where the terms add to exactly 579). The verifier still
 accepts every such receipt as it was written, and never re-prices it.
 
+With the built-in price table and whole counts of at most 100,000,000 tokens in any one tier, the exact
+charge is never above what the earlier float arithmetic gave for the same counts; a custom rate with five
+or six decimal places can give a charge one usertoken higher, outside that.
+
 Rates finer than six decimal places per 1,000 tokens are refused: a `customRates` or `local` rate
 like that fails when the config loads, and `costFromRates()` and `estimateCost()` throw
 `InexactRateError` for it. A value that is only binary floating-point noise away from a six-place
