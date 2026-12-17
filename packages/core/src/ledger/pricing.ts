@@ -800,16 +800,20 @@ const RATE_FIELDS = [
 	"cacheWrite1hPer1k",
 ] as const;
 
-/** A row whose rate fields are plain own data: an object literal or a null-prototype object with no accessor on a rate. */
-function isPlainDataRow(rates: object): boolean {
-	const proto = Object.getPrototypeOf(rates);
+/** An object whose named fields are plain own data: an object literal or a null-prototype object with no accessor on them. */
+function isPlainData(obj: object, keys: readonly string[]): boolean {
+	const proto = Object.getPrototypeOf(obj);
 	if (proto !== Object.prototype && proto !== null) return false;
-	for (const k of [...RATE_FIELDS, "longPrompt"]) {
-		const d = Object.getOwnPropertyDescriptor(rates, k);
+	for (const k of keys) {
+		const d = Object.getOwnPropertyDescriptor(obj, k);
 		if (d !== undefined && (d.get !== undefined || d.set !== undefined)) return false;
 	}
 	return true;
 }
+
+/** A row whose rate fields and tier are plain own data. */
+const isPlainDataRow = (rates: object): boolean =>
+	isPlainData(rates, [...RATE_FIELDS, "longPrompt"]);
 
 /**
  * A row with each rate field read as it is priced ({@link pricedOr}). The row itself when no field changes, so an untiered,
@@ -817,11 +821,13 @@ function isPlainDataRow(rates: object): boolean {
  * the row answers from a getter or its prototype (a class row) is kept, never dropped by a spread (a dropped cache-write
  * rate would fall back to the input rate, a silent discount). A tier is copied the same way.
  */
-function pricedRow(rates: ModelRates): ModelRates {
+function pricedRow(rates: ModelRates, flat = false): ModelRates {
 	const copy: Record<string, number> = {};
 	// A row that is not plain data (a class instance, an accessor) is always copied: each field is read ONCE here and the
 	// copy is what is priced, so a getter that answers differently on a second read cannot be priced at another value.
-	let changed = !isPlainDataRow(rates);
+	// FLAT (an operator's row): `longPrompt` is never read, so no getter can bring a tier back. The row is kept as it is only
+	// when it is plain data with no `longPrompt` key at all (nothing can answer a tier later); any other row is copied.
+	let changed = !isPlainDataRow(rates) || (flat && "longPrompt" in rates);
 	for (const k of RATE_FIELDS) {
 		const v = rates[k];
 		if (typeof v !== "number") continue;
@@ -829,13 +835,17 @@ function pricedRow(rates: ModelRates): ModelRates {
 		copy[k] = clean;
 		if (clean !== v) changed = true;
 	}
-	const tier = rates.longPrompt;
+	const tier = flat ? undefined : rates.longPrompt;
 	let cleanTier: LongPromptTier | undefined;
 	if (tier !== undefined) {
+		// The tier's two fields are read once. A tier that is not plain data (a getter on `rates` or `thresholdTokens`, a class
+		// instance) is always rebuilt from those reads, even when its rates come back clean: what is kept is what was read here,
+		// never the tier object, which would answer again at the next read.
 		const tierRates = tier.rates as ModelRates;
+		const thresholdTokens = tier.thresholdTokens;
 		const pricedTier = pricedRow(tierRates);
-		if (pricedTier !== tierRates) {
-			cleanTier = { thresholdTokens: tier.thresholdTokens, rates: pricedTier };
+		if (pricedTier !== tierRates || !isPlainData(tier, ["thresholdTokens", "rates"])) {
+			cleanTier = { thresholdTokens, rates: pricedTier };
 			changed = true;
 		}
 	}
@@ -1173,10 +1183,12 @@ function withoutTier(rates: ModelRates): ModelRates {
  * table row (`{ ...getModelRates("claude-haiku-5-5"), inputPer1k: 100 }`) would otherwise
  * keep the table's `longPrompt`, which nothing validates and which need not be dearer than
  * the operator's own rates: a hold sized at that tier could then be BELOW the settle.
- * Returned as-is when it has no tier, so an untiered row keeps its identity.
+ * A plain copy built from one read of each rate field, and `longPrompt` is never read: a row that answers `undefined` on its
+ * first read of `longPrompt` and a tier on a later one cannot bring a tier back onto a row that must price flat. A plain row
+ * with no `longPrompt` key keeps its identity.
  */
 function flatRow(rates: ModelRates): ModelRates {
-	return pricedRow(rates.longPrompt === undefined ? rates : withoutTier(rates));
+	return pricedRow(rates, true);
 }
 
 /**

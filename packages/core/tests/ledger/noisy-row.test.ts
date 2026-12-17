@@ -177,6 +177,57 @@ describe("a noisy rate given directly is published as the rate it is charged at"
 		expect(priced.longPrompt?.rates.cacheWritePer1k).toBe(10);
 	});
 
+	it("a tier that is a getter on its rates is read once, even when the rates it answers are already clean", () => {
+		let reads = 0;
+		const row = {
+			inputPer1k: 1,
+			outputPer1k: 1,
+			longPrompt: {
+				thresholdTokens: 1000,
+				// answers input 10 the first time and 2 after: a second read would price the tier at 2
+				get rates() {
+					reads += 1;
+					return { inputPer1k: reads === 1 ? 10 : 2, outputPer1k: 1 };
+				},
+			},
+		};
+		const priced = snapshotRates(row);
+		expect(reads).toBe(1);
+		expect(priced.longPrompt?.rates.inputPer1k).toBe(10);
+		expect(priced.longPrompt?.thresholdTokens).toBe(1000);
+		// 2,000 input tokens are past the tier: 2 x 10 per 1,000, not 2 x 2
+		expect(costFromRates(priced, 2000, 0)).toBe(20);
+		expect(reads).toBe(1);
+	});
+
+	it("an operator row prices FLAT whatever its longPrompt answers: a getter that gives a tier on a later read changes nothing", () => {
+		let reads = 0;
+		const row = {
+			inputPer1k: 0.7,
+			outputPer1k: 3,
+			// undefined on the first read, then a zero-rate tier that would charge nothing past 1 token
+			get longPrompt() {
+				reads += 1;
+				return reads === 1
+					? undefined
+					: { thresholdTokens: 1, rates: { inputPer1k: 0, outputPer1k: 0 } };
+			},
+		};
+		const priced = getModelRates("m", { m: row });
+		expect(Object.hasOwn(priced, "longPrompt")).toBe(false);
+		expect(reads).toBe(0);
+		// 10,000 input tokens at 0.7 per 1,000 is 7, never the tier's 1
+		expect(costFromRates(priced, 10_000, 0)).toBe(7);
+		expect(costFromRates(priced, 10_000, 0)).toBe(7);
+		// a data longPrompt on an operator row is dropped the same way
+		const tiered = {
+			inputPer1k: 0.7,
+			outputPer1k: 3,
+			longPrompt: { thresholdTokens: 1, rates: { inputPer1k: 0, outputPer1k: 0 } },
+		};
+		expect(costFromRates(getModelRates("m", { m: tiered }), 10_000, 0)).toBe(7);
+	});
+
 	it("a clean row is returned as it is, and a rate that cannot be priced is left for the charge to refuse", () => {
 		const clean = { inputPer1k: 0.7, outputPer1k: 3 };
 		expect(getModelRates("my-model", { "my-model": clean })).toBe(clean);
