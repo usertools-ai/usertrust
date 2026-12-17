@@ -1084,7 +1084,6 @@ function distOf(version: string, d: string, bytes?: Buffer): string {
 	return `${NAMES[d]}@${version} dist sha512-${sha512} ${sha1}`;
 }
 
-/** The environment release.sh runs in under the fake npm and gh. */
 /**
  * What release.sh and its helpers may inherit from the machine that runs the test: where to find
  * programs and a home and temp directory, and the locale. Nothing else. A runner exports a hundred
@@ -1097,6 +1096,7 @@ function distOf(version: string, d: string, bytes?: Buffer): string {
  */
 const INHERITED = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "SHELL"] as const;
 
+/** The environment release.sh runs in under the fake npm and gh. */
 function releaseEnv(env: Record<string, string> = {}): NodeJS.ProcessEnv {
 	const inherited: NodeJS.ProcessEnv = {};
 	for (const name of INHERITED) {
