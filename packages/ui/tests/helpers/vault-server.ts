@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { PersistedAuditEvent } from "usertrust";
 import { canonicalize } from "usertrust-verify";
 import { afterEach, beforeEach } from "vitest";
-import { createAuditWriter } from "../../../core/src/audit/chain.js";
+import { createAuditWriter, writeAnchorAtomically } from "../../../core/src/audit/chain.js";
 import { createUiServer, type UiServer } from "../../src/server/server.js";
 
 export const GENESIS = "0".repeat(64);
@@ -73,6 +73,8 @@ export interface VaultServer {
 	 * The same kind of records as `seed`, written as one file. The writer fsyncs the log and its anchor on every append,
 	 * which costs about 15 ms each on an idle disk and several times that on a busy one, so a vault of tens of events
 	 * made with `seed` can take seconds. Use this unless the test is about the writer or about an append to a live vault.
+	 * It leaves the anchor (`events.jsonl.meta`) the writer would have left after the last event, so the vault is the one
+	 * a writer's next append finds: that append then grows the log and does not create a first anchor.
 	 */
 	seedLog(count: number, spec?: (i: number) => Spec): void;
 	writeEvents(events: readonly PersistedAuditEvent[]): void;
@@ -132,12 +134,15 @@ export function useVaultServer(): VaultServer {
 				{ length: count },
 				(_, i) => spec?.(i) ?? { kind: "llm_call", data: { cost: 1 } },
 			);
-			writeFileSync(
-				logPath,
-				`${chain(specs)
-					.map((e) => JSON.stringify(e))
-					.join("\n")}\n`,
-			);
+			const events = chain(specs);
+			writeFileSync(logPath, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+			const last = events[events.length - 1];
+			// The writer's own anchor write, with the content it gives it: the last event's hash and sequence.
+			if (last !== undefined)
+				writeAnchorAtomically(
+					`${logPath}.meta`,
+					JSON.stringify({ lastHash: last.hash, sequence: last.sequence }),
+				);
 		},
 		writeEvents(events) {
 			writeFileSync(logPath, `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
