@@ -225,9 +225,9 @@ export interface VaultFacts {
 	/**
 	 * Whether the newest checkpoint names more events than this server has read. It is not a contradiction. No
 	 * checkpoint is counted while it holds, and it clears only when the events read reach that checkpoint. It is seen
-	 * for a moment after a checkpoint is written, because the server's view of the log trails the log; one that stays
-	 * means the log holds fewer events than the checkpoints name, and `usertrust verify` tells which. The route never
-	 * reads the log to settle it; the watcher's own reload does, and the next ask shows the result.
+	 * after a checkpoint is written, because the server's view of the log trails the log; if it stays, `usertrust
+	 * verify` tells why. The route never reads the log to settle it; the watcher's own reload does, and the next ask
+	 * shows the result.
 	 */
 	mirrorAhead: boolean;
 }
