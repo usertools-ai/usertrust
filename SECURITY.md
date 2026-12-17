@@ -10,7 +10,7 @@ software and the safety of our users.
 | ------- | ------------------ |
 | 4.1.x   | Yes                |
 | < 4.1   | No                 |
-| usertrust (Claude Code plugin) 3.0.x | Yes |
+| usertools (Claude Code plugin) 3.0.x | Yes |
 
 ## Reporting a Vulnerability
 
