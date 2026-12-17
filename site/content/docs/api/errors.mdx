@@ -3,7 +3,7 @@ title: Errors
 description: Twelve domain error classes with structured hints and documentation URLs.
 ---
 
-usertrust defines twelve domain-specific error classes. All extend `Error` and include structured `hint` and `docsUrl` properties for actionable diagnostics. A thirteenth exported class, `UnheldSettlementRateLimitedError`, is thrown only when `recordUnheldSettlement()` refuses a record because too many arrived in a window; it carries `retryAfterMs` instead of a hint.
+usertrust defines twelve domain-specific error classes. All extend `Error` and include structured `hint` and `docsUrl` properties for actionable diagnostics. A thirteenth exported class, `UnheldSettlementRateLimitedError`, is thrown only when `recordUnheldSettlement()` refuses a record because too many arrived in a window; it carries `retryAfterMs` instead of a hint. Two more, `TaskLimitExceededError` and `TaskLimitConflictError`, are not exported and are not thrown by any public call in this release; they have sections below because their `docsUrl` points here.
 
 ## Catching Errors
 
@@ -355,6 +355,61 @@ Thresholds live under `anomaly` in config: `tokenRate.thresholdTokPerSec` (defau
 
 ---
 
+## TaskLimitExceededError
+
+Thrown by the ledger engine when a hold made inside a task limit does not fit the task's limit. It is not exported, and in this release no public call opens a task limit (`withTaskLimit()` is not exported, and neither `trust()` nor `createGovernor()` reads the task scope), so you will not catch it from either. This section is the page its `docsUrl` points to.
+
+```typescript
+class TaskLimitExceededError extends InsufficientBalanceError {
+  readonly taskId: string;
+  readonly limit: number;       // the task's limit, in usertokens
+  // inherited from InsufficientBalanceError
+  readonly userId: string;      // "task:<taskId>"
+  readonly required: number;    // usertokens the hold asked for
+  readonly available: number;   // usertokens the task has left
+  readonly hint: string;
+  readonly docsUrl: string;
+  readonly auditEventHash?: string;
+  readonly auditDegraded?: boolean;
+}
+```
+
+**When it fires:** During the PENDING hold phase, before the LLM call is forwarded to the provider. The hold is a linked pair: the payer's hold and a debit of the task's own account for the same amount. The ledger refuses the pair as a whole, so nothing is held on either side, and the error reports the task's refusal, never the payer's. `available` is what the task has left, read again after the refusal. It is `0` when the task's account does not exist or the read fails. No tokens are consumed.
+
+It is an `InsufficientBalanceError`, so a `catch` for that class catches it too. Check `err.name` or `err.taskId` to tell the two apart: the budget running out and a task running out call for different fixes.
+
+**Hint:** `"The task's limit is spent or held by calls still in flight. Wait for those calls to settle, or run the work under a new task id, which has its own limit."`
+
+**Docs URL:** `https://usertrust.ai/docs/errors/task-limit-exceeded`
+
+**What to do:** Wait for the calls still in flight to settle, which frees what they held, or run the work under a new task id, which has its own limit. Raising the client's budget does not help: the refusal is the task's.
+
+---
+
+## TaskLimitConflictError
+
+Thrown by the ledger engine when a task id already has a different limit than the one asked for. Like `TaskLimitExceededError`, it is not exported and no public call reaches it in this release.
+
+```typescript
+class TaskLimitConflictError extends Error {
+  readonly taskId: string;
+  readonly existingLimit: number | undefined;   // the limit the task already has, when it could be read
+  readonly requestedLimit: number;              // the limit this call asked for
+  readonly hint: string;
+  readonly docsUrl: string;
+}
+```
+
+**When it fires:** When the engine gives a task its limit, before any hold. A task id names one limit on a cluster and namespace: asking for it again with the same limit continues against what is left, and asking for another limit is refused. The engine answers from what it already knows without a ledger call, or from the ledger's own answer to the grant, which already exists with another amount. `existingLimit` is `undefined` when the stored limit could not be read. Nothing is held and no tokens are consumed. It is not a governance denial: no policy rule and no balance refused the call, the call asked for a limit the task does not have.
+
+**Hint:** `"A task id names one limit. Use the limit it was created with, or a new task id for a new limit."`
+
+**Docs URL:** `https://usertrust.ai/docs/errors/task-limit-conflict`
+
+**What to do:** Use the limit the task was created with (`existingLimit`), or a new task id for a new limit.
+
+---
+
 ## Error Summary
 
 | Error | Failure Mode | LLM Call Forwarded? | Tokens At Risk? |
@@ -371,5 +426,7 @@ Thresholds live under `anomaly` in config: `tokenRate.thresholdTokPerSec` (defau
 | `VaultKeyMissingError` | Vault open | No | No |
 | `SkillVerificationError` | Skill verification | No | No |
 | `CredentialAccessDeniedError` | Not thrown | — | — |
+| `TaskLimitExceededError` | Pre-call (not exported) | No | No |
+| `TaskLimitConflictError` | Before any hold (not exported) | No | No |
 
 All pre-call errors are thrown before any interaction with the LLM provider. No tokens are consumed and no budget is affected.
