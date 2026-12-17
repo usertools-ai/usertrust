@@ -471,11 +471,14 @@ The lock's liveness check works on one kernel, and it fails toward "held":
     append is refused. Only a writer frozen in the middle of an append can add
     one more event, and `usertrust verify` then reports the chain broken there.
 
-  Every refusal prints the safe recovery steps: confirm that no process can
-  still be writing the vault, from every host, WSL distribution and container
-  that can reach it; then remove exactly `.usertrust/audit/.audit-writer.lock`;
-  then run `usertrust verify`. To avoid the wait entirely, run the writer in a
-  PID namespace that survives its restarts (for example the host's).
+  A refusal of another PID namespace's lock, or of one whose namespace this
+  process cannot compare with its own, prints the safe recovery steps: confirm
+  that no process can still be writing the vault, from every host, WSL
+  distribution and container that can reach it; then remove exactly
+  `.usertrust/audit/.audit-writer.lock`; then run `usertrust verify`. The refusal
+  of a lock whose PID is alive in this namespace (below) does not print them.
+  To avoid the wait entirely, run the writer in a PID namespace that survives its
+  restarts (for example the host's).
 - **Without a readable boot id,** a lock left by a crash before a reboot is
   reclaimed only if its PID is free now. A boot id is read on Linux
   (`/proc/sys/kernel/random/boot_id`) and on macOS (`kern.bootsessionuuid`, through
@@ -483,7 +486,13 @@ The lock's liveness check works on one kernel, and it fails toward "held":
   namespace, or one that names none, is reclaimed when its boot id differs.) If an
   unrelated live process has taken that PID, the lock stays held until it is removed
   by hand. A lock that an earlier version wrote on macOS names no boot id, so it is
-  judged this way too.
+  judged this way too. That refusal says only `Audit writer lock held by PID <n>`
+  and the lock's path. To recover once you know the lock is stale: (1) confirm that
+  no usertrust process writes to that vault (on Linux, WSL and macOS,
+  `ps -eo pid,args | grep -iE 'usertrust|node'`; on Windows, `tasklist /FI
+  "IMAGENAME eq node.exe"`, and `wsl --list --running` and `docker ps` for the
+  distributions and containers that can reach it); (2) remove exactly
+  `.usertrust/audit/.audit-writer.lock` and nothing else; (3) run `usertrust verify`.
 
 If you need multiple concurrent workers, give each its own vault. Merging or
 centralizing chains is a control-plane concern, not something the core SDK
