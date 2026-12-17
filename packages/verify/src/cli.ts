@@ -192,19 +192,41 @@ let maxAnchorAgeMs: number | undefined;
 let maxUnanchoredEvents: number | undefined;
 
 // Exit 0 means "verified" to a script, so a help request is honoured only when it is the whole command
-// line. Anywhere else `--help` falls through to the usage error below (exit 1): with VAULT="--help",
-// `usertrust-verify "$VAULT" --require-external-anchor` must not exit 0 without opening a vault.
-if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) usage(0);
+// line. Beside any other argument, in any position (a value's too: `--vault-id -h`), it is a usage
+// error, exit 1: with VAULT="--help", `usertrust-verify "$VAULT" --require-external-anchor` must not
+// exit 0 without opening a vault.
+const isHelp = (a: string | undefined): boolean => a === "--help" || a === "-h";
+if (args.length === 1 && isHelp(args[0])) usage(0);
+if (args.length > 1 && args.some(isHelp)) usage();
+
+// The CLI's own flag names. The id after `--tx` may not be one of them: with an empty unquoted $ID,
+// `--tx --require-external-anchor` would otherwise take the strict gate for an id and verify without it.
+const OWN_FLAGS: ReadonlySet<string> = new Set([
+	"--tx",
+	"--anchor",
+	"--anchors",
+	"--anchor-url",
+	"--bundle",
+	"--pubkey",
+	"--successor-pin",
+	"--vault-id",
+	"--require-anchor",
+	"--require-external-anchor",
+	"--max-anchor-age",
+	"--max-unanchored-events",
+	"--help",
+]);
 
 for (let i = 0; i < args.length; i++) {
 	const arg = args[i] as string;
-	// `allowDashes` is for a value that is not a path: a transaction id may start with `--`, and a record
-	// settled without a hold is matched by the hash of its id, so `./--x` is no way to name it.
+	// `allowDashes` is for a value that is not a path: a transaction id may start with `--` (a record
+	// settled without a hold is matched by the hash of its id, so `./--x` is no way to name it), unless
+	// it is one of this CLI's own flag names.
 	const next = (allowDashes = false): string => {
 		const v = args[i + 1];
 		// A flag that lost its value must not take the next flag as one (`--pubkey --tx x` would read
 		// a file named `--tx`): a word that starts with `--` is a usage error. A path that does is `./--name`.
-		if (v === undefined || (!allowDashes && v.startsWith("--"))) usage();
+		if (v === undefined || (allowDashes ? OWN_FLAGS.has(v) : v.startsWith("--"))) usage();
 		i++;
 		return v;
 	};

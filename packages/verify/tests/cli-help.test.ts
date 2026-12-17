@@ -46,6 +46,47 @@ describe("usertrust-verify --help", () => {
 
 	// A transaction id is not a path: an id may start with "--", and a record settled without a hold is
 	// matched by the hash of its id, so `./--x` is no workaround. `--tx` takes whatever follows it.
+	// ...but not one of the CLI's own flag names: with an empty unquoted $ID, `--tx --require-external-anchor`
+	// would take the strict gate for an id, drop it, and verify without the gate.
+	it.each([
+		"--require-external-anchor",
+		"--require-anchor",
+		"--pubkey",
+		"--anchor",
+		"--anchors",
+		"--anchor-url",
+		"--bundle",
+		"--successor-pin",
+		"--vault-id",
+		"--max-anchor-age",
+		"--max-unanchored-events",
+		"--tx",
+		"--help",
+	])("--tx followed by the flag %s is a usage error (exit 1), not an id", (flag) => {
+		const res = runCli("some/.usertrust", "--tx", flag);
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+	});
+
+	it("a strict gate after an empty --tx is not swallowed", () => {
+		const res = runCli("some/.usertrust", "--tx", "--require-external-anchor", "--pubkey", "k.pem");
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+	});
+
+	// A help word anywhere in a command line of more than one argument is a usage error, in a value
+	// position too: `--vault-id -h` must not be read as a vault id and verify.
+	it.each([
+		["--tx --help", ["some/.usertrust", "--tx", "--help"]],
+		["--vault-id -h", ["some/.usertrust", "--vault-id", "-h"]],
+		["--anchor-url -h", ["some/.usertrust", "--anchor-url", "-h"]],
+		["--tx -h", ["some/.usertrust", "--tx", "-h"]],
+	])("%s is a usage error (exit 1), not a value", (_label, argv) => {
+		const res = runCli(...argv);
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+	});
+
 	it("--tx takes an id that starts with `--` (the vault is read, the id is not found)", () => {
 		const res = runCli("some/.usertrust", "--tx", "--x");
 		expect(res.status).toBe(2);
