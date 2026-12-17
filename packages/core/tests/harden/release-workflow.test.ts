@@ -1273,14 +1273,25 @@ describe("release.sh publish", { timeout: 30_000 }, () => {
 		expect(readFileSync(join(dir, "calls"), "utf8")).not.toContain("publish");
 	});
 
-	it("refuses to run without a REPUBLISH of true or false", () => {
+	// One value per row: each is a pack and a dry-run publish, ~2 s idle.
+	const refusesRepublish = (value: string): void => {
 		const out = packAll();
-		for (const value of ["", "yes", "TRUE"]) {
-			const r = run(["publish", out, "HEAD", "--dry-run"], { REPUBLISH: value });
-			expect(r.status, value).not.toBe(0);
-			expect(r.err).toContain("not true or false");
-		}
+		const r = run(["publish", out, "HEAD", "--dry-run"], { REPUBLISH: value });
+		expect(r.status, value).not.toBe(0);
+		expect(r.err).toContain("not true or false");
 		expect(log()).toEqual([]);
+	};
+
+	it("refuses to run without a REPUBLISH of true or false: an empty value", () => {
+		refusesRepublish("");
+	});
+
+	it("refuses to run without a REPUBLISH of true or false: yes", () => {
+		refusesRepublish("yes");
+	});
+
+	it("refuses to run without a REPUBLISH of true or false: TRUE", () => {
+		refusesRepublish("TRUE");
 	});
 
 	it("a republish skips a version npm holds byte-identical to this run's tarball", () => {
@@ -1421,21 +1432,31 @@ describe("release.sh publish", { timeout: 30_000 }, () => {
 		expect(log()).toEqual([]);
 	});
 
-	it("needs a files list in each manifest, of dist and plain root files only", () => {
-		for (const [files, message] of [
-			[undefined, 'has no "files" list'],
-			[["dist", "src/x.js"], '"files" entry "src/x.js" is neither dist'],
-			[["dist", ".npmrc"], '"files" entry ".npmrc" is neither dist'],
-			[["dist", "*.json"], '"files" entry "*.json" is neither dist'],
-		] as const) {
-			writePackages("1.0.0", { files });
-			git("commit", "-q", "-am", "files");
-			const out = packAll();
-			const r = run(["publish", out, "HEAD", "--dry-run"]);
-			expect(r.status, JSON.stringify(files)).not.toBe(0);
-			expect(r.err).toContain(message);
-			expect(log()).toEqual([]);
-		}
+	// One manifest shape per row: each is a commit, a pack and a dry-run publish, ~2 s idle.
+	const refusesFiles = (files: readonly string[] | undefined, message: string): void => {
+		writePackages("1.0.0", { files });
+		git("commit", "-q", "-am", "files");
+		const out = packAll();
+		const r = run(["publish", out, "HEAD", "--dry-run"]);
+		expect(r.status, JSON.stringify(files)).not.toBe(0);
+		expect(r.err).toContain(message);
+		expect(log()).toEqual([]);
+	};
+
+	it("needs a files list in each manifest, of dist and plain root files only: none at all", () => {
+		refusesFiles(undefined, 'has no "files" list');
+	});
+
+	it("needs a files list in each manifest, of dist and plain root files only: a path under src", () => {
+		refusesFiles(["dist", "src/x.js"], '"files" entry "src/x.js" is neither dist');
+	});
+
+	it("needs a files list in each manifest, of dist and plain root files only: a dotfile", () => {
+		refusesFiles(["dist", ".npmrc"], '"files" entry ".npmrc" is neither dist');
+	});
+
+	it("needs a files list in each manifest, of dist and plain root files only: a glob", () => {
+		refusesFiles(["dist", "*.json"], '"files" entry "*.json" is neither dist');
 	});
 
 	it("refuses packages that disagree on the version", () => {
@@ -1462,15 +1483,23 @@ describe("release.sh publish", { timeout: 30_000 }, () => {
 });
 
 describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
-	it("the newest release publishes all six under latest, dry run and real", () => {
+	// Each of the dry run and the real run is its own row (the pair took ~5 s idle).
+	const newestRelease = (): string => {
 		gitIn(join(dir, "origin.git"), "tag", "v0.9.0", "master");
 		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
 		expect(run(["dist-tag", "1.0.0"]).out.trim()).toBe("latest");
-		const out = packAll();
+		return packAll();
+	};
+
+	it("the newest release publishes all six under latest: dry run", () => {
+		const out = newestRelease();
 		const dry = run(["publish", out, "HEAD", "--dry-run"]);
 		expect(dry.status, dry.err).toBe(0);
 		expect(log()).toEqual(published("1.0.0", DIRS, true, "latest"));
-		rmSync(join(dir, "log"));
+	});
+
+	it("the newest release publishes all six under latest: real run, with no --tag", () => {
+		const out = newestRelease();
 		const real = run(["publish", out, "HEAD"]);
 		expect(real.status, real.err).toBe(0);
 		expect(log()).toEqual(published("1.0.0", DIRS, false, "latest"));
@@ -1486,18 +1515,29 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 		expect(readFileSync(join(dir, "log.tagenv"), "utf8")).toBe("");
 	});
 
-	it("a republish of an older version publishes under backfill, and is not the GitHub Latest", () => {
+	// Each of the dry run, the real run and the GitHub Release's answer is its own row.
+	const olderRepublish = (): string => {
 		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
 		gitIn(join(dir, "origin.git"), "tag", "v1.1.0", "master");
-		const out = packAll();
+		return packAll();
+	};
+
+	it("a republish of an older version publishes under backfill: dry run", () => {
+		const out = olderRepublish();
 		const dry = run(["publish", out, "HEAD", "--dry-run"], { REPUBLISH: "true" });
 		expect(dry.status, dry.err).toBe(0);
 		expect(log()).toEqual(published("1.0.0", DIRS, true, "backfill"));
-		rmSync(join(dir, "log"));
+	});
+
+	it("a republish of an older version publishes under backfill: real run", () => {
+		const out = olderRepublish();
 		const real = run(["publish", out, "HEAD"], { REPUBLISH: "true" });
 		expect(real.status, real.err).toBe(0);
 		expect(log()).toEqual(published("1.0.0", DIRS, false, "backfill"));
-		// The GitHub Release reads the same function, and gets the same answer.
+	});
+
+	it("a republish of an older version is not the GitHub Latest: the release reads the same function", () => {
+		olderRepublish();
 		expect(run(["latest-flag", "1.0.0"]).out.trim()).toBe("false");
 		expect(run(["dist-tag", "1.0.0"]).out.trim()).toBe("backfill");
 	});
@@ -1533,20 +1573,40 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 			return `${name} versions ${except[name] ?? versions}`;
 		});
 
-	it("npm holding a higher version with no v* tag makes it backfill, for npm and GitHub alike", () => {
+	// npm holds a higher version with no v* tag. Each scenario is its own row: the six-call row
+	// (three latest-flag, two dist-tag, one dry-run publish) took ~6 s idle of the 30 s limit.
+	const aheadOfTags = (): string => {
 		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
 		releaseCommit("1.1.0");
-		const out = packAll();
-		// Control: with npm at 1.0.0 everywhere, 1.1.0 is the newest release.
+		return packAll();
+	};
+	const backfillsFor = (server: string): void => {
+		setRegistry(onNpm("0.9.0,1.0.0", { "usertrust-server": server }));
+		const flag = run(["latest-flag", "1.1.0"]);
+		expect(flag.status, flag.err).toBe(0);
+		expect(flag.out.trim(), server).toBe("false");
+		expect(run(["dist-tag", "1.1.0"]).out.trim()).toBe("backfill");
+	};
+
+	it("npm holding a higher version with no v* tag makes it backfill: the control, npm at 1.0.0 everywhere leaves 1.1.0 newest", () => {
+		aheadOfTags();
 		setRegistry(onNpm("0.9.0,1.0.0"));
 		expect(run(["latest-flag", "1.1.0"]).out.trim()).toBe("true");
-		for (const server of ["0.9.0,1.0.0,1.2.0", "one:1.2.0"]) {
-			setRegistry(onNpm("0.9.0,1.0.0", { "usertrust-server": server }));
-			const flag = run(["latest-flag", "1.1.0"]);
-			expect(flag.status, flag.err).toBe(0);
-			expect(flag.out.trim(), server).toBe("false");
-			expect(run(["dist-tag", "1.1.0"]).out.trim()).toBe("backfill");
-		}
+	});
+
+	it("npm holding a higher version with no v* tag makes it backfill: in a versions list", () => {
+		aheadOfTags();
+		backfillsFor("0.9.0,1.0.0,1.2.0");
+	});
+
+	it("npm holding a higher version with no v* tag makes it backfill: as a single version", () => {
+		aheadOfTags();
+		backfillsFor("one:1.2.0");
+	});
+
+	it("npm holding a higher version with no v* tag makes it backfill: the dry-run publish uses backfill", () => {
+		const out = aheadOfTags();
+		setRegistry(onNpm("0.9.0,1.0.0", { "usertrust-server": "0.9.0,1.0.0,1.2.0" }));
 		const dry = run(["publish", out, "HEAD", "--dry-run"]);
 		expect(dry.status, dry.err).toBe(0);
 		expect(log()).toEqual(published("1.1.0", DIRS, true, "backfill"));
@@ -1683,9 +1743,11 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 		});
 	}
 
+	// npm's check finds a version the pre-check's npm view did not show (one published since).
+	// Each of the two outcomes below is its own row: three `release.sh publish` runs in one row
+	// took ~7 s idle of the 30 s limit.
 	it("npm's own refusal mid-release (the pre-check passed) fails the run before any release", () => {
-		// npm's check finds a version the pre-check's npm view did not show (one published
-		// since). The dry run passed before it appeared; the real publish stops at that package,
+		// The dry run passed before the version appeared; the real publish stops at that package,
 		// non-zero, and nothing here creates or marks a GitHub Release (gh is never called; the
 		// workflow's release step runs only after this one succeeded: see publish.yml above).
 		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
@@ -1702,8 +1764,13 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 		expect(r.out).toContain("Publishing usertrust-server@1.1.0 under latest");
 		expect(log()).toEqual(published("1.1.0", DIRS.slice(0, 3), false, "latest"));
 		expect(log().some((l) => l.startsWith("gh|"))).toBe(false);
-		// The same refusal under --dry-run (npm 11 checks before its dry-run short-circuit).
-		rmSync(join(dir, "log"));
+	});
+
+	it("npm's own refusal mid-release also stops a dry run (npm 11 checks before its dry-run short-circuit)", () => {
+		git("tag", "-a", "v1.0.0", "-m", "v1.0.0");
+		releaseCommit("1.1.0");
+		const out = packAll();
+		setRegistry([...onNpm("1.0.0"), "usertrust-server refuses-latest 2.0.0"]);
 		expect(run(["publish", out, "HEAD", "--dry-run"]).status).not.toBe(0);
 		expect(log()).toEqual(published("1.1.0", DIRS.slice(0, 3), true, "latest"));
 	});
@@ -1715,9 +1782,8 @@ describe("release.sh publish: the npm dist-tag", { timeout: 30_000 }, () => {
 // next (and a release whose tag is); npm 11 refuses a prerelease with no --tag (the fake npm
 // does as npm 11.19.0's lib/commands/publish.js does).
 describe("release.sh publish: a release candidate is next, never latest", {
-	// timing: 30 s budget per row; the slowest of the 13 rows (the GitHub Release row: nine
-	// latest-flag and prerelease-flag runs, a pack and a dry-run publish) took 8.8, 9.2 and 15.4 s
-	// in 3 runs on a 14-core test host under a load average of 5 to 8; the next slowest, 5.0 to 9.7 s
+	// timing: 30 s budget per row; no row runs more than a pack and a few `release.sh` calls, the
+	// slowest (a dry-run publish after the pack) about 3 s idle
 	timeout: 30_000,
 }, () => {
 	const RC = "2.0.0-rc.1";
@@ -1750,19 +1816,29 @@ describe("release.sh publish: a release candidate is next, never latest", {
 		expect(existsSync(join(dir, "calls"))).toBe(false);
 	});
 
-	it("a candidate publishes all six under --tag next, dry run and real, whatever the tags and npm hold", () => {
+	// Nothing about the tags and the versions npm holds makes a candidate latest, or backfill. The
+	// dry run and the real run are each their own row.
+	const candidateAmongHigherTags = (): string => {
 		releaseCommit(RC);
 		const out = packAll();
-		// Nothing about these makes a candidate latest, or backfill.
 		gitIn(join(dir, "origin.git"), "tag", "v9.0.0", "master");
 		setRegistry(DIRS.map((d) => `${NAMES[d]} versions 1.0.0,3.0.0`));
+		return out;
+	};
+
+	it("a candidate publishes all six under --tag next, whatever the tags and npm hold: dry run", () => {
+		const out = candidateAmongHigherTags();
 		const dry = run(["publish", out, "HEAD", "--dry-run"]);
 		expect(dry.status, dry.err).toBe(0);
 		expect(dry.out).toContain(`npm dist-tag for ${RC}: next`);
 		expect(log()).toEqual(published(RC, DIRS, true, "next"));
+	});
+
+	it("a candidate publishes all six under --tag next, whatever the tags and npm hold: real run", () => {
+		const out = candidateAmongHigherTags();
 		const real = run(["publish", out, "HEAD"]);
 		expect(real.status, real.err).toBe(0);
-		expect(log().slice(DIRS.length)).toEqual(published(RC, DIRS, false, "next"));
+		expect(log()).toEqual(published(RC, DIRS, false, "next"));
 		expect(log().join("\n")).not.toMatch(/--tag latest|--force/);
 	});
 
@@ -2492,16 +2568,31 @@ describe("release.sh assert-bump", { timeout: 30_000 }, () => {
 		expect(r.err).toContain('an indented entry that is not under an entry: "* Remove an export."');
 	});
 
-	it("denies by default: a line that could hide an entry from the count is refused, never skipped", () => {
-		// Each shape follows a Fixed entry. Read line by line with only entries counted, each was
-		// a patch: the removal it holds was never seen.
-		const notHeading = "reads as a heading but is not a ### heading";
-		const named = "names a heading but is not one";
-		const underRemoved = "under ### Removed that is not an entry, nor indented under one";
-		const shapes = [
+	// Each shape follows a Fixed entry. Read line by line with only entries counted, each was a
+	// patch: the removal it holds was never seen. Three rows, one per kind of shape: thirteen
+	// `assert-bump` runs in one row took ~7 s idle of the 30 s limit.
+	const notHeading = "reads as a heading but is not a ### heading";
+	const named = "names a heading but is not one";
+	const underRemoved = "under ### Removed that is not an entry, nor indented under one";
+	const refusesShapes = (shapes: ReadonlyArray<readonly [string, string]>): void => {
+		for (const [shape, reason] of shapes) {
+			changelog("1.0.1", `${entries("Fixed")}\n${shape}`);
+			const r = run(["assert-bump", "patch"]);
+			expect(r.status, shape).not.toBe(0);
+			expect(r.err, shape).toContain(reason);
+		}
+	};
+
+	it("denies by default: a line that reads as a Removed heading but is not one is refused, never skipped", () => {
+		refusesShapes([
 			["#### Removed\n\n- Remove an export.\n", `${notHeading}: "#### Removed"`],
 			["###Removed\n\n- Remove an export.\n", `${notHeading}: "###Removed"`],
 			[" ### Removed\n\n- Remove an export.\n", `${notHeading}: "### Removed"`],
+		]);
+	});
+
+	it("denies by default: a line that names a Removed heading another way is refused, never skipped", () => {
+		refusesShapes([
 			["Removed\n-------\n\n- Remove an export.\n", `${named}: "Removed"`],
 			["**Removed**\n\n- Remove an export.\n", `${named}: "**Removed**"`],
 			["### Known issues\n\n**Removed**\n\n- Remove an export.\n", `${named}: "**Removed**"`],
@@ -2513,18 +2604,17 @@ describe("release.sh assert-bump", { timeout: 30_000 }, () => {
 				"## Removed\n\n- Remove an export.\n",
 				'is followed by "## Removed", which is not a version',
 			],
+		]);
+	});
+
+	it("denies by default: a line under Removed that is not an entry is refused, never skipped", () => {
+		refusesShapes([
 			["### Removed\n\nThe export is removed.\n", `${underRemoved}: "The export is removed."`],
 			["### Removed\n\n> - Remove an export.\n", `${underRemoved}: "> - Remove an export."`],
 			["### Removed\n\n<ul><li>Remove an export.</li></ul>\n", `${underRemoved}: "<ul><li>`],
 			["### Removed\n\n\t- Remove an export.\n", `${underRemoved}: "- Remove an export."`],
 			["### Removed\n\n    - Remove an export.\n", `${underRemoved}: "- Remove an export."`],
-		] as const;
-		for (const [shape, reason] of shapes) {
-			changelog("1.0.1", `${entries("Fixed")}\n${shape}`);
-			const r = run(["assert-bump", "patch"]);
-			expect(r.status, shape).not.toBe(0);
-			expect(r.err, shape).toContain(reason);
-		}
+		]);
 	});
 
 	it("accepts what a section rightly holds: an opening paragraph, a note's text, wrapped entries, link references", () => {
@@ -2860,17 +2950,21 @@ describe("release.sh compare-builds", { timeout: 30_000 }, () => {
 		expect(r.status, r.err).toBe(0);
 	});
 
-	it("refuses a missing or refused rebuild tarball, naming the rebuild", () => {
+	it("refuses a missing rebuild tarball, naming the rebuild", () => {
 		const [a, b] = twoBuilds();
 		rmSync(join(b, "usertrust-ui-1.0.0.tgz"));
-		let r = run(["compare-builds", a, b, "HEAD"]);
+		const r = run(["compare-builds", a, b, "HEAD"]);
 		expect(r.status).not.toBe(0);
 		expect(r.err).toContain(`usertrust-ui-1.0.0.tgz is missing from ${b}`);
+	});
+
+	it("refuses a refused rebuild tarball, naming the rebuild", () => {
+		const [a, b] = twoBuilds();
 		writeFileSync(
 			join(b, "usertrust-ui-1.0.0.tgz"),
 			gz(archive(member("package/package.json", "{}"), member("package/dist/.npmrc", "x"))),
 		);
-		r = run(["compare-builds", a, b, "HEAD"]);
+		const r = run(["compare-builds", a, b, "HEAD"]);
 		expect(r.status).not.toBe(0);
 		expect(r.err).toContain("usertrust-ui-1.0.0.tgz from the rebuild was refused");
 	});
@@ -3676,16 +3770,24 @@ describe("release.sh publish ships the pins", { timeout: 30_000 }, () => {
 				?.data.toString("utf8") ?? "null",
 		);
 
-	it("every published manifest names each sibling at exactly the release's version", () => {
+	/** Pins every sibling at the release's version in the commit, packs, and publishes it as a dry run. */
+	const pinnedAndPublished = (): void => {
 		writeManifests(realManifests("1.0.0", "1.0.0"));
 		git("commit", "-q", "-am", "siblings pinned at 1.0.0");
 		const out = packAll();
 		const r = run(["publish", out, "HEAD", "--dry-run"]);
 		expect(r.status, r.err).toBe(0);
 		expect(log()).toEqual(published("1.0.0", DIRS, true));
+	};
+
+	it("every published manifest names each sibling at exactly the release's version", () => {
+		pinnedAndPublished();
 		expect(deps(handed("server"))).toEqual({ usertrust: "1.0.0", zod: "^4.6.5" });
 		expect(deps(handed("ui"))).toEqual({ usertrust: "1.0.0", "usertrust-verify": "1.0.0" });
-		// The shipped trees: each sibling at the release's version, zod as the root lockfile holds it.
+	});
+
+	it("every published shrinkwrap names each sibling at the release's version, and zod as the root lockfile holds it", () => {
+		pinnedAndPublished();
 		const tree = (d: string) =>
 			JSON.parse(
 				readTar(readFileSync(join(dir, `log.${NAMES[d]}-1.0.0.tgz`)))
@@ -3706,19 +3808,23 @@ describe("release.sh publish ships the pins", { timeout: 30_000 }, () => {
 		]);
 	});
 
-	it("refuses a commit whose manifest names a sibling at anything else, before publishing any", () => {
+	// A commit whose manifest names a sibling at "*": each of the two runs is its own row.
+	const siblingsAtStar = (args: (out: string) => string[]): void => {
 		writeManifests(realManifests("1.0.0", "*"));
 		git("commit", "-q", "-am", "siblings at *");
 		const out = packAll();
-		for (const args of [
-			["publish", out, "HEAD", "--dry-run"],
-			["publish", out, "HEAD"],
-		]) {
-			const r = run(args);
-			expect(r.status, args.join(" ")).not.toBe(0);
-			expect(r.err).toContain('usertrust-openclaw: dependencies names usertrust at "*", not 1.0.0');
-		}
+		const r = run(args(out));
+		expect(r.status).not.toBe(0);
+		expect(r.err).toContain('usertrust-openclaw: dependencies names usertrust at "*", not 1.0.0');
 		expect(log()).toEqual([]);
+	};
+
+	it("refuses a commit whose manifest names a sibling at anything else, before publishing any: a dry run", () => {
+		siblingsAtStar((out) => ["publish", out, "HEAD", "--dry-run"]);
+	});
+
+	it("refuses a commit whose manifest names a sibling at anything else, before publishing any: a real run", () => {
+		siblingsAtStar((out) => ["publish", out, "HEAD"]);
 	});
 });
 
@@ -3768,19 +3874,31 @@ describe("release.sh latest-flag", { timeout: 30_000 }, () => {
 		git("switch", "-q", "master");
 	};
 
-	it("a v* tag that is not on master is not a release, and does not hold Latest", () => {
+	// A v5.0.0 tag that is not on master, three rows: the five runs of the one row took ~5 s idle.
+	const offMaster = (): string => {
 		tags("v4.1.0");
 		sideTag();
 		releaseCommit("4.2.0"); // its tag is not on master yet: the push comes later
-		const out = packAll();
+		return packAll();
+	};
+
+	it("a v* tag that is not on master is not a release, and does not hold Latest", () => {
+		offMaster();
 		const flag = run(["latest-flag", "4.2.0"]);
 		expect(flag.status, flag.err).toBe(0);
 		expect(flag.out.trim()).toBe("true");
 		expect(run(["dist-tag", "4.2.0"]).out.trim()).toBe("latest");
+	});
+
+	it("a v* tag that is not on master does not change what a publish does", () => {
+		const out = offMaster();
 		const dry = run(["publish", out, "HEAD", "--dry-run"]);
 		expect(dry.status, dry.err).toBe(0);
 		expect(log()).toEqual(published("4.2.0", DIRS, true, "latest"));
-		// Control: once master takes that commit, v5.0.0 is a release, and 4.2.0 is older.
+	});
+
+	it("a v* tag that is not on master becomes a release once master takes its commit (the control)", () => {
+		offMaster();
 		gitIn(join(dir, "origin.git"), "update-ref", "refs/heads/master", "refs/tags/v5.0.0^{commit}");
 		expect(run(["latest-flag", "4.2.0"]).out.trim()).toBe("false");
 	});
