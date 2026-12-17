@@ -362,8 +362,9 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * under it stays valid, and that anything which could reject such a receipt gets a new URL. receipt.v2 has been
  * edited in place since it shipped, so the promise is checked against the bytes each release really published
  * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now). Two
- * checks, and only these: each release's EXAMPLE receipts must be accepted by every later release's schema, and
- * between consecutive releases nothing may be required, dropped, closed or tightened.
+ * checks, and only these: each release's EXAMPLE receipts must be accepted by every later release's schema, and a
+ * structural check between consecutive releases refuses a newly required, dropped, closed or narrowed property and
+ * throws on a keyword it does not know how to compare.
  *
  * A release's example receipts are what its own schema ships as `examples`, the same receipt cut down to the
  * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h`. Each is first
@@ -431,6 +432,33 @@ test("every release's receipt.v2 accepts the example receipts of every earlier r
  * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
  */
 function tighterThan(was: Schema, now: Schema, path: string): string[] {
+	assertKeywordsKnown(was, path);
+	assertKeywordsKnown(now, path);
+	return tighterBetween(was, now, path);
+}
+
+/**
+ * Throws on any keyword this file does not know how to compare, anywhere in the schema (properties and oneOf
+ * branches, recursively), on whichever side it sits. A constraint nobody listed would otherwise tighten a property
+ * silently, in a place no example receipt walks.
+ */
+function assertKeywordsKnown(schema: Schema, path: string): void {
+	for (const key of Object.keys(schema)) {
+		if (!SUPPORTED_KEYS.has(key) && !ANNOTATION_KEYS.has(key)) {
+			throw new Error(
+				`receipt-schema.test: schema uses keyword "${key}" at ${path}, which the history check does not compare: teach tighterThan about it.`,
+			);
+		}
+	}
+	for (const [key, child] of Object.entries(schema.properties ?? {})) {
+		assertKeywordsKnown(child, `${path}.${key}`);
+	}
+	for (const [i, branch] of (schema.oneOf ?? []).entries()) {
+		assertKeywordsKnown(branch, `${path}.oneOf[${i}]`);
+	}
+}
+
+function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 	const out: string[] = [];
 	const same = (a: Json, b: Json): boolean => JSON.stringify(a) === JSON.stringify(b);
 	if (!same(was.type, now.type))
@@ -457,12 +485,12 @@ function tighterThan(was: Schema, now: Schema, path: string): string[] {
 	for (const [key, wasProp] of Object.entries(was.properties ?? {})) {
 		const nowProp = now.properties?.[key];
 		if (nowProp === undefined) out.push(`${path}: "${key}" was dropped`);
-		else out.push(...tighterThan(wasProp, nowProp, `${path}.${key}`));
+		else out.push(...tighterBetween(wasProp, nowProp, `${path}.${key}`));
 	}
 	return out;
 }
 
-test("a published version only gains optional properties: nothing is newly required, dropped, closed or tightened", () => {
+test("a published version only gains optional properties: nothing is newly required, dropped, closed or narrowed", () => {
 	for (const [i, [earlier, was]] of RELEASED.entries()) {
 		const next = RELEASED[i + 1];
 		if (next === undefined) break;
@@ -523,6 +551,45 @@ test("negative control: the structural check names each way a later schema could
 			(c.properties?.provider as Schema).enum = ["anthropic"];
 		}).join(),
 		/enum is narrower/,
+	);
+	// a keyword the check does not know is a failure, not a pass, wherever it sits and on whichever side
+	assert.ok(was.properties?.chunksDelivered !== undefined);
+	const carried = new Set(receiptsWrittenUnder(was).flatMap(([, r]) => Object.keys(r)));
+	assert.ok(
+		!carried.has("chunksDelivered"),
+		"the control needs a property no example receipt carries",
+	);
+	assert.throws(
+		() =>
+			edit((c) => {
+				(c.properties?.chunksDelivered as Record<string, Json>).maximum = 1;
+			}),
+		/keyword "maximum" at x\.chunksDelivered/,
+	);
+	assert.throws(
+		() =>
+			tighterThan(
+				{ properties: { a: { type: "string", maximum: 1 } as Schema } },
+				{ properties: { a: { type: "string" } } },
+				"x",
+			),
+		/keyword "maximum" at x\.a/,
+	);
+	assert.throws(
+		() =>
+			tighterThan(
+				{ oneOf: [{ type: "string" }] },
+				{ oneOf: [{ type: "string", maximum: 1 } as Schema] },
+				"x",
+			),
+		/keyword "maximum" at x\.oneOf\[0\]/,
+	);
+	assert.throws(
+		() =>
+			edit((c) => {
+				(c.properties as Record<string, Schema>).extra = { maxLength: 3 } as Schema;
+			}),
+		/keyword "maxLength" at x\.extra/,
 	);
 	// a property added as optional, and reworded descriptions, are allowed
 	assert.deepEqual(

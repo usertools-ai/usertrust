@@ -13,4 +13,4 @@ that file as the FIRST release carrying those bytes shipped it (`git show <tag>:
 
 `receipt-schema.test.mts` replays them: each release's example receipts (its schema's `examples`, cut down to the
 required fields, and with `cacheWrite1h` from the release that added it) must be accepted by every later release's
-schema and by the current file, and no release may require, drop, close or tighten anything an earlier one allowed. When a release changes `receipt.v2.schema.json`, add its bytes here under its tag.
+schema and by the current file, and a structural check refuses a newly required, dropped, closed or narrowed property. When a release changes `receipt.v2.schema.json`, add its bytes here under its tag.
