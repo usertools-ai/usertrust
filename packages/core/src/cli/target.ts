@@ -84,8 +84,8 @@ export function refuseStrayPositional(
 	for (let i = 0; i < rest.length && message === undefined; i++) {
 		const a = rest[i] as string;
 		if (valueFlags.includes(a)) {
-			// The word after a value flag is its value, whatever it is: `--sink-file --sink-rekor` would
-			// otherwise name a file `--sink-rekor` and run with a sink the operator never meant. A word
+			// The word after a value flag is its value, whatever it is: `--sink-file --sink-url` would
+			// otherwise name a file `--sink-url` and run with a sink the operator never meant. A word
 			// that starts with `--` is refused; a path that really starts with it is written `./--name`.
 			const value = rest[i + 1];
 			if (value?.startsWith("--")) {

@@ -62,6 +62,8 @@ The `usertrust verify` command in the main CLI takes the same anchor flags, plus
 | `1` | Verification failed (a chain, sequence or sidecar mismatch, a corrupt anchor, or a strict gate not met), or the arguments or an input file were unusable |
 | `2` | Transaction not found (`--tx` mode only) |
 
+`--help` or `-h` on its own prints the usage and exits `0`; beside any other argument it is a usage error (exit `1`), so a script that passes a variable that turns out to be `--help` never reads that as success. A flag's value may not start with `--`, except the id after `--tx`.
+
 ### Receipt subcommand
 
 ```bash

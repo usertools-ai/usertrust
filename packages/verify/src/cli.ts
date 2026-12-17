@@ -191,17 +191,24 @@ let requireExternalAnchor = false;
 let maxAnchorAgeMs: number | undefined;
 let maxUnanchoredEvents: number | undefined;
 
+// Exit 0 means "verified" to a script, so a help request is honoured only when it is the whole command
+// line. Anywhere else `--help` falls through to the usage error below (exit 1): with VAULT="--help",
+// `usertrust-verify "$VAULT" --require-external-anchor` must not exit 0 without opening a vault.
+if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) usage(0);
+
 for (let i = 0; i < args.length; i++) {
 	const arg = args[i] as string;
-	const next = (): string => {
+	// `allowDashes` is for a value that is not a path: a transaction id may start with `--`, and a record
+	// settled without a hold is matched by the hash of its id, so `./--x` is no way to name it.
+	const next = (allowDashes = false): string => {
 		const v = args[i + 1];
 		// A flag that lost its value must not take the next flag as one (`--pubkey --tx x` would read
 		// a file named `--tx`): a word that starts with `--` is a usage error. A path that does is `./--name`.
-		if (v === undefined || v.startsWith("--")) usage();
+		if (v === undefined || (!allowDashes && v.startsWith("--"))) usage();
 		i++;
 		return v;
 	};
-	if (arg === "--tx") txId = next();
+	if (arg === "--tx") txId = next(true);
 	else if (arg === "--anchor" || arg === "--anchors") anchorFiles.push(next());
 	else if (arg === "--anchor-url") anchorUrl = next();
 	else if (arg === "--bundle") bundleFile = next();
@@ -224,7 +231,7 @@ for (let i = 0; i < args.length; i++) {
 			console.error("Invalid --max-unanchored-events: must be a non-negative integer");
 			process.exit(1);
 		}
-	} else if (arg === "--help" || arg === "-h") usage(0);
+	} else if (arg === "--help" || arg === "-h") usage();
 	else if (!arg.startsWith("--")) vaultPath = arg;
 	else usage();
 }

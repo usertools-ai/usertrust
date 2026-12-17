@@ -59,6 +59,8 @@ usertrust-verify .usertrust || echo "TAMPERED — do not deploy"
 | `1`  | Verification failed (tamper, truncation, or corrupt anchor) |
 | `2`  | Transaction not found (`--tx` mode) |
 
+`--help` or `-h` on its own prints the usage and exits `0`; beside any other argument it is a usage error (exit `1`), so a script that passes a variable that turns out to be `--help` never reads that as success. A flag's value may not start with `--`, except the id after `--tx`.
+
 ## Verify a single transaction
 
 ```bash

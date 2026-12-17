@@ -26,10 +26,31 @@ describe("usertrust-verify --help", () => {
 		expect(res.stderr).toBe("");
 	});
 
-	it("--help beside a path still exits 0", () => {
-		const res = runCli("some/.usertrust", "--help");
-		expect(res.status).toBe(0);
+	// Exit 0 means "verified" to a script. A `--help` anywhere but alone must never read as success: with
+	// VAULT="--help", `usertrust-verify "$VAULT" --require-external-anchor` would otherwise exit 0 without
+	// opening a vault.
+	it.each([
+		["a path and --help", ["some/.usertrust", "--help"]],
+		[
+			"a path, a strict flag and --help",
+			["some/.usertrust", "--require-external-anchor", "--help"],
+		],
+		["--help as the vault path, then a strict flag", ["--help", "--require-external-anchor"]],
+		["a strict flag, then -h", ["x", "--require-anchor", "-h"]],
+		["--help as a flag's value", ["some/.usertrust", "--pubkey", "--help"]],
+	])("--help or -h beside anything else exits 1, never 0: %s", (_label, argv) => {
+		const res = runCli(...argv);
+		expect(res.status).toBe(1);
 		expect(res.stdout).toContain("Usage:");
+	});
+
+	// A transaction id is not a path: an id may start with "--", and a record settled without a hold is
+	// matched by the hash of its id, so `./--x` is no workaround. `--tx` takes whatever follows it.
+	it("--tx takes an id that starts with `--` (the vault is read, the id is not found)", () => {
+		const res = runCli("some/.usertrust", "--tx", "--x");
+		expect(res.status).toBe(2);
+		expect(res.stdout).not.toContain("Usage:");
+		expect(res.stdout).toContain("--x");
 	});
 
 	it("no arguments keeps exit 1 with the same usage", () => {
@@ -50,10 +71,9 @@ describe("usertrust-verify --help", () => {
 		expect(res.stdout).toContain("Usage:");
 	});
 
-	// A flag that takes a value must not take the next flag as one: `--pubkey --tx x` would read a file
+	// A flag that takes a path or a number must not take the next flag as one (`--tx` is exempt, below): `--pubkey --tx x` would read a file
 	// named `--tx` as the pinned key and take `x` for the vault. A path that starts with `--` is `./--name`.
 	const valueFlags = [
-		"--tx",
 		"--anchor",
 		"--anchors",
 		"--anchor-url",
