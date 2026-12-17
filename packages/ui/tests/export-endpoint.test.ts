@@ -3,7 +3,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,9 +139,15 @@ describe("POST /api/export", () => {
 
 		it("lets an export still receiving its body at close() complete", async () => {
 			ui = await createUiServer(tempDir, { port: 0 });
+			const server = ui;
+			// The server has begun the request when its 'request' event fires (the headers are in, the body is not):
+			// close() is called then, not after a fixed wait, which a loaded host can let run out before the server has
+			// read a byte, so the request would meet a closed server.
+			const begun = new Promise<void>((r) => server.server.once("request", () => r()));
+			let closing: Promise<void> | undefined;
 			const body = JSON.stringify({ outDir: "in-flight-out" });
 			const cut = Math.floor(body.length / 2);
-			const result = await new Promise<{
+			const answer = new Promise<{
 				status: number;
 				text: string;
 				connection: string | undefined;
@@ -149,7 +155,7 @@ describe("POST /api/export", () => {
 				const req = request(
 					{
 						host: "127.0.0.1",
-						port: ui?.port,
+						port: server.port,
 						path: "/api/export",
 						method: "POST",
 						headers: {
@@ -174,15 +180,15 @@ describe("POST /api/export", () => {
 				);
 				req.on("error", reject);
 				req.write(body.slice(0, cut));
-				void (async () => {
-					await sleep(50);
-					const closing = ui?.close();
-					await sleep(50);
+				void begun.then(() => {
+					// close() marks the server closing before it returns, so the rest of the body is sent after it.
+					closing = server.close();
 					req.end(body.slice(cut));
-					await closing;
-					ui = undefined;
-				})().catch(reject);
+				});
 			});
+			const result = await answer;
+			await closing;
+			ui = undefined;
 			expect(result.status).toBe(200);
 			expect(result.connection).toBe("close");
 			expect((JSON.parse(result.text) as { written: number }).written).toBe(1);
@@ -191,6 +197,8 @@ describe("POST /api/export", () => {
 
 		it("refuses a request whose headers arrive on a kept-alive socket after close() was called", async () => {
 			ui = await createUiServer(tempDir, { port: 0 });
+			const taken: Socket[] = [];
+			ui.server.on("connection", (s: Socket) => taken.push(s));
 			const socket = connect(ui.port, "127.0.0.1");
 			await new Promise<void>((r) => socket.once("connect", () => r()));
 			let received = "";
@@ -208,9 +216,19 @@ describe("POST /api/export", () => {
 			// leaves it open for the grace; its headers finish after close().
 			const body = JSON.stringify({ outDir: "after-close-out" });
 			socket.write(`POST /api/export HTTP/1.1\r\n${host}\r\n`);
-			await sleep(50);
+			// Wait until the server has read those first bytes (its parser runs in the socket's first 'data' listener, ours
+			// is after it), so the request is begun on its side, instead of a fixed wait a loaded host can outrun.
+			const serverSide = taken[0] as Socket;
+			await new Promise<void>((r) => {
+				const read = (): void => {
+					if (serverSide.bytesRead < socket.bytesWritten) return;
+					serverSide.off("data", read);
+					r();
+				};
+				serverSide.on("data", read);
+				read();
+			});
 			const closing = ui.close();
-			await sleep(50);
 			socket.write(
 				"Content-Type: application/json\r\n" +
 					`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
