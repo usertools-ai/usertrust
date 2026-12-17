@@ -361,12 +361,14 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * The page promises that a published version only gains optional properties, that every receipt usertrust wrote
  * under it stays valid, and that anything which could reject such a receipt gets a new URL. receipt.v2 has been
  * edited in place since it shipped, so the promise is checked against the bytes each release really published
- * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now): every
- * receipt a release wrote must be accepted by every later release's schema.
+ * (`scripts/fixtures/receipt-v2-history/`, one file per distinct release, plus the file as it stands now). Two
+ * checks, and only these: each release's EXAMPLE receipts must be accepted by every later release's schema, and
+ * between consecutive releases nothing may be required, dropped, closed or tightened.
  *
- * The receipts a release wrote are what its own schema ships as `examples`, the same receipt cut down to the
+ * A release's example receipts are what its own schema ships as `examples`, the same receipt cut down to the
  * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h`. Each is first
  * checked against its OWN release's schema, so none of them is a receipt that release could not have written.
+ * They are examples, not every receipt a release wrote: the structural check is what covers the rest.
  */
 const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
 const HISTORY: Array<[string, Schema]> = ["v3.3.0", "v4.1.0", "v5.0.0", "v5.0.4", "v6.0.0"].map(
@@ -406,7 +408,7 @@ test("every release's receipts are valid under that release's own schema (the re
 	}
 });
 
-test("every SDK release's receipt.v2 accepts the receipts the earlier releases wrote", () => {
+test("every release's receipt.v2 accepts the example receipts of every earlier release", () => {
 	let pairs = 0;
 	for (const [i, [earlier, earlierSchema]] of RELEASED.entries()) {
 		const receipts = receiptsWrittenUnder(earlierSchema);

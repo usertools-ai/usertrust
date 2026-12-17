@@ -11,5 +11,6 @@ that file as the FIRST release carrying those bytes shipped it (`git show <tag>:
 | `v5.0.4.schema.json` | v5.0.4 | wording only |
 | `v6.0.0.schema.json` | v6.0.0 | optional root `chargeFormula` |
 
-`receipt-schema.test.mts` replays them: the receipts each release wrote must be accepted by every later release's
-schema and by the current file. When a release changes `receipt.v2.schema.json`, add its bytes here under its tag.
+`receipt-schema.test.mts` replays them: each release's example receipts (its schema's `examples`, cut down to the
+required fields, and with `cacheWrite1h` from the release that added it) must be accepted by every later release's
+schema and by the current file, and no release may require, drop, close or tighten anything an earlier one allowed. When a release changes `receipt.v2.schema.json`, add its bytes here under its tag.
