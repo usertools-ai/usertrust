@@ -367,8 +367,10 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * throws on a keyword it does not know how to compare.
  *
  * A release's example receipts are what its own schema ships as `examples`, the same receipt cut down to the
- * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h`. Each is first
- * checked against its OWN release's schema, so none of them is a receipt that release could not have written.
+ * required fields, and, from the release that added it, a receipt that carries `cacheWrite1h` (its 1-hour share
+ * held within `usage.cacheWriteTokens`, as the field's description requires, so it is a receipt a release could
+ * have written). Each is first checked against its OWN release's schema, so none of them is a receipt that
+ * release could not have written.
  * They are examples, not every receipt a release wrote: the structural check is what covers the rest.
  */
 const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
@@ -390,9 +392,17 @@ function receiptsWrittenUnder(schema: Schema): Array<[string, Record<string, Jso
 		for (const key of schema.required ?? []) minimal[key] = full[key] as Json;
 		out.push([`example ${i}, required fields only`, minimal]);
 		if (schema.properties?.cacheWrite1h !== undefined) {
+			// The 1-hour share is a SUBSET of usage.cacheWriteTokens (the field's own description), so the variant's
+			// cache writes are raised to hold it: a receipt a release could have written.
+			const usage = (full.usage ?? {}) as Record<string, number>;
+			const cacheWriteTokens = Math.max(usage.cacheWriteTokens ?? 0, 8_000);
 			out.push([
 				`example ${i}, with 1-hour cache writes`,
-				{ ...full, cacheWrite1h: { tokens: 8_000, ratePer1k: 60 } },
+				{
+					...full,
+					usage: { ...usage, cacheWriteTokens },
+					cacheWrite1h: { tokens: 8_000, ratePer1k: 60 },
+				},
 			]);
 		}
 	}
@@ -405,6 +415,16 @@ test("every release's receipts are valid under that release's own schema (the re
 		assert.ok(receipts.length >= 2, `${tag}: no receipts to replay`);
 		for (const [label, receipt] of receipts) {
 			assert.deepEqual(validate(receipt, schema, `${tag}: ${label}`), []);
+			// what the schema cannot say: the 1-hour share is part of the cache writes, never more than them
+			const oneHour = receipt.cacheWrite1h as { tokens: number } | undefined;
+			if (oneHour !== undefined) {
+				const written =
+					(receipt.usage as Record<string, number> | undefined)?.cacheWriteTokens ?? 0;
+				assert.ok(
+					oneHour.tokens <= written,
+					`${tag}: ${label}: 1-hour share ${oneHour.tokens} exceeds cache writes ${written}`,
+				);
+			}
 		}
 	}
 });
