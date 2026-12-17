@@ -33,7 +33,7 @@ type SummaryChain = { valid: boolean; breakIndex: number | null; errors: string[
 
 describe("GET /api/at", () => {
 	const vault = useVaultServer();
-	const { start, seed, writeEvents, tamper, chain, dir } = vault;
+	const { start, seed, seedLog, writeEvents, tamper, chain, dir } = vault;
 
 	async function at(
 		query: string,
@@ -50,7 +50,7 @@ describe("GET /api/at", () => {
 
 	it("at pos matches a full-vault reload cut at pos", async () => {
 		const kinds = ["llm_call", "policy_denied", "llm_call_failed", "tool_use", "ledger_rejected"];
-		await seed(50, (i) => ({
+		seedLog(50, (i) => ({
 			kind: kinds[(i * 7) % kinds.length] as string,
 			data: { cost: (i % 9) + 0.5, settled: true, transferId: `tx_${i}` },
 		}));
@@ -207,7 +207,7 @@ describe("GET /api/at", () => {
 	});
 
 	it("break before the window, vault over rowCap", async () => {
-		await seed(40);
+		seedLog(40);
 		tamper(5);
 		await start({ rowCap: 10 });
 		expect(await summaryChain()).toMatchObject({ valid: false, breakIndex: 5 });
@@ -219,7 +219,7 @@ describe("GET /api/at", () => {
 	});
 
 	it("break inside the window, vault over rowCap", async () => {
-		await seed(40);
+		seedLog(40);
 		tamper(33);
 		await start({ rowCap: 10 });
 		expect(await summaryChain()).toMatchObject({ valid: false, breakIndex: 33 });

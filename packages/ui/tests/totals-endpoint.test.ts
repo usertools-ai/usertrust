@@ -21,7 +21,7 @@ function bigVault(): Spec[] {
 
 describe("GET /api/totals", () => {
 	const vault = useVaultServer();
-	const { start, seed, writeEvents, chain } = vault;
+	const { start, seed, seedLog, writeEvents, chain } = vault;
 
 	const base = (): string => `http://127.0.0.1:${vault.ui?.port}`;
 
@@ -84,9 +84,11 @@ describe("GET /api/totals", () => {
 	});
 
 	it("follows an append", async () => {
-		// Written through the writer, as a running vault is: an append then extends the state rather than replacing it.
+		// The vault is one file write (the writer's fsync on each of 40 appends is what made this test slow on a busy
+		// disk); the append that follows goes through the writer, as a running vault's does, and extends the state
+		// rather than replacing it.
 		const specs = bigVault();
-		await seed(specs.length, (n) => specs[n] as Spec);
+		seedLog(specs.length, (n) => specs[n] as Spec);
 		await start({ rowCap: 10 });
 		const before = await totals();
 		expect(before.records).toBe(40);
