@@ -992,7 +992,7 @@ describe("the field table is CLOSED — every declared format is enforced", () =
 		opaqueHandle: "has a space",
 		keyedRepoId: "r1_not-a-mac",
 		keyedContentCommitment: "c1_short",
-		providerRepoUrl: "/Users/cam/private/customer-acme",
+		providerRepoUrl: "/Users/someone/private/customer-acme",
 		canonicalBase64: "not base64!",
 		nonEmpty: "",
 		integer: "3",

@@ -44,12 +44,12 @@ Per spec §10 ("Non-goals and sequencing gates"), going DNS-visible on
 `usertrust.ai` — i.e. flipping this from merged-but-dark to linked/indexed —
 requires, in order:
 
-1. `api.usertools.ai/v1/receipts/*` serving production traffic (stealth's
-   9-B mint blockers land first).
+1. `api.usertools.ai/v1/receipts/*` serving production traffic (the
+   mint blockers land first).
 2. `usertrust-verify receipt <file>` released from `packages/verify` — the
    page's verify panel cites this command by name; a panel pointing at a
    command that doesn't exist would be its own broken trailer.
-3. Only once **both** are observably live does stealth flip the
+3. Only once **both** are observably live does the proxy side flip the
    `Co-Authored-By` → `Usertrust-Receipt` trailer swap. A trailer that 404s
    is worse than the `Co-Authored-By` line it would replace.
 
@@ -60,8 +60,8 @@ not flip any of them.
 
 Carried forward from the plan's Global Constraints, unchanged by this task:
 
-- **#811 companion adoption of §4** — stealth's side of the wire contract.
-- **Rate-limit forwarded-client-IP arrangement** — stealth coordination
+- **Companion adoption of §4** — the proxy side of the wire contract.
+- **Rate-limit forwarded-client-IP arrangement** — proxy-side coordination
   (`Usertrust-Reader-IP` + bearer service key mechanism; spec v0.5 ruled the
   *mechanism*, not this build's wiring of it).
 - **`usertrust-verify receipt` CLI** — does not exist yet

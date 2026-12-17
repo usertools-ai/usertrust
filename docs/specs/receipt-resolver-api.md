@@ -273,7 +273,7 @@ GET https://api.usertools.ai/v1/receipts/{receiptId}
   serves one, in addition to route = body = registry. A stored cluster receipt
   whose ID does not recompute is never served: it answers the 409 receipt-spec
   §15.13 states once.
-- **Caching (Codex F3, tightened by round-2 F1):** 200 → `Cache-Control:
+- **Caching (review F3, tightened by round-2 F1):** 200 → `Cache-Control:
   public, no-cache` plus a strong `ETag`; clients revalidate every render.
   **Verification precedes conditional-request evaluation**: the resolver
   re-derives the proof FIRST, and only then considers `If-None-Match` — a 304
@@ -1281,7 +1281,7 @@ Open Question 3.
 Design intents behind the shape:
 
 - **The proof is the audit layer's existing machinery plus a versioned
-  checkpoint (Codex F1, revised by §10.10).** `governance/audit` already
+  checkpoint (review F1, revised by §10.10).** `governance/audit` already
   maintains RFC 6962-style **per-segment** Merkle trees over the linear
   SHA-256 hash chain: domain-separated hashing (`0x00` leaf / `0x01` interior
   prefixes, RFC 6962 §2.1), odd-leaf promotion (CVE-2012-2459), one tree per
@@ -1512,9 +1512,9 @@ Design intents behind the shape:
   be able to render a green check from stale state. What is recomputed is the
   STORED artifact; failure there is an integrity incident (409), not an
   outage (503).
-- **"Verified" means BILLED, not merely logged (Codex F2).** The proxy's core
+- **"Verified" means BILLED, not merely logged (review F2).** The proxy's core
   invariants are two-phase settlement (PENDING → POST/VOID) and triple
-  verification (TigerBeetle + SurrealDB + audit chain joined on `transferId`).
+  verification (TigerBeetle + the record store + audit chain joined on `transferId`).
   A receipt is mintable — and a 200 returnable — only for a **reconciled
   transfer set** of POSTed LOGICAL members —
   `{authorizationTransferId, settlementTransferId}` pairs (round-34/35:
@@ -1523,14 +1523,14 @@ Design intents behind the shape:
   carrying the pending flag and authorized amount, the settlement
   carrying `post_pending_transfer`, `pending_id ===
   authorizationTransferId`, and the actual amount, with the same pair
-  present in SurrealDB and the audit event. ONLY POST pairs enter the
+  present in the record store and the audit event. ONLY POST pairs enter the
   billable `transferSetRoot` and count in `transferCount`;
   VOID/REJECTED/ABORTED outcomes live in a SEPARATE terminal-intent
   commitment, never the receipt set (round-35: mixing them would break
   `notMinted` and unmoor `spend` from the root). `spend.assessedUsertokens`,
   `spend.postedUsertokens`, and `spend.transferCount` are derived from that
   reconciled set and no other. dryRun, engine-less, and merely
-  boolean-`settled` paths are NOT mintable. If a SurrealDB write is sitting in
+  boolean-`settled` paths are NOT mintable. If a record-store write is sitting in
   the dead-letter queue for any constituent transfer, minting DEFERS until
   reconciliation drains — a receipt never fronts an unreconciled ledger.
 - **Amounts as string decimals.** `amountUsd` is computed, not stored:
@@ -2092,7 +2092,7 @@ transition.
 | Code | Body `status` | Meaning |
 |---|---|---|
 | 202 | `"reserved"` | ID reserved, not yet finalized, TTL not expired. `Cache-Control: no-store`. Page renders "receipt pending…", never an error — a fresh commit legitimately sits here for minutes. Confirmed UNCHANGED by the spec (§10.8): the trailer cites the reserved ID, so a reserved ID must never answer 404. |
-| 202 | `"reconciling"` | ANY closing-but-nonterminal reservation, finalized or not (round-16): some intent is INTENT/SUBMITTING/PENDING, or a terminal outcome is not fully SurrealDB/audit-reconciled. An uncertain SUBMITTING intent is nonterminal by definition — it may yet surface in TigerBeetle. No cacheable 410 until every condition resolves. `no-store`. (§10.14 retired this row's former third clause — a forced-fallback session receipt that "has not finished anchoring" no longer holds at 202; once MINTED it is served at 200 `verified_checkpoint` like any other receipt, whatever its publication state.) |
+| 202 | `"reconciling"` | ANY closing-but-nonterminal reservation, finalized or not (round-16): some intent is INTENT/SUBMITTING/PENDING, or a terminal outcome is not fully record-store/audit-reconciled. An uncertain SUBMITTING intent is nonterminal by definition — it may yet surface in TigerBeetle. No cacheable 410 until every condition resolves. `no-store`. (§10.14 retired this row's former third clause — a forced-fallback session receipt that "has not finished anchoring" no longer holds at 202; once MINTED it is served at 200 `verified_checkpoint` like any other receipt, whatever its publication state.) |
 | 410 | `"cancelled"` / `"expired"` | Terminal: the reservation was cancelled by its owner or expired server-side — reachable ONLY for reservations with zero admitted intents (round-11 F1); an expiration tombstone persists, so an allocated ID answers 410 forever (round-12). Cacheable ≤1h. Renders as "reservation ended without a receipt" — loud on a commit, expected on abandoned work. Cancellation authorizes against the reservation owner / billing principal (or a delegated orchestrator capability) in the same transaction as the state CAS — reservation IDs are public by design (trailers), and an unauthorized caller receives the 404 shape (review-gate R7). |
 | 410 | `"billedUnfinalized"` | Terminal, NON-GREEN: the reservation billed (≥1 POST) but never finalized; a spend-only session receipt exists under a SEPARATE linked ID referenced in the body (round-14 F2). Loud on a commit — the trailer's claim was never proven. Cacheable ≤1h. **The bundle's ut1 re-expression (§10.15) IS applied** — its concrete amended shape is transcribed from §4.2 under "Non-receipt response bodies", which supersedes the older description still carried in the content-pinned section. |
 | 410 | `"notMinted"` | Terminal: at least one intent was admitted, ALL intents are terminal, and ZERO TigerBeetle transfers POSTed — actual transfers VOIDed; pre-ledger intents may be REJECTED or ABORTED_NOT_SUBMITTED (round-12 definition). Nothing billable settled, nothing to prove, and this can never change (round-8 F4). Cacheable ≤1h. The page renders "no billable work settled under this receipt ID" — distinct from both an error and a green check. |
@@ -2257,7 +2257,7 @@ consumer could not obtain a trustworthy answer at all.
    always the FULL oid + algorithm. The spec tightened the display half into a
    presence rule: `repo` is ABSENT unless disclosure is authorized, so this is
    no longer a per-commit judgement call but a mint-side authorization check.
-2. ~~Proof size bound~~ **RESOLVED (Codex F1 remediation, revised by
+2. ~~Proof size bound~~ **RESOLVED (review F1 remediation, revised by
    §10.10):** the receipt attests exactly ONE leaf — the `receipt_settled`
    mint event, embedded as the chain's real envelope. The proof structures are
    `MerkleInclusionProof` (the audit layer's, verbatim) plus a
@@ -2344,7 +2344,7 @@ BEFORE any POST submission; (3) only then POST_SUBMITTING with
 diverge from the durably recorded usage. TigerBeetle
 cannot POST above the immutable pending amount, so a provider response
 exceeding the bound is an integrity incident, never a normal VOID — without the ceiling, over-hold usage
-leaves an intent that can neither POST nor VOID, reconciling forever. All of it flows through SurrealDB, the
+leaves an intent that can neither POST nor VOID, reconciling forever. All of it flows through the record store, the
 audit record, and DLQ replay. This ceiling chain is also what makes the
 spec's `postedUsertokens === assessedUsertokens` rule true by construction:
 every POST carries `amount === actualAmount` under a bound, so a conformant
@@ -2372,7 +2372,7 @@ receipt can be produced at all:
    requires the served history to root at exactly that segment.
 2. **Reconciliation oracle** — a real transfer-set check
    (`verifyTripleConsistency`, or an equivalent transferId-join over
-   TB/Surreal/chain for the session's set). The ±1-token per-user balance
+   TB/record-store/chain for the session's set). The ±1-token per-user balance
    compare does not qualify, and without it there is no mintability test.
 3. **Pricing table versioning** — a `PRICING_TABLE_VERSION` analog so
    `pricing.tableVersions` is populatable; rate deployments must leave a trace.

@@ -188,7 +188,7 @@ test("missing nested cache_creation defaults {5m: flat, 1h: 0}; absent speed def
 });
 
 test("missing/unusable input or output counter: record REFUSED and counted malformed (D5)", () => {
-	// Codex PR-91 #2. Coercing an absent counter to 0 makes the fake client
+	// review PR-91 #2. Coercing an absent counter to 0 makes the fake client
 	// report numeric zeros, so core labels the receipt usageSource "provider"
 	// and the rollup prices a real call at the 1-usertoken floor — a fabricated
 	// provider-metered zero, exactly the mislabel D5 kills. Unusable means the
@@ -204,7 +204,7 @@ test("missing/unusable input or output counter: record REFUSED and counted malfo
 });
 
 test("a REFUSED final occurrence refuses the whole id; the counter counts RECORDS", () => {
-	// Codex PR-91 round 2, #3. Last-occurrence-wins is the parser's dedup
+	// review PR-91 round 2, #3. Last-occurrence-wins is the parser's dedup
 	// contract, and a refusal is an occurrence: a cumulative rewrite whose
 	// counters are unusable SUPERSEDES the earlier line, so shipping that
 	// earlier (understated) record publishes a call the transcript has since
@@ -236,7 +236,7 @@ test("a REFUSED final occurrence refuses the whole id; the counter counts RECORD
 });
 
 test("cache-tier fallback matches core's fromAnthropicUsage precedence exactly", () => {
-	// Codex PR-91 #3. Presence of the cache_creation OBJECT must not select the
+	// review PR-91 #3. Presence of the cache_creation OBJECT must not select the
 	// nested branch: core falls back to the flat counter whenever NEITHER tier
 	// yields a usable number, and recording zero there underprices the call
 	// against the very receipt core mints from these numbers. Expected values

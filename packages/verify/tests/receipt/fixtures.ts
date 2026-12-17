@@ -1843,7 +1843,7 @@ export const SEMANTIC_VECTORS: readonly Vector[] = [
 		"semantics/repo-local-path",
 		"`repo` is the canonical <providerHost>/<owner>/<name> form and NOTHING else — a local filesystem path is not it.",
 		(p) => {
-			work(p).repo = "/Users/cam/private/customer-acme/secret";
+			work(p).repo = "/Users/someone/private/customer-acme/secret";
 		},
 	),
 	semantic(

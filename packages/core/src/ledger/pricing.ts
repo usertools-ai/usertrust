@@ -981,7 +981,7 @@ function clampWrite1h(write1h: number, write: number): number {
  * from the record would understate the bill: the same failure direction this
  * whole ship exists to kill.
  *
- * THE RESULT IS FROZEN (Codex PR-85 P1-2), and that is load-bearing rather than
+ * THE RESULT IS FROZEN (review PR-85 P1-2), and that is load-bearing rather than
  * hygienic. One snapshot is resolved per governed call and then shared by every
  * record surface that call produces — the estimate-priced stream handle HANDED
  * TO THE CALLER before the stream is consumed, the `llm_call` chain event
@@ -1010,7 +1010,7 @@ export function resolveAppliedRates(rowRates: ModelRates, promptTokens?: number)
 
 /**
  * An INDEPENDENT frozen copy of a resolved rate snapshot, for one record
- * surface (Codex PR-85 P1-2).
+ * surface (review PR-85 P1-2).
  *
  * `resolveAppliedRates` already freezes, so this is defence in depth rather
  * than the primary guard: it means no two surfaces of a call — caller-visible
@@ -1150,7 +1150,7 @@ function tieredCostRaw(
 		Math.max(inTok + cacheReadTok + cacheWriteTok, usableCount(promptTokensFloor)),
 	);
 
-	// OPERATION ORDER IS PART OF THE CONTRACT (Codex PR-85 P2-4). Multiply THEN
+	// OPERATION ORDER IS PART OF THE CONTRACT (review PR-85 P2-4). Multiply THEN
 	// divide — `(tokens * ratePer1k) / 1000`, never `(tokens / 1000) * ratePer1k`.
 	// The two are equal in real arithmetic and NOT equal in IEEE-754: `560 / 1000`
 	// is inexact, so the divide-first form yields 7.000000000000001 where the

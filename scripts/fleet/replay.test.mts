@@ -309,7 +309,7 @@ test("crash recovery: INTENT + chain event without DONE resolves from the chain,
 	assert.equal(done.costCenter, tag);
 
 	// …and the crashed run's receipt store gets the row it never wrote, rebuilt
-	// from that same chain event (Codex PR-91 round 2, #1a). Marking DONE with
+	// from that same chain event (review PR-91 round 2, #1a). Marking DONE with
 	// no row is how a real call ends up in the chain forever but absent from
 	// every rollup — see the dedicated test below.
 	const recoveredStore = readStore(join(dir, "store2.jsonl"));
@@ -329,7 +329,7 @@ test("crash recovery: INTENT + chain event without DONE resolves from the chain,
 });
 
 test("crash between the chain event and the store append: the rollup still counts the call", async (t) => {
-	// Codex PR-91 round 2, #1a — the P1. The mint order is: chain event →
+	// review PR-91 round 2, #1a — the P1. The mint order is: chain event →
 	// receipt-store append → DONE. A crash in the middle window left recovery a
 	// tag to find, so it wrote DONE, the id became `seen()` forever, and the
 	// call lived in the chain with NO store row: chained, verifiable, and
@@ -451,7 +451,7 @@ test("crash AFTER the store append: recovery reuses the surviving row, never dup
 });
 
 test("crash recovery: a tagged FAILURE/DENIAL event never satisfies recovery — the record replays", async (t) => {
-	// The P1 (Codex PR-91 #1). Every one of these kinds carries `data.costCenter`
+	// The P1 (review PR-91 #1). Every one of these kinds carries `data.costCenter`
 	// when the call was attributed, so a tag-only lookup would find one and write
 	// DONE for a call that produced NO receipt — the record is then filtered out
 	// forever and a real call vanishes from the ledger. Note `llm_call_failed`
@@ -540,7 +540,7 @@ test("auditDegraded receipt aborts the run: no DONE, no receipt-store line", asy
 });
 
 test("receipt store: replay repairs a crashed run's torn tail before appending", async (t) => {
-	// The call site for the repair (Codex PR-91 #4). Without it the next append
+	// The call site for the repair (review PR-91 #4). Without it the next append
 	// glues itself onto the uncommitted bytes and the resulting INTERIOR
 	// malformed line makes every later rollup of this month throw — permanently.
 	const dir = tempDir(t);
