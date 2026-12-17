@@ -145,9 +145,9 @@ export function earnedMedals(facts: VaultFacts): Medal[] {
 }
 
 /**
- * Whether the mirror cannot be counted yet or at all: a line that could not be read, a mirror that contradicts itself,
- * or a checkpoint that covers more events than this server has read so far. One such thing and the whole mirror earns
- * nothing for now.
+ * Whether the mirror cannot be counted: a line that could not be read, a mirror that contradicts itself, or a
+ * checkpoint that names more events than this server has read. One such thing and the whole mirror earns nothing; the
+ * last clears only when the events read reach that checkpoint.
  */
 function mirrorDamaged(facts: VaultFacts): boolean {
 	return facts.mirrorUnreadable > 0 || facts.mirrorContradictions > 0 || facts.mirrorAhead;
@@ -156,8 +156,8 @@ function mirrorDamaged(facts: VaultFacts): boolean {
 /**
  * The honest status line for a checkpoint mirror that cannot be counted, or null when it can (or when there is no
  * mirror). It is shown beside the medals, never as one: a damaged or contradictory record is exactly when no Anchored
- * medal may appear, and a medal drawn from it would claim more than this machine can read. A mirror that is only ahead
- * of what has been read so far is told apart from one that contradicts itself: it passes, and says so.
+ * medal may appear, and a medal drawn from it would claim more than this machine can read. A mirror that is ahead of
+ * the events read is told apart from one that contradicts itself, and says so in its own words.
  */
 export function mirrorProblem(facts: VaultFacts): string | null {
 	if (facts.mirrorUnreadable > 0) {
@@ -167,6 +167,6 @@ export function mirrorProblem(facts: VaultFacts): string | null {
 		return "The checkpoint record on this machine disagrees with itself, so no checkpoint is counted.";
 	}
 	return facts.mirrorAhead
-		? "The checkpoint record on this machine is ahead of the events read so far, so no checkpoint is counted yet."
+		? "The checkpoint record on this machine is ahead of the events read, so no checkpoint is counted until they reach it."
 		: null;
 }

@@ -123,7 +123,7 @@ describe("earnedMedals", () => {
 		});
 		expect(earnedMedals(past).map((m) => m.id)).toEqual(["chained"]);
 		expect(mirrorProblem(past)).toBe(
-			"The checkpoint record on this machine is ahead of the events read so far, so no checkpoint is counted yet.",
+			"The checkpoint record on this machine is ahead of the events read, so no checkpoint is counted until they reach it.",
 		);
 		expect(mirrorProblem(past)).not.toContain("disagrees");
 		const atEdge = facts({

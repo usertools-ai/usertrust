@@ -223,11 +223,11 @@ export interface VaultFacts {
 	/** How many ways the mirror contradicts itself (more than one vault, a number repeated with different content or skipped, a tree size that falls); 0 when consistent. */
 	mirrorContradictions: number;
 	/**
-	 * Whether the newest checkpoint covers more events than this server has read. A checkpoint is written as soon as
-	 * the events it covers are, and the server's view of the log trails by a moment (or, for a rotated segment that
-	 * arrives after its checkpoint, until its next read), so this is a state that passes, not a contradiction: no
-	 * checkpoint is counted while it holds, and nothing is said about the vault. The route never reads the log to
-	 * make it pass; the watcher's own reload does, and the next ask shows it.
+	 * Whether the newest checkpoint names more events than this server has read. It is not a contradiction. No
+	 * checkpoint is counted while it holds, and it clears only when the events read reach that checkpoint. It is seen
+	 * for a moment after a checkpoint is written, because the server's view of the log trails the log; one that stays
+	 * means the log holds fewer events than the checkpoints name, and `usertrust verify` tells which. The route never
+	 * reads the log to settle it; the watcher's own reload does, and the next ask shows the result.
 	 */
 	mirrorAhead: boolean;
 }

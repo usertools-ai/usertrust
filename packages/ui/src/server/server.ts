@@ -879,9 +879,10 @@ export async function createUiServer(
 			// Same shape as /api/totals: a fault is a 500 with a fixed message, never a throw out of the listener.
 			try {
 				// The mirror is read now; the events are the state the watcher last built. A checkpoint written just after
-				// that state reads as ahead (`mirrorAhead`), a state that passes: this route never reads the log itself, so
-				// it cannot race an append, cannot be made to read the whole vault by what it is asked, and has nothing to
-				// remember. The watcher's own reload catches up and the next ask shows it.
+				// that state reads as ahead (`mirrorAhead`): no checkpoint is counted until the events read reach it. This
+				// route never reads the log itself, so it cannot race an append, cannot be made to read the whole vault by
+				// what it is asked, and has nothing to remember. The watcher's own reload moves the state and the next ask
+				// shows the result.
 				const checkpoints = readCheckpoints();
 				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
 			} catch {

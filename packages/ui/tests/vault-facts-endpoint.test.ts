@@ -558,7 +558,7 @@ describe("a checkpoint written after the state was cached", () => {
 			expect(body.chainValid).toBe(true);
 			// Chained stands on its own; Anchored waits; the status line says what is true.
 			expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
-			expect(mirrorProblem(body)).toContain("ahead of the events read so far");
+			expect(mirrorProblem(body)).toContain("ahead of the events read");
 			expect(mirrorProblem(body)).not.toContain("disagrees");
 		}
 		// A request never reads the vault: that is the watcher's work.
@@ -566,16 +566,38 @@ describe("a checkpoint written after the state was cached", () => {
 	});
 
 	it("earns Anchored once the watcher has caught up, and no longer reports ahead", async () => {
-		__tailTestSeam.backstopMs = 50;
 		await seed(3);
 		await start();
+		// Listen to the server's own stream first: the watcher announces the new summary there, so the test waits for
+		// that announcement, not for a stretch of time.
+		const stream = new AbortController();
+		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/tail`, {
+			signal: stream.signal,
+		});
+		const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+		const decoder = new TextDecoder();
 		await seed(3);
 		writeHealthyMirror();
-		let body = await askFacts();
-		for (let i = 0; i < 100 && body.mirrorAhead; i++) {
-			await new Promise((r) => setTimeout(r, 50));
-			body = await askFacts();
+		let pending = "";
+		let caughtUp = false;
+		while (!caughtUp) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			pending += decoder.decode(value, { stream: true });
+			const frames = pending.split("\n\n");
+			pending = frames.pop() ?? "";
+			for (const frame of frames) {
+				const data = /^event: summary\ndata: (.*)$/m.exec(frame)?.[1];
+				if (
+					data !== undefined &&
+					(JSON.parse(data) as { chain: { events: number } }).chain.events === 6
+				)
+					caughtUp = true;
+			}
 		}
+		stream.abort();
+		expect(caughtUp).toBe(true);
+		const body = await askFacts();
 		expect(body.mirrorAhead).toBe(false);
 		expect(body.events).toBe(6);
 		expect(mirrorProblem(body)).toBeNull();
