@@ -229,7 +229,7 @@ describe("headless authorize routes attributed holds to the envelope", () => {
 	});
 
 	it("returns a JSON-serializable handle for an ATTRIBUTED authorization", async () => {
-		// Regression pin (Codex P2). An attributed handle used to carry the resolved
+		// Regression pin (review P2). An attributed handle used to carry the resolved
 		// envelope, whose `accountId` is a bigint — so `JSON.stringify(auth)` threw
 		// "Do not know how to serialize a BigInt" for exactly the attributed case,
 		// while an unattributed handle serialized fine. Integrations that log or

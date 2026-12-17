@@ -27,7 +27,7 @@
  * settle — and the whole agent turn hangs.
  *
  * The absence of this consumption shape from the test suite is what let the
- * Codex PR-82 findings through, so it is the shape every case here uses:
+ * review PR-82 findings through, so it is the shape every case here uses:
  * `consumeLikeOpenClawLoop` + `PinnedEventStream` (both in `host-fixtures.ts`,
  * both ported line-for-line from the pinned tarballs).
  */

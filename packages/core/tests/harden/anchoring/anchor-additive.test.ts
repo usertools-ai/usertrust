@@ -159,7 +159,7 @@ describe("HARDEN: anchoring additive proofs", () => {
 		// instruction is to raise the number to fit the work, not the
 		// reverse.
 		//
-		// 7500 → 7800, the Codex Tier-0 review round (2026-08-12), same amended
+		// 7500 → 7800, the Tier-0 review round (2026-08-12), same amended
 		// §7 process. (a) re-verified directly: assertions 4 and 5 above are the
 		// real invariant and both still pass — every import in
 		// packages/verify/src is `node:*` or `./`-relative (the only new one is
@@ -184,7 +184,7 @@ describe("HARDEN: anchoring additive proofs", () => {
 		//     `writeAllSync` before the exit.
 		// Post-review total: 7670. 7800 leaves 130 lines of headroom.
 		//
-		// 7800 → 8400, the Codex Tier-0 FORMAT round (2026-08-12), same amended
+		// 7800 → 8400, the Tier-0 FORMAT round (2026-08-12), same amended
 		// §7 process. (a) re-verified directly: assertions 4 and 5 above still
 		// pass — every import in `packages/verify/src` is `node:*` or
 		// `./`-relative and `dependencies` is still `{}`; no file was vendored
@@ -212,7 +212,7 @@ describe("HARDEN: anchoring additive proofs", () => {
 		// Post-round total: 8192. 8400 leaves 208 lines of headroom rather than
 		// trimming a Tier-0 table to fit a number.
 		//
-		// 8400 → 8700, the THIRD Codex Tier-0 round (2026-08-12), same amended §7
+		// 8400 → 8700, the THIRD Tier-0 round (2026-08-12), same amended §7
 		// process. (a) re-verified directly: assertions 4 and 5 above still pass —
 		// every import in `packages/verify/src` is `node:*` or `./`-relative
 		// (`node:crypto`, `node:fs`, `node:path`, and nothing else) and
@@ -250,7 +250,7 @@ describe("HARDEN: anchoring additive proofs", () => {
 		// — recorded here rather than each raising the number, because the
 		// headroom held. (a) re-verified at each: assertions 4 and 5 above still
 		// pass, `dependencies` is still `{}`, no file was vendored and no
-		// mirrored file was edited. (b) what was added, all of it closing Codex
+		// mirrored file was edited. (b) what was added, all of it closing review
 		// Tier-0 findings, none of it new surface:
 		//   · round 4 (16dc595, +1) — the arrival-context regating and the
 		//     absent/malformed split; the total this comment first recorded.

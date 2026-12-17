@@ -452,7 +452,7 @@ test("bySession folds everything beyond the top 8 into 'other'", () => {
 // ── receipt-store tail repair ──
 
 test("receipt store: a torn final line is DISCARDED before the next append, not just skipped", (t) => {
-	// Codex PR-91 #4. The reader tolerates an unterminated final line, but the
+	// review PR-91 #4. The reader tolerates an unterminated final line, but the
 	// bytes stay on disk: the next append concatenates onto them and produces a
 	// newline-terminated malformed INTERIOR line, which the reader then refuses
 	// forever — every later rollup dies on a month that can never be repaired by
@@ -601,7 +601,7 @@ test("publish refuses when a DONE auditHash is missing from the month chain", as
 });
 
 test("publish refuses when a chained call has NO receipt-store row", async (t) => {
-	// Codex PR-91 round 2, #1(b) — the missing direction. The rollup checks
+	// review PR-91 round 2, #1(b) — the missing direction. The rollup checks
 	// store → chain (nothing unchained reaches the page); nothing checked
 	// chain → store, so a call whose store append was lost (crash between the
 	// chain event and the append) simply vanished from the summary and the page
@@ -703,7 +703,7 @@ test("publish refuses when usertrust-verify exits non-zero", (t) => {
 // ── CLI entry: the build check runs before any workspace import ──
 
 test("dist preflight: the CLI entry statically imports node builtins ONLY", () => {
-	// Codex PR-91 #6. ESM resolves every static import before the importing
+	// review PR-91 #6. ESM resolves every static import before the importing
 	// module's first statement runs, so a friendly "run npx tsc -b" check cannot
 	// live downstream of `import … from "usertrust"`: on a clean checkout
 	// (dist/ gitignored, `npm ci` does not build workspaces) the operator gets
@@ -730,7 +730,7 @@ test("dist preflight: the probe answers built vs unbuilt roots", (t) => {
 // ── publish month ──
 
 test("publish month is frozen at the clock captured at run START", () => {
-	// Codex PR-91 #5. A long replay can cross a UTC month boundary; recomputing
+	// review PR-91 #5. A long replay can cross a UTC month boundary; recomputing
 	// the month afterwards points the publish at a month the run never touched —
 	// its journal was never opened, so the summary is empty or wrong.
 	const startMs = Date.parse("2026-08-31T23:58:00.000Z");
@@ -746,7 +746,7 @@ test("publish month is frozen at the clock captured at run START", () => {
 // ── scan report ──
 
 test("scan report counts records refused for unusable token counters", (t) => {
-	// The reporting half of Codex PR-91 #2: refusals are surfaced, never silent.
+	// The reporting half of review PR-91 #2: refusals are surfaced, never silent.
 	const dir = tempDir(t);
 	const projects = join(dir, "projects");
 	mkdirSync(join(projects, "proj"), { recursive: true });
@@ -777,7 +777,7 @@ test("scan report counts records refused for unusable token counters", (t) => {
 });
 
 test("an id deferred by ANY active file is deferred everywhere — the stale copy never ships", (t) => {
-	// Codex PR-91 round 2, #2: the cross-FILE twin of the A→B→A quiescence bug
+	// review PR-91 round 2, #2: the cross-FILE twin of the A→B→A quiescence bug
 	// (spec r2/C2). The same message id lives in an OLD quiescent transcript and
 	// in the continuation that is still being written; per-file deferral only
 	// suppressed the active file's copy, so the run ingested the OLD, superseded
@@ -849,13 +849,13 @@ test("an id deferred by ANY active file is deferred everywhere — the stale cop
 // ── allowlist mangling ──
 
 test("project-dir allowlist computes both historical manglings from real paths", () => {
-	const allow = projectDirAllowlist(["/Users/camhome/usertrust"]);
-	assert.ok(allow.exact.has("-Users-camhome-usertrust"));
+	const allow = projectDirAllowlist(["/Users/someone/usertrust"]);
+	assert.ok(allow.exact.has("-Users-someone-usertrust"));
 	// Claude Code has used two manglings over time: slash→dash with dots kept,
 	// and every non-alphanumeric→dash. Both worktree prefixes must be covered.
-	assert.ok(allow.prefixes.includes("-Users-camhome-usertrust-.worktrees-"));
-	assert.ok(allow.prefixes.includes("-Users-camhome-usertrust--worktrees-"));
+	assert.ok(allow.prefixes.includes("-Users-someone-usertrust-.worktrees-"));
+	assert.ok(allow.prefixes.includes("-Users-someone-usertrust--worktrees-"));
 	// A sibling dir that merely shares the name must not prefix-match.
-	const name = "-Users-camhome-usertrust-foo";
+	const name = "-Users-someone-usertrust-foo";
 	assert.ok(!allow.exact.has(name) && !allow.prefixes.some((p) => name.startsWith(p)));
 });

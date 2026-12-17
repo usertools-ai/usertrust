@@ -1451,7 +1451,7 @@ describe("step 7 — §2's canonical provider-URL form for work.repo", () => {
 
 	it("refuses everything §2 says it is NOT — a public document must not carry a path", () => {
 		for (const repo of [
-			"/Users/cam/private/customer-acme/secret",
+			"/Users/someone/private/customer-acme/secret",
 			"../../etc/passwd",
 			"github.com/usertools-ai/usertrust/tree/main",
 			"https://github.com/usertools-ai/usertrust",
