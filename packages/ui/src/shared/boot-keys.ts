@@ -14,6 +14,8 @@ export interface BootKeyInput {
 	metaKey?: boolean;
 	altKey?: boolean;
 	isComposing?: boolean;
+	/** The physical key (`KeyA`): the same before and after a modifier changes what `key` says. */
+	code?: string;
 	/** Set on the auto-repeats of a key that is held down (not on its first press). */
 	repeat?: boolean;
 }
@@ -25,10 +27,10 @@ export interface BootKeyInput {
  */
 export type BootKeyVerdict = "pass" | "focus-off" | "skip";
 
-/** Keys that are only a modifier or a lock: pressing one on the way to a shortcut is not a request to skip. */
 /** F1 to F12: the browser's own (help, reload, full screen, the developer tools). */
 const FUNCTION_KEY = /^F(?:[1-9]|1[0-2])$/;
 
+/** Keys that are only a modifier or a lock: pressing one on the way to a shortcut is not a request to skip. */
 const MODIFIER_KEYS: ReadonlySet<string> = new Set([
 	"Shift",
 	"Control",

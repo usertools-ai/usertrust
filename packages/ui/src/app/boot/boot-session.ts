@@ -183,9 +183,13 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 	// which the press itself did not. The repeats of that one key are consumed until it is let go, or any other key is
 	// pressed (a fresh press means it is no longer the one held), or the page leaves.
 	let release: (() => void) | null = null;
-	const holdRepeats = (key: string): void => {
+	// The held key is told by its physical code, which a modifier let go of in between does not change (Shift+A skips as
+	// "A", and its repeats then arrive as "a"); a key that reports no code is told by its `key`.
+	const keyId = (e: BootKeyEvent): string =>
+		e.code !== undefined && e.code !== "" ? `code:${e.code}` : `key:${e.key}`;
+	const holdRepeats = (id: string): void => {
 		const onRepeat = (e: BootKeyEvent): void => {
-			if (e.key === key && e.repeat === true) {
+			if (keyId(e) === id && e.repeat === true) {
 				e.preventDefault();
 				e.stopPropagation();
 				return;
@@ -193,7 +197,7 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 			if (e.repeat !== true) release?.();
 		};
 		const onUp = (e: BootKeyEvent): void => {
-			if (e.key === key) release?.();
+			if (keyId(e) === id) release?.();
 		};
 		release = () => {
 			release = null;
@@ -204,8 +208,14 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 				// A listener that cannot be removed stays; it consumes only repeats of one key.
 			}
 		};
-		target.addEventListener("keydown", onRepeat, true);
-		target.addEventListener("keyup", onUp, true);
+		// Both listeners or neither: one that cannot be added takes the other away again, so no repeat is consumed
+		// by a hold that has no way to end.
+		try {
+			target.addEventListener("keyup", onUp, true);
+			target.addEventListener("keydown", onRepeat, true);
+		} catch {
+			release();
+		}
 	};
 
 	const onKey = (e: BootKeyEvent): void => {
@@ -217,10 +227,10 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 			attempt(() => env.focusOff());
 			return;
 		}
-		const key = e.key;
+		const id = keyId(e);
 		end();
 		try {
-			holdRepeats(key);
+			holdRepeats(id);
 		} catch {
 			// The boot is over; a hold that cannot be set up only means the repeats reach the desk, as before.
 		}

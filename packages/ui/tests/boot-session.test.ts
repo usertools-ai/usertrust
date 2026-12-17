@@ -80,9 +80,10 @@ function fakeTarget() {
 			for (const e of [...entries]) if (e.type === "resize") (e.fn as () => void)();
 		},
 		/** A key let go: delivered to the keyup listeners now on the window. */
-		keyup(key: string): KeyProbe {
+		keyup(key: string, code?: string): KeyProbe {
 			const probe: KeyProbe = {
 				key,
+				...(code !== undefined ? { code } : {}),
 				prevented: false,
 				stopped: false,
 				preventDefault() {
@@ -611,19 +612,52 @@ describe("a key held past the end", () => {
 		}
 	});
 
-	it("goes on, with the repeats left to the desk, when the hold cannot be set up", async () => {
+	it("lets go of the key by its physical code, so a modifier let go of in between does not free its repeats", async () => {
 		const r = rig();
 		await flush();
-		const real = r.target.addEventListener.bind(r.target) as (...a: unknown[]) => void;
-		let armed = false;
-		r.target.addEventListener = ((type: string, fn: unknown, capture: boolean) => {
-			if (armed && type === "keyup") throw new Error("no keyup");
-			real(type, fn, capture);
-		}) as never;
-		armed = true;
-		const first = r.key({ key: "x" });
-		expect(first.prevented).toBe(true);
-		expect(r.counts.ended).toBe(1);
+		r.time.advance(100);
+		// Shift+A: the key reads "A" at the press, "a" once Shift is let go; the code is KeyA throughout.
+		expect(r.key({ key: "A", code: "KeyA" }).prevented).toBe(true);
+		const rep = r.key({ key: "a", code: "KeyA", repeat: true });
+		expect(rep.prevented).toBe(true);
+		expect(rep.stopped).toBe(true);
+		// Its keyup reads "a" as well, and ends the hold; another key's keyup does not.
+		r.keyup("s", "KeyS");
+		expect(r.count()).toBe(2);
+		r.keyup("a", "KeyA");
+		expect(r.count()).toBe(0);
+		expect(r.key({ key: "a", code: "KeyA", repeat: true }).prevented).toBe(false);
+	});
+
+	it("does not take a different physical key's repeats for the held key's, though they read the same", async () => {
+		const r = rig();
+		await flush();
+		r.time.advance(100);
+		r.key({ key: "1", code: "Digit1" });
+		const pad = r.key({ key: "1", code: "Numpad1", repeat: true });
+		expect(pad.prevented).toBe(false);
+	});
+
+	it("goes on when the hold cannot be set up, and takes back what it had added", async () => {
+		for (const failing of ["keyup", "keydown"]) {
+			const r = rig();
+			await flush();
+			const real = r.target.addEventListener.bind(r.target) as (...a: unknown[]) => void;
+			let armed = false;
+			r.target.addEventListener = ((type: string, fn: unknown, capture: boolean) => {
+				if (armed && type === failing) throw new Error(`no ${failing}`);
+				real(type, fn, capture);
+			}) as never;
+			armed = true;
+			const first = r.key({ key: "x", code: "KeyX" });
+			expect(first.prevented, failing).toBe(true);
+			expect(r.counts.ended, failing).toBe(1);
+			// Nothing is left on the window, so the repeats are the desk's.
+			expect(r.count(), failing).toBe(0);
+			const rep = r.key({ key: "x", code: "KeyX", repeat: true });
+			expect(rep.prevented, failing).toBe(false);
+			expect(rep.stopped, failing).toBe(false);
+		}
 	});
 });
 
