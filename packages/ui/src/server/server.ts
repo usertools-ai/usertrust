@@ -878,7 +878,15 @@ export async function createUiServer(
 		if (url.pathname === "/api/vault-facts") {
 			// Same shape as /api/totals: a fault is a 500 with a fixed message, never a throw out of the listener.
 			try {
-				sendJson(res, 200, vaultFactsOf(state, readCheckpoints()), { "cache-control": "no-store" });
+				const checkpoints = readCheckpoints();
+				// The mirror is read now but the events come from the state the watcher last refreshed (a debounce and a
+				// backstop behind the log). A checkpoint written just after a state was cached covers events that state
+				// has not read yet: read them once before judging, so a healthy vault is not called a contradiction. Only
+				// a mirror still ahead after that reads as ahead.
+				if ((checkpoints.newest?.treeSize ?? 0) > state.summary.chain.events) {
+					handleGrow();
+				}
+				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
 			} catch {
 				if (!res.headersSent) sendJson(res, 500, { error: "vault facts failed" });
 				else res.destroy();

@@ -2,10 +2,21 @@
 // Copyright 2026 Usertools, Inc.
 
 import { execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdirSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import {
+	type AnchorRecord,
+	anchorPayloadHash,
+	buildMerkleTree,
+	GENESIS_HASH,
+	verifyVaultReading,
+	verifyVaultWithAnchors,
+} from "usertrust-verify";
+import { afterEach, describe, expect, it } from "vitest";
 import type { UiServer } from "../src/server/server.js";
+import { __tailTestSeam } from "../src/server/tail.js";
 import { digestCheckpoints } from "../src/server/vault-facts.js";
 import type { VaultFacts } from "../src/shared/api.js";
 import { MAX_WAVES } from "../src/shared/boot-plan.js";
@@ -31,6 +42,42 @@ function record(seq: number, treeSize: number, timestamp: string, vaultId = VAUL
 	};
 }
 
+/**
+ * Fills in what a real mirror carries and the fixtures leave as the placeholder: record 1 holds the genesis value, every
+ * later one the payload hash of the record before it (any twin's will do), and a tree size has one Merkle root. A value
+ * a test sets itself (anything but the placeholder) is kept, so a damaged mirror is one field away from a good one.
+ * Order in the file is kept; the links follow the order of the numbers.
+ */
+function linked<T extends object>(lines: readonly T[]): T[] {
+	const recs = lines as unknown as AnchorRecord[];
+	const out = recs.map((r) => ({ ...r })) as {
+		-readonly [K in keyof AnchorRecord]: AnchorRecord[K];
+	}[];
+	const order = recs
+		.map((_, i) => i)
+		.sort((a, b) => (recs[a]?.anchorSeq ?? 0) - (recs[b]?.anchorSeq ?? 0) || a - b);
+	let survivor: AnchorRecord | undefined;
+	let groupPrev: AnchorRecord | undefined;
+	let groupSeq: number | undefined;
+	for (const i of order) {
+		const r = out[i] as (typeof out)[number];
+		const isFirstOfGroup = r.anchorSeq !== groupSeq;
+		if (isFirstOfGroup) {
+			groupPrev = survivor;
+			groupSeq = r.anchorSeq;
+		}
+		if (r.prevAnchorHash === HEX) {
+			r.prevAnchorHash =
+				r.anchorSeq === 1 ? GENESIS_HASH : groupPrev ? anchorPayloadHash(groupPrev) : HEX;
+		}
+		if (r.merkleRoot === HEX) {
+			r.merkleRoot = createHash("sha256").update(`root:${r.treeSize}`).digest("hex");
+		}
+		if (isFirstOfGroup) survivor = r;
+	}
+	return out as unknown as T[];
+}
+
 describe("GET /api/vault-facts", () => {
 	const vault = useVaultServer();
 	const { start, seed, tamper, dir } = vault;
@@ -46,9 +93,14 @@ describe("GET /api/vault-facts", () => {
 		const folder = join(dir.vaultPath, "audit", "anchors");
 		mkdirSync(folder, { recursive: true });
 		const path = join(folder, "anchors.jsonl");
+		const isRecord = (l: unknown): boolean =>
+			typeof l === "object" && l !== null && "anchorSeq" in l;
+		const linkedRecords = linked(lines.filter(isRecord) as object[]);
+		let next = 0;
+		const written = lines.map((l) => (isRecord(l) ? linkedRecords[next++] : l));
 		writeFileSync(
 			path,
-			`${lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n")}\n`,
+			`${written.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n")}\n`,
 		);
 		if (mtimeSeconds !== undefined) utimesSync(path, mtimeSeconds, mtimeSeconds);
 	}
@@ -139,12 +191,12 @@ describe("GET /api/vault-facts", () => {
 			[record(1, 3, "2026-11-03T15:00:00.000Z"), record(1, 4, "2026-11-03T15:00:00.000Z")],
 			2_000,
 		);
-		expect((await facts()).body.mirrorContradictions).toBe(1);
+		expect((await facts()).body.mirrorContradictions).toBeGreaterThan(0);
 		writeMirror(
 			[record(1, 5, "2026-11-03T15:00:00.000Z"), record(2, 4, "2026-11-03T16:00:00.000Z")],
 			3_000,
 		);
-		expect((await facts()).body.mirrorContradictions).toBe(1);
+		expect((await facts()).body.mirrorContradictions).toBeGreaterThan(0);
 		writeMirror(
 			[record(1, 3, "2026-11-03T15:00:00.000Z"), record(2, 99, "2026-11-03T16:00:00.000Z")],
 			4_000,
@@ -160,17 +212,20 @@ describe("GET /api/vault-facts", () => {
 		expect(earnedMedals((await facts()).body).map((m) => m.id)).toEqual(["chained", "anchored"]);
 	});
 
-	it("takes a pipe at the mirror's path as unreadable and does not wait on it", async () => {
-		await seed(3);
-		const folder = join(dir.vaultPath, "audit", "anchors");
-		mkdirSync(folder, { recursive: true });
-		execFileSync("mkfifo", [join(folder, "anchors.jsonl")]);
-		await start();
-		const { body } = await facts();
-		expect(body.mirrorUnreadable).toBe(1);
-		expect(body.checkpointCount).toBe(0);
-		expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
-	});
+	it.skipIf(process.platform === "win32")(
+		"takes a pipe at the mirror's path as unreadable and does not wait on it",
+		async () => {
+			await seed(3);
+			const folder = join(dir.vaultPath, "audit", "anchors");
+			mkdirSync(folder, { recursive: true });
+			execFileSync("mkfifo", [join(folder, "anchors.jsonl")]);
+			await start();
+			const { body } = await facts();
+			expect(body.mirrorUnreadable).toBe(1);
+			expect(body.checkpointCount).toBe(0);
+			expect(earnedMedals(body).map((m) => m.id)).toEqual(["chained"]);
+		},
+	);
 
 	it("takes a failure other than 'not there' as unreadable, not as no mirror", async () => {
 		await seed(3);
@@ -231,6 +286,8 @@ describe("GET /api/vault-facts", () => {
 describe("digestCheckpoints", () => {
 	const rec = (seq: number, treeSize: number, vaultId = VAULT_ID) =>
 		record(seq, treeSize, "2026-11-03T15:00:00.000Z", vaultId);
+	const digest = (records: readonly object[]) =>
+		digestCheckpoints(linked(records) as unknown as AnchorRecord[], 0);
 
 	it("is empty for no record", () => {
 		expect(digestCheckpoints([], 0)).toEqual({
@@ -245,7 +302,7 @@ describe("digestCheckpoints", () => {
 	});
 
 	it("orders by number and takes the id from the first checkpoint, with nothing to contradict", () => {
-		const d = digestCheckpoints([rec(3, 30), rec(1, 10), rec(2, 20)], 0);
+		const d = digest([rec(3, 30), rec(1, 10), rec(2, 20)]);
 		expect(d.count).toBe(3);
 		expect(d.vaultId).toBe(VAULT_ID);
 		expect(d.first).toMatchObject({ seq: 1, treeSize: 10 });
@@ -255,28 +312,237 @@ describe("digestCheckpoints", () => {
 
 	it("takes a repeat that differs only in its time as a benign twin, and a repeat that differs in content as a contradiction", () => {
 		const twin = { ...rec(1, 10), timestamp: "2026-11-03T15:00:05.000Z", sig: "ZGlmZg==" };
-		expect(digestCheckpoints([rec(1, 10), twin], 0)).toMatchObject({ count: 1, contradictions: 0 });
-		expect(digestCheckpoints([rec(1, 10), rec(1, 99)], 0)).toMatchObject({
-			count: 1,
-			contradictions: 1,
-		});
+		expect(digest([rec(1, 10), twin])).toMatchObject({ count: 1, contradictions: 0 });
+		expect(digest([rec(1, 10), rec(1, 99)])).toMatchObject({ count: 1 });
+		expect(digest([rec(1, 10), rec(1, 99)]).contradictions).toBeGreaterThan(0);
 	});
 
 	it("counts records of more than one vault, a skipped number, and a tree size that falls", () => {
-		expect(digestCheckpoints([rec(1, 10), rec(2, 20, "other")], 0).contradictions).toBeGreaterThan(
-			0,
-		);
-		expect(digestCheckpoints([rec(1, 10), rec(3, 30)], 0).contradictions).toBe(1);
-		expect(digestCheckpoints([rec(1, 30), rec(2, 20)], 0).contradictions).toBe(1);
-		expect(digestCheckpoints([rec(1, 10), rec(2, 20), rec(3, 20)], 0).contradictions).toBe(0);
+		expect(digest([rec(1, 10), rec(2, 20, "other")]).contradictions).toBeGreaterThan(0);
+		expect(digest([rec(1, 10), rec(3, 30)]).contradictions).toBeGreaterThan(0);
+		expect(digest([rec(1, 30), rec(2, 20)]).contradictions).toBeGreaterThan(0);
+		expect(digest([rec(1, 10), rec(2, 20), rec(3, 20)]).contradictions).toBe(0);
+	});
+
+	it("counts a first record that does not carry the genesis link", () => {
+		expect(
+			digest([{ ...rec(1, 10), prevAnchorHash: "b".repeat(64) }]).contradictions,
+		).toBeGreaterThan(0);
+		expect(digest([rec(1, 10)]).contradictions).toBe(0);
+	});
+
+	it("counts a record that does not link to the one before it, and accepts the link to either twin", () => {
+		expect(
+			digest([rec(1, 10), { ...rec(2, 20), prevAnchorHash: "b".repeat(64) }]).contradictions,
+		).toBeGreaterThan(0);
+		// The successor links to the later twin (the one that differs only in time and signature): still consistent.
+		const first = linked([rec(1, 10)])[0] as AnchorRecord;
+		const twin = { ...first, timestamp: "2026-11-03T15:00:05.000Z", sig: "ZGlmZg==" };
+		const second = { ...rec(2, 20), prevAnchorHash: anchorPayloadHash(twin) };
+		expect(
+			digestCheckpoints(
+				[
+					first,
+					twin,
+					...linked([second]).map((r) => ({ ...r, prevAnchorHash: anchorPayloadHash(twin) })),
+				],
+				0,
+			).contradictions,
+		).toBe(0);
+	});
+
+	it("counts two neighbours at one tree size that hold different roots, and not the same root", () => {
+		expect(
+			digest([rec(1, 10), { ...rec(2, 10), merkleRoot: "c".repeat(64) }]).contradictions,
+		).toBeGreaterThan(0);
+		expect(digest([rec(1, 10), rec(2, 10)]).contradictions).toBe(0);
+	});
+
+	it("does not call a partial history that starts above 1 a contradiction", () => {
+		expect(digest([rec(5, 50), rec(6, 60)]).contradictions).toBe(0);
 	});
 
 	it("never samples more than MAX_WAVES from a long mirror, first and newest kept", () => {
-		const many = Array.from({ length: 5000 }, (_, i) => rec(i + 1, (i + 1) * 1000));
+		const many = linked(Array.from({ length: 5000 }, (_, i) => rec(i + 1, (i + 1) * 1000)));
 		const d = digestCheckpoints(many, 0);
 		expect(d.count).toBe(5000);
 		expect(d.sample.length).toBe(MAX_WAVES);
 		expect(d.sample[0]?.seq).toBe(1);
 		expect(d.sample[d.sample.length - 1]?.seq).toBe(5000);
+		expect(d.contradictions).toBe(0);
+	});
+});
+
+/**
+ * The digest runs verify's own mirror checks, and this holds it to them: the same vault and the same mirror go through
+ * `verifyVaultWithAnchors` (verify's whole verdict, with a key that signed nothing) and through the route, and a mirror
+ * is a contradiction to the route exactly when verify calls it a mismatch. The fixtures are consistent with the chain
+ * (real roots and heads), so what differs is only what each case damages.
+ */
+describe("the mirror checks agree with usertrust verify", () => {
+	const vault = useVaultServer();
+	const { start, seed, dir } = vault;
+	const trust = {
+		rootPem: generateKeyPairSync("ed25519")
+			.publicKey.export({ type: "spki", format: "pem" })
+			.toString(),
+	};
+	const TS = "2026-11-03T15:00:00.000Z";
+	const ZERO = "b".repeat(64);
+
+	async function setup(): Promise<(seq: number, size: number, extra?: object) => object> {
+		await seed(6);
+		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
+		return (seq, size, extra = {}) => ({
+			...record(seq, size, TS),
+			lastHash: hashes[size - 1],
+			merkleRoot: buildMerkleTree(hashes.slice(0, size)).root,
+			...extra,
+		});
+	}
+	function put(lines: readonly object[]): void {
+		const folder = join(dir.vaultPath, "audit", "anchors");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${linked(lines)
+				.map((l) => JSON.stringify(l))
+				.join("\n")}\n`,
+		);
+	}
+	async function bothVerdicts(): Promise<{ verify: boolean; route: boolean }> {
+		const verdict = verifyVaultWithAnchors(dir.vaultPath, { trust });
+		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
+		const body = (await res.json()) as VaultFacts;
+		return {
+			verify: verdict.anchorState === "ANCHOR_MISMATCH",
+			route: body.mirrorContradictions > 0,
+		};
+	}
+
+	const cases: {
+		name: string;
+		damaged: boolean;
+		make: (m: (seq: number, size: number, extra?: object) => object) => object[];
+	}[] = [
+		{ name: "one checkpoint", damaged: false, make: (m) => [m(1, 3)] },
+		{
+			name: "a linked run with growing sizes",
+			damaged: false,
+			make: (m) => [m(1, 2), m(2, 4), m(3, 6)],
+		},
+		{
+			name: "two neighbours at one size and one root",
+			damaged: false,
+			make: (m) => [m(1, 4), m(2, 4)],
+		},
+		{
+			name: "a benign twin",
+			damaged: false,
+			make: (m) => [
+				m(1, 3),
+				{ ...m(1, 3), timestamp: "2026-11-03T15:00:09.000Z", sig: "ZGlmZg==" },
+			],
+		},
+		{ name: "a partial history that starts at 3", damaged: false, make: (m) => [m(3, 4), m(4, 6)] },
+		{
+			name: "the first record is not linked to genesis",
+			damaged: true,
+			make: (m) => [m(1, 3, { prevAnchorHash: ZERO })],
+		},
+		{
+			name: "a record that does not link to its predecessor",
+			damaged: true,
+			make: (m) => [m(1, 2), m(2, 4, { prevAnchorHash: ZERO })],
+		},
+		{ name: "a skipped number", damaged: true, make: (m) => [m(1, 2), m(3, 4)] },
+		{ name: "a tree size that falls", damaged: true, make: (m) => [m(1, 4), m(2, 2)] },
+		{
+			name: "two neighbours at one size with different roots",
+			damaged: true,
+			make: (m) => [m(1, 4), m(2, 4, { merkleRoot: "c".repeat(64) })],
+		},
+		{
+			name: "records of two vaults",
+			damaged: true,
+			make: (m) => [m(1, 2), m(2, 4, { vaultId: "other" })],
+		},
+		{ name: "a repeat that differs in content", damaged: true, make: (m) => [m(1, 3), m(1, 4)] },
+	];
+
+	for (const c of cases) {
+		it(`${c.name}: the route and verify give the same verdict`, async () => {
+			const m = await setup();
+			put(c.make(m));
+			await start();
+			const { verify, route } = await bothVerdicts();
+			expect(verify).toBe(c.damaged);
+			expect(route).toBe(c.damaged);
+		});
+	}
+
+	it("does not judge a root or head that disagrees with the chain, which verify does and needs the events for", async () => {
+		const m = await setup();
+		put([m(1, 3, { merkleRoot: "c".repeat(64) })]);
+		await start();
+		const { verify, route } = await bothVerdicts();
+		expect(verify).toBe(true);
+		expect(route).toBe(false);
+	});
+});
+
+describe("a checkpoint written after the state was cached", () => {
+	const vault = useVaultServer();
+	const { start, seed, dir } = vault;
+	const original = { ...__tailTestSeam };
+	class Silent extends EventEmitter {
+		close(): void {}
+	}
+	afterEach(() => Object.assign(__tailTestSeam, original));
+
+	it("reads the new events once before judging, so a healthy vault shows no contradiction", async () => {
+		// The watcher never fires and the backstop is an hour away: only the route can bring the state up to date.
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await seed(3);
+		await start();
+		await seed(3);
+		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
+		const at = (seq: number, size: number) => ({
+			...record(seq, size, "2026-11-03T15:00:00.000Z"),
+			lastHash: hashes[size - 1],
+			merkleRoot: buildMerkleTree(hashes.slice(0, size)).root,
+		});
+		const folder = join(dir.vaultPath, "audit", "anchors");
+		mkdirSync(folder, { recursive: true });
+		// The first checkpoint is inside the state the server held; the newest is not.
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${linked([at(1, 2), at(2, 6)])
+				.map((r) => JSON.stringify(r))
+				.join("\n")}\n`,
+		);
+		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
+		const body = (await res.json()) as VaultFacts;
+		expect(body.events).toBe(6);
+		expect(mirrorProblem(body)).toBeNull();
+		expect(earnedMedals(body).map((x) => x.id)).toContain("anchored");
+	});
+
+	it("still reads a mirror that is ahead of the chain after the refresh as ahead", async () => {
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await seed(3);
+		await start();
+		const folder = join(dir.vaultPath, "audit", "anchors");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${JSON.stringify(linked([record(1, 99, "2026-11-03T15:00:00.000Z")])[0])}\n`,
+		);
+		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
+		const body = (await res.json()) as VaultFacts;
+		expect(mirrorProblem(body)).not.toBeNull();
+		expect(earnedMedals(body).map((x) => x.id)).not.toContain("anchored");
 	});
 });

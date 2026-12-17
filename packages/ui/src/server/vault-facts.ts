@@ -9,9 +9,16 @@
  * these facts support is "on this machine".
  */
 
+import { generateKeyPairSync } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type AnchorRecord, dedupeAnchorSet, parseAnchorsContent } from "usertrust-verify";
+import {
+	type AnchorRecord,
+	type AnchorTrust,
+	dedupeAnchorSet,
+	parseAnchorsContent,
+	verifyAnchorChain,
+} from "usertrust-verify";
 import type { CheckpointFact, VaultFacts } from "../shared/api.js";
 import { MAX_WAVES, sampleEvenly } from "../shared/boot-plan.js";
 import type { LedgerState } from "./state.js";
@@ -42,11 +49,30 @@ const NONE: CheckpointDigest = {
 const UNREADABLE: CheckpointDigest = { ...NONE, unreadable: 1 };
 
 /**
+ * A key that signed nothing, handed to `verifyAnchorChain` because it wants a trust root. The desk has no pinned key, so
+ * no signature can verify (those verdicts are the "invalid" class, which is not read here); every check that needs no
+ * key still runs, and the key-bound rotation checks cannot, because no record's signature verifies under it.
+ */
+let keylessTrust: AnchorTrust | undefined;
+function trustWithNoKey(): AnchorTrust {
+	keylessTrust ??= {
+		rootPem: generateKeyPairSync("ed25519")
+			.publicKey.export({ type: "spki", format: "pem" })
+			.toString(),
+	};
+	return keylessTrust;
+}
+
+/**
  * Digests the mirror's parsed records: ordered by number, one per number, with the vault id of the first. It also counts
- * the ways the mirror contradicts itself, by the checks `usertrust verify` makes on a mirror without any key: records of
- * more than one vault; two records at one number whose committed content differs (a repeat that differs only in its
- * time or signature is a benign twin); a number skipped; a tree size that falls as the number rises. A consistent
- * mirror has none. Exported for the test; the reader below adds the file and the cache.
+ * the ways the mirror contradicts itself, by `usertrust-verify`'s own checks, which need no key: it runs verify's
+ * `verifyAnchorChain` over the records and counts the "mismatch" class it reports (more than one
+ * vault; two records at one number whose committed content differs, where a repeat that differs only in its time or
+ * signature is a benign twin; a number skipped; the first record's `prevAnchorHash` not the genesis value; a record that
+ * does not link to the one before it; a tree size that falls as the number rises), plus one check verify makes with the
+ * chain in hand and this reading makes without it: two neighbours at the same tree size must hold the same Merkle root.
+ * What is NOT checked here is any signature, and that each root is a prefix of the next over the chain's events. A
+ * consistent mirror has no contradiction. Exported for the test; the reader below adds the file and the cache.
  */
 export function digestCheckpoints(
 	records: readonly AnchorRecord[],
@@ -54,13 +80,14 @@ export function digestCheckpoints(
 ): CheckpointDigest {
 	const dedup = dedupeAnchorSet(records);
 	const unique = dedup.unique;
-	let contradictions = dedup.mismatchReasons.length;
-	if (new Set(records.map((r) => r.vaultId)).size > 1) contradictions += 1;
+	// `verifyAnchorChain` sets the records apart as verify does (twins, forks, a mixed set of vaults) and then walks them.
+	let contradictions = verifyAnchorChain(records, trustWithNoKey()).mismatchReasons.length;
 	for (let i = 1; i < unique.length; i++) {
 		const prev = unique[i - 1] as AnchorRecord;
 		const r = unique[i] as AnchorRecord;
-		if (r.anchorSeq !== prev.anchorSeq + 1) contradictions += 1;
-		if (r.treeSize < prev.treeSize) contradictions += 1;
+		if (prev.treeSize >= 1 && prev.treeSize === r.treeSize && prev.merkleRoot !== r.merkleRoot) {
+			contradictions += 1;
+		}
 	}
 	const all: CheckpointFact[] = unique.map((r) => ({
 		seq: r.anchorSeq,
