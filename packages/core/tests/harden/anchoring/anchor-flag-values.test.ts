@@ -26,16 +26,19 @@ afterEach(() => {
 });
 
 /** Run the CLI in-process in an empty scratch folder; returns the last printed line and the folder. */
-async function cliIn(args: string[]): Promise<{ last: string; dir: string }> {
+async function cliIn(args: string[]): Promise<{ last: string; dir: string; err: string[] }> {
 	const dir = tmp("flag-values-");
 	process.chdir(dir);
 	const out: string[] = [];
 	vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => {
 		out.push(a.map(String).join(" "));
 	});
-	vi.spyOn(console, "error").mockImplementation(() => undefined);
+	const err: string[] = [];
+	vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => {
+		err.push(a.map(String).join(" "));
+	});
 	await anchorRun(args, { json: true });
-	return { last: out.at(-1) as string, dir };
+	return { last: out.at(-1) as string, dir, err };
 }
 
 describe("HARDEN: the value of a flag may not start with `--`", () => {
@@ -72,11 +75,17 @@ describe("HARDEN: the value of a flag may not start with `--`", () => {
 		["init", "--key-file"],
 	];
 	it.each(cases)("3. `anchor %s %s --x` is refused (exit 2)", async (action, flag) => {
-		const { last } = await cliIn([action, flag, "--x"]);
+		const { last, err } = await cliIn([action, flag, "--x"]);
 
-		const parsed = JSON.parse(last);
-		expect(parsed.success).toBe(false);
-		expect(parsed.data.message).toContain(flag);
+		if (action === "export" || action === "export-bundle") {
+			// these two have no envelope: their refusal is a line on standard error, stdout empty
+			expect(last).toBeUndefined();
+			expect(err.join("\n")).toContain(flag);
+		} else {
+			const parsed = JSON.parse(last);
+			expect(parsed.success).toBe(false);
+			expect(parsed.data.message).toContain(flag);
+		}
 		expect(process.exitCode).toBe(2);
 	});
 
@@ -97,7 +106,10 @@ describe("HARDEN: the value of a flag may not start with `--`", () => {
 });
 
 /** Run without `--json`, keeping what goes to standard output apart from what goes to standard error. */
-async function cliStreams(args: string[]): Promise<{ stdout: string[]; stderr: string[] }> {
+async function cliStreams(
+	args: string[],
+	json = false,
+): Promise<{ stdout: string[]; stderr: string[] }> {
 	process.chdir(tmp("flag-streams-"));
 	const stdout: string[] = [];
 	const stderr: string[] = [];
@@ -107,7 +119,7 @@ async function cliStreams(args: string[]): Promise<{ stdout: string[]; stderr: s
 	vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => {
 		stderr.push(a.map(String).join(" "));
 	});
-	await anchorRun(args, { json: false });
+	await anchorRun(args, { json });
 	return { stdout, stderr };
 }
 
@@ -131,6 +143,34 @@ describe("HARDEN: `anchor export` and `export-bundle` refuse on standard error, 
 			expect(process.exitCode).toBe(2);
 		},
 	);
+
+	// Under --json too: at base `export` prints raw records and `export-bundle` an unwrapped bundle, and
+	// both send every error to standard error, so there is no envelope for a refusal to use.
+	it.each([
+		["export", ["--since", "--x"]],
+		["export", ["--bogus"]],
+		["export", ["stray"]],
+		["export-bundle", ["--since", "--x"]],
+		["export-bundle", ["--bogus"]],
+		["export-bundle", ["stray"]],
+	] as [string, string[]][])(
+		"`anchor %s %j --json` refuses on standard error, stdout empty",
+		async (action, rest) => {
+			const { stdout, stderr } = await cliStreams([action, ...rest], true);
+
+			expect(stdout).toEqual([]);
+			expect(stderr.join("\n")).toContain(`usertrust anchor ${action}`);
+			expect(process.exitCode).toBe(2);
+		},
+	);
+
+	it("another action keeps its --json envelope on standard output (`anchor now --bogus --json`)", async () => {
+		const { stdout, stderr } = await cliStreams(["now", "--bogus"], true);
+
+		expect(JSON.parse(stdout.at(-1) as string).success).toBe(false);
+		expect(stderr).toEqual([]);
+		expect(process.exitCode).toBe(2);
+	});
 
 	it("another action keeps its refusal on standard output (`anchor now --bogus`)", async () => {
 		const { stdout, stderr } = await cliStreams(["now", "--bogus"]);

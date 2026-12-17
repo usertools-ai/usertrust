@@ -69,9 +69,9 @@ export function toSafeJson(value: unknown): string {
  * unknown dash token as "probably a flag" is how `-vault` slipped past. The next argument of a value flag
  * is refused when it starts with `--`, so a flag that lost its value cannot take the next flag as one.
  *
- * Without `--json` the refusal goes to standard output, unless `toStderr` is set: a command whose standard
- * output is a record or an artifact fed to something else (`anchor export`, `anchor export-bundle`) must
- * leave that stream empty on a refusal.
+ * The refusal goes to standard output (as the `--json` envelope under `--json`), unless `toStderr` is set:
+ * a command whose standard output is a record or an artifact fed to something else (`anchor export`,
+ * `anchor export-bundle`) must leave that stream empty on a refusal, in both modes, and has no envelope to use.
  */
 export function refuseStrayPositional(
 	command: string,
@@ -107,10 +107,10 @@ export function refuseStrayPositional(
 	}
 	if (message === undefined) return false;
 	onRefuse?.(message);
-	if (json) {
+	if (toStderr) {
+		console.error(json ? message : pc.red(message));
+	} else if (json) {
 		console.log(JSON.stringify({ command, success: false, data: { message } }));
-	} else if (toStderr) {
-		console.error(pc.red(message));
 	} else {
 		console.log(pc.red(message));
 	}
