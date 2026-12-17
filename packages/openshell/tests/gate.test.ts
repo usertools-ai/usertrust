@@ -530,6 +530,42 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 	});
 });
 
+describe("the operator's row is copied once, so the check and the price see the same rates", () => {
+	it("a row that answers differently on a second read is priced at what the check saw, and refused when the first read is bad", () => {
+		const reading = (answers: number[]) => {
+			let reads = 0;
+			return {
+				row: {
+					get inputPer1k() {
+						reads++;
+						return answers[Math.min(reads - 1, answers.length - 1)];
+					},
+					outputPer1k: 2,
+				},
+				reads: () => reads,
+			};
+		};
+		const body = { model: "op-gpt", max_tokens: 5, messages: [{ role: "user", content: "hi" }] };
+		const authorize = (row: unknown) =>
+			gate(OPENAI, "/v1/chat/completions", body, {
+				...DEFAULT_GATE_CONFIG,
+				customRates: { "op-gpt": row as never },
+			});
+		// Good on the first read, bad after: with one read, the hold is priced at the good value and nothing throws.
+		const good = reading([1, 6.0000001]);
+		let result: GateResult | undefined;
+		expect(() => {
+			result = authorize(good.row);
+		}).not.toThrow();
+		expect(result?.decision).toBe("allow");
+		expect(good.reads()).toBe(1);
+		// Bad on the first read: refused, whatever it would say later.
+		const bad = reading([6.0000001, 1]);
+		expect(denied(authorize(bad.row))).toBe("model_unpriced");
+		expect(bad.reads()).toBe(1);
+	});
+});
+
 describe("#166 P1: a tool's output is walked like any other content", () => {
 	const fco = (output: unknown) =>
 		responses({

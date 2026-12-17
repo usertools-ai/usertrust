@@ -551,6 +551,18 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"nova-pro": { inputPer1k: 8, outputPer1k: 32 },
 };
 
+// The rows are read at settle time, after the provider call, and a settle that meets a rate it cannot add up exactly
+// throws after the hold's terminal claim. Frozen, no caller that gets a row from `getModelRates` can edit the table's
+// own rates (a rate edited to more than six places, or to NaN, would strand a hold).
+for (const row of Object.values(PRICING_TABLE)) {
+	if (row.longPrompt !== undefined) {
+		Object.freeze(row.longPrompt.rates);
+		Object.freeze(row.longPrompt);
+	}
+	Object.freeze(row);
+}
+Object.freeze(PRICING_TABLE);
+
 /**
  * Date the PRICING_TABLE rates were last verified against provider pricing pages.
  * Bump on every entry change; recorded on receipts so a metered cost can be
@@ -605,7 +617,7 @@ function lookupTableRates(model: string): ModelRates | undefined {
  * `FALLBACK_RATE equals the table maximum` in tests/ledger/pricing.test.ts computes
  * the maxima from PRICING_TABLE, so a dearer row added later fails until this moves.
  */
-export const FALLBACK_RATE: ModelRates = {
+export const FALLBACK_RATE: ModelRates = Object.freeze({
 	inputPer1k: 250,
 	outputPer1k: 1250,
 	cacheWritePer1k: 312.5,
@@ -613,7 +625,7 @@ export const FALLBACK_RATE: ModelRates = {
 	// at the derived rate, and a hold that derives nothing from silence (table rows with no
 	// 1-hour tier) would be capped below what the settle charged.
 	cacheWrite1hPer1k: 500,
-};
+});
 
 /** Maps provider names to their model key prefixes in PRICING_TABLE. */
 const PROVIDER_MODEL_MAP: Record<string, string[]> = {

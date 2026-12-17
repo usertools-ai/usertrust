@@ -76,6 +76,8 @@ export interface FleetChainEvent {
 		cacheWrite1h?: { tokens: number; ratePer1k: number };
 		rateSource?: string;
 		pricingTableVersion?: string;
+		/** The arithmetic `cost` was added up with; absent on a chain written before exact charges (`float-ceil-0`). */
+		chargeFormula?: string;
 		usageSource?: string;
 	};
 }
@@ -210,6 +212,9 @@ export function receiptJson(event: FleetChainEvent): JsonObject {
 	}
 	if (d.rateSource !== undefined) json.rateSource = d.rateSource;
 	if (d.pricingTableVersion !== undefined) json.pricingTableVersion = d.pricingTableVersion;
+	// The arithmetic the recompute must use: a receipt that names none was priced the earlier way, so dropping this
+	// field would make an exact receipt read as `float-ceil-0` and recompute one usertoken high.
+	if (d.chargeFormula !== undefined) json.chargeFormula = d.chargeFormula;
 	json.auditHash = event.hash;
 	return json;
 }

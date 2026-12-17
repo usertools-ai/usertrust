@@ -34,6 +34,8 @@ import {
 	effectiveCacheWrite1hRate,
 	effectiveCacheWriteRate,
 	estimateCost,
+	FALLBACK_RATE,
+	getModelRates,
 	PRICING_TABLE,
 } from "../../src/ledger/pricing.js";
 
@@ -455,5 +457,32 @@ describe("where the exact charge is ABOVE the earlier float fold (it is the true
 		}
 		expect(calls).toBeGreaterThan(200_000);
 		expect(rose).toBe(0);
+	});
+});
+
+describe("the price table cannot be edited by a caller, so a settle never meets a rate it cannot add up", () => {
+	it("every row, every tier and the table itself are frozen, and an edit to a row from getModelRates does not take", () => {
+		expect(Object.isFrozen(PRICING_TABLE)).toBe(true);
+		expect(Object.isFrozen(FALLBACK_RATE)).toBe(true);
+		let tiered = 0;
+		for (const [model, row] of Object.entries(PRICING_TABLE)) {
+			expect(Object.isFrozen(row), model).toBe(true);
+			if (row.longPrompt !== undefined) {
+				tiered++;
+				expect(Object.isFrozen(row.longPrompt), `${model} tier`).toBe(true);
+				expect(Object.isFrozen(row.longPrompt.rates), `${model} tier rates`).toBe(true);
+			}
+		}
+		// Positive control: some rows do carry a tier, so the tier checks above ran.
+		expect(tiered).toBeGreaterThan(0);
+		const row = getModelRates("claude-sonnet-4-6") as { inputPer1k: number };
+		const before = row.inputPer1k;
+		expect(() => {
+			row.inputPer1k = 0.0000001;
+		}).toThrow(TypeError);
+		expect(getModelRates("claude-sonnet-4-6").inputPer1k).toBe(before);
+		expect(costFromRates(getModelRates("claude-sonnet-4-6"), 1000, 1000, 0, 0, 0)).toBeGreaterThan(
+			0,
+		);
 	});
 });

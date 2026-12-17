@@ -629,17 +629,46 @@ function maxOutput(route: MeteredRoute, body: Json): number | null {
 // `costFromRates` throws on it, so it must be refused HERE (the model is unpriced) and never reach a hold or a settle.
 const isRate = (v: unknown): boolean => typeof v === "number" && isExactRate(v);
 
+const OPERATOR_RATE_FIELDS = [
+	"inputPer1k",
+	"outputPer1k",
+	"cacheReadPer1k",
+	"cacheWritePer1k",
+	"cacheWrite1hPer1k",
+] as const;
+
+/**
+ * The operator's own row for this model, copied ONCE: `undefined` when it has none, `null` when what it holds is not an
+ * object, else a frozen flat row with each rate field read a single time. The check and the price below both use this
+ * copy, so a row that answers differently on a second read (a getter, a Proxy) cannot pass the check with one value and
+ * be priced at another.
+ */
+function copyOperatorRow(
+	model: string,
+	customRates: GateConfig["customRates"],
+): ModelRates | null | undefined {
+	if (!customRates || !Object.hasOwn(customRates, model)) return undefined;
+	const r: unknown = customRates[model];
+	if (typeof r !== "object" || r === null) return null;
+	const rates = r as Record<string, unknown>;
+	const copy: Record<string, unknown> = {};
+	for (const k of OPERATOR_RATE_FIELDS) {
+		const v = rates[k];
+		if (v !== undefined) copy[k] = v;
+	}
+	return Object.freeze(copy) as unknown as ModelRates;
+}
+
 /**
  * An operator's own rate for this model, if it has one, must be a price: every rate a finite,
  * non-negative number of at most six decimal places (the cache rates may be absent). A negative, NaN or infinite rate would
  * hold a negative, NaN or infinite amount, so the model is UNPRICED — and a broken override of a
- * table model is never quietly replaced by the table's rate.
+ * table model is never quietly replaced by the table's rate. Takes the copy from {@link copyOperatorRow}.
  */
-function operatorRatesValid(model: string, customRates: GateConfig["customRates"]): boolean {
-	if (!customRates || !Object.hasOwn(customRates, model)) return true;
-	const r: unknown = customRates[model];
-	if (typeof r !== "object" || r === null) return false;
-	const rates = r as Record<string, unknown>;
+function operatorRatesValid(row: ModelRates | null | undefined): boolean {
+	if (row === undefined) return true;
+	if (row === null) return false;
+	const rates = row as unknown as Record<string, unknown>;
 	if (!isRate(rates.inputPer1k) || !isRate(rates.outputPer1k)) return false;
 	for (const k of ["cacheReadPer1k", "cacheWritePer1k", "cacheWrite1hPer1k"]) {
 		if (rates[k] !== undefined && !isRate(rates[k])) return false;
@@ -686,7 +715,8 @@ export function evaluateRequest(
 	if (maxOutputTokens === null) {
 		return { decision: "deny", reason: DenyReason.maxOutputUnbounded };
 	}
-	if (!isModelPriced(model, config.customRates) || !operatorRatesValid(model, config.customRates)) {
+	const operatorRow = copyOperatorRow(model, config.customRates);
+	if (!isModelPriced(model, config.customRates) || !operatorRatesValid(operatorRow)) {
 		return { decision: "deny", reason: DenyReason.modelUnpriced, detail: model };
 	}
 
@@ -723,9 +753,11 @@ export function evaluateRequest(
 	// authorize must not change what this hold settles at. DEEP-frozen (`snapshotRates`): a
 	// tiered row (`longPrompt`) carries a nested object a shallow copy would still share with
 	// the table.
-	const rates: ModelRates = snapshotRates(getModelRates(model, config.customRates));
-	const operatorOwned =
-		config.customRates !== undefined && Object.hasOwn(config.customRates, model);
+	// The price is read from the copy the check saw (`operatorRow`), never from `config.customRates` a second time.
+	const rates: ModelRates = snapshotRates(
+		getModelRates(model, operatorRow ? { [model]: operatorRow } : undefined),
+	);
+	const operatorOwned = operatorRow !== undefined;
 	// Priced at the DEAREST input tier: plain input, cache write (a prompt the provider writes
 	// to its cache bills above plain input) and cache read (#169: an operator's rate may price
 	// a cache read above both). Each tier is linear, so no split of the bound costs more.
