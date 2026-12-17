@@ -617,4 +617,35 @@ describe("a checkpoint written after the state was cached", () => {
 		for (let i = 0; i < 3; i++) await fetch(`${base}/api/vault-facts`);
 		expect(checks).toBe(2);
 	});
+
+	it("reads a vault whose events arrive only in a rotated segment, with no live log and no anchor file", async () => {
+		__tailTestSeam.watch = (() => new Silent()) as unknown as typeof __tailTestSeam.watch;
+		__tailTestSeam.backstopMs = 3_600_000;
+		await start();
+		// The state holds no events. Then a segment arrives with its checkpoint, and nothing else changes.
+		await seed(3);
+		const audit = join(dir.vaultPath, "audit");
+		const hashes = verifyVaultReading(dir.vaultPath).orderedHashes;
+		renameSync(join(audit, "events.jsonl"), join(audit, "events.0001.jsonl"));
+		renameSync(join(audit, "events.jsonl.meta"), join(dir.tempDir, "meta.keep"));
+		const folder = join(audit, "anchors");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(
+			join(folder, "anchors.jsonl"),
+			`${JSON.stringify(
+				linked([
+					{
+						...record(1, 3, "2026-11-03T15:00:00.000Z"),
+						lastHash: hashes[2],
+						merkleRoot: buildMerkleTree(hashes.slice(0, 3)).root,
+					},
+				])[0],
+			)}\n`,
+		);
+		const res = await fetch(`http://127.0.0.1:${(vault.ui as UiServer).port}/api/vault-facts`);
+		const body = (await res.json()) as VaultFacts;
+		expect(body.events).toBe(3);
+		expect(mirrorProblem(body)).toBeNull();
+		expect(earnedMedals(body).map((x) => x.id)).toContain("anchored");
+	});
 });

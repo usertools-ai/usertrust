@@ -902,7 +902,11 @@ export async function createUiServer(
 					const key = `${ahead}:${checkpoints.count}:${logStamp()}`;
 					if (key !== refreshedFor) {
 						refreshedFor = key;
-						stopWatching.checkNow();
+						// A state that saw no live-log bytes (a vault whose events sit in a rotated segment, or that has none
+						// yet) has no size for the check to compare: it reads the whole vault again, as an append to such a
+						// state does (`handleGrow`), and that reload re-derives every verdict, the directory's identity included.
+						if (state.byteOffset === 0) handleResync();
+						else stopWatching.checkNow();
 					}
 				}
 				sendJson(res, 200, vaultFactsOf(state, checkpoints), { "cache-control": "no-store" });
