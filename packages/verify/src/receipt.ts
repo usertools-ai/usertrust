@@ -442,9 +442,11 @@ function chargeCheckRows(check: ChargeCheck | undefined): string[] {
 		case "match":
 			return [dotted("  Charge check", "VERIFIED", WIDTH - 1)];
 		case "mismatch":
+			// The figure gets a row of its own: a long one beside its sentence ran past the row and was cut.
 			return [
 				dotted("  Charge check", "MISMATCH", WIDTH - 1),
-				`  The counts and rates add up to ${check.expected} UT.`,
+				"  The counts and rates add up to:",
+				`    ${check.expected} UT`,
 			];
 		case "unknown-formula":
 			return [
@@ -452,7 +454,11 @@ function chargeCheckRows(check: ChargeCheck | undefined): string[] {
 				"  This verifier cannot recompute the charge.",
 			];
 		case "unchecked":
-			return [dotted("  Charge check", "NOT CHECKED", WIDTH - 1), `  ${check.reason}`];
+			// Wrapped, not cut: the longest reasons are wider than a row.
+			return [
+				dotted("  Charge check", "NOT CHECKED", WIDTH - 1),
+				...wordWrap(check.reason, WIDTH - 4).map((text) => `  ${text}`),
+			];
 	}
 }
 
@@ -493,7 +499,12 @@ export function renderReceipt(data: ReceiptData): string {
 			: isReleased || isUnrecoverable
 				? event.data.reason
 				: undefined);
-	const allVerified = chainVerified && merkleVerified;
+	// A charge that does not follow from the event's own counts and rates, or that this verifier cannot recompute, is a
+	// failure of the receipt, whatever the chain and the Merkle row say about it. "Not checked" is not one: the event
+	// did not carry what the check needs, and that is said on its own row.
+	const chargeFailed =
+		data.chargeCheck?.result === "mismatch" || data.chargeCheck?.result === "unknown-formula";
+	const allVerified = chainVerified && merkleVerified && !chargeFailed;
 
 	const lines: string[] = [];
 
@@ -647,6 +658,7 @@ export function renderReceipt(data: ReceiptData): string {
 		const reasons: string[] = [];
 		if (!chainVerified) reasons.push("chain");
 		if (!merkleVerified) reasons.push("merkle");
+		if (chargeFailed) reasons.push("charge");
 		lines.push(row(center(`FAILED (${reasons.join(", ")})`)));
 	}
 

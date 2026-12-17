@@ -149,6 +149,31 @@ describe("checkCharge: records that are not checked, with the reason", () => {
 		return result.result === "unchecked" ? result.reason : "";
 	};
 
+	it("a formula this verifier does not know is refused by name even when the record carries no counts, no rates, or was not settled", () => {
+		const bare = { ...good(), chargeFormula: "exact-ceil-2" };
+		const { usage: _u, ...noUsage } = bare;
+		const { appliedRates: _a, ...noRates } = bare;
+		for (const data of [
+			noUsage,
+			noRates,
+			{ ...bare, settled: false },
+			{ ...bare, costBasis: "nominal" },
+		]) {
+			expect(checkCharge({ kind: "llm_call", data })).toEqual({ result: "unknown-formula" });
+		}
+		// controls: with no formula, or a known one, the same gap is only "not checked"
+		for (const chargeFormula of [undefined, "float-ceil-0", "exact-ceil-1"]) {
+			const { usage: _u2, ...data } = {
+				...good(),
+				...(chargeFormula === undefined ? {} : { chargeFormula }),
+			};
+			expect(checkCharge({ kind: "llm_call", data }).result, String(chargeFormula)).toBe(
+				"unchecked",
+			);
+		}
+		// and a record that is not an LLM call at all is still not one
+		expect(checkCharge({ kind: "other", data: bare }).result).toBe("unchecked");
+	});
 	it("an estimated record (no counts)", () => {
 		const { usage: _u, ...data } = good();
 		expect(reason("llm_call", data)).toMatch(/no token counts/);
@@ -254,7 +279,8 @@ describe("verifyTransaction: the Charge check row", () => {
 		expect(result.valid).toBe(false);
 		expect(result.errors.join("\n")).toContain("charge does not match its counts and rates");
 		expect(result.receipt).toMatch(/Charge check \.+ MISMATCH/);
-		expect(result.receipt).toContain(`add up to ${v.exact} UT`);
+		expect(result.receipt).toContain("add up to:");
+		expect(result.receipt).toContain(`    ${v.exact} UT`);
 	});
 
 	it("an unknown formula is invalid and named", () => {

@@ -62,6 +62,12 @@ function floatCharge(terms: ReadonlyArray<readonly [number, number]>): number {
 export function checkCharge(event: { readonly kind: string; readonly data: object }): ChargeCheck {
 	const d = event.data as Record<string, unknown>;
 	if (event.kind !== "llm_call") return unchecked("not an LLM call record");
+	// The formula comes first: a record that names one this verifier does not know is refused by name, whatever else it
+	// does or does not carry. Read after the other guards, a missing `usage` would turn it into a quiet "not checked".
+	const named: unknown = d.chargeFormula === undefined ? LEGACY_CHARGE_FORMULA : d.chargeFormula;
+	if (named !== LEGACY_CHARGE_FORMULA && named !== CHARGE_FORMULA) {
+		return { result: "unknown-formula" };
+	}
 	if (d.settled !== true) return unchecked("the call was not settled");
 	const usage = record(d.usage);
 	if (usage === undefined) return unchecked("no token counts in the record");
@@ -110,7 +116,7 @@ export function checkCharge(event: { readonly kind: string; readonly data: objec
 		return unchecked("the recorded cost is not a whole number");
 	}
 
-	const formula: unknown = d.chargeFormula === undefined ? LEGACY_CHARGE_FORMULA : d.chargeFormula;
+	const formula = named;
 	const terms = [
 		[input, inRate],
 		[output, outRate],
