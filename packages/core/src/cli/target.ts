@@ -66,7 +66,8 @@ export function toSafeJson(value: unknown): string {
  * so is any dash token that is neither a global flag nor one of `valueFlags` (the command's own
  * flags, each taking the next argument as its value) or one of `boolFlags` (the command's own
  * switches, which take no value): there are no short flags, and skipping an
- * unknown dash token as "probably a flag" is how `-vault` slipped past.
+ * unknown dash token as "probably a flag" is how `-vault` slipped past. The next argument of a value flag
+ * is refused when it starts with `--`, so a flag that lost its value cannot take the next flag as one.
  */
 export function refuseStrayPositional(
 	command: string,
@@ -83,6 +84,13 @@ export function refuseStrayPositional(
 	for (let i = 0; i < rest.length && message === undefined; i++) {
 		const a = rest[i] as string;
 		if (valueFlags.includes(a)) {
+			// The word after a value flag is its value, whatever it is: `--sink-file --sink-rekor` would
+			// otherwise name a file `--sink-rekor` and run with a sink the operator never meant. A word
+			// that starts with `--` is refused; a path that really starts with it is written `./--name`.
+			const value = rest[i + 1];
+			if (value?.startsWith("--")) {
+				message = `\`usertrust ${command}\` reads the word after ${a} as its value, and "${scrubForTerminal(value)}" starts with "--". Write a path that starts with "--" as ./--name.`;
+			}
 			i++;
 		} else if (a.startsWith("-")) {
 			if (!GLOBAL_FLAGS.includes(a) && !boolFlags.includes(a)) {

@@ -63,7 +63,8 @@ if (process.argv[2] === RECEIPT_DISPATCH_TOKEN) {
 
 const args = process.argv.slice(2);
 
-function usage(): never {
+/** The usage text on standard output. Exit 1 for a usage mistake; 0 when `--help` asked for it. */
+function usage(exitCode = 1): never {
 	console.log(`Usage: npx usertrust-verify <path-to-.usertrust> [options]
        npx usertrust-verify receipt <file> --trust <snapshot.json> [options]
 
@@ -80,7 +81,7 @@ Options:
   --require-external-anchor      Strict: exit 0 only for externally anchored
   --max-anchor-age <dur>         Freshness policy, e.g. 1h, 30m (operator-claimed time)
   --max-unanchored-events <n>    Freshness policy (clock-independent; preferred)`);
-	process.exit(1);
+	process.exit(exitCode);
 }
 
 function parseDurationMs(raw: string): number {
@@ -194,7 +195,9 @@ for (let i = 0; i < args.length; i++) {
 	const arg = args[i] as string;
 	const next = (): string => {
 		const v = args[i + 1];
-		if (v === undefined) usage();
+		// A flag that lost its value must not take the next flag as one (`--pubkey --tx x` would read
+		// a file named `--tx`): a word that starts with `--` is a usage error. A path that does is `./--name`.
+		if (v === undefined || v.startsWith("--")) usage();
 		i++;
 		return v;
 	};
@@ -221,7 +224,7 @@ for (let i = 0; i < args.length; i++) {
 			console.error("Invalid --max-unanchored-events: must be a non-negative integer");
 			process.exit(1);
 		}
-	} else if (arg === "--help" || arg === "-h") usage();
+	} else if (arg === "--help" || arg === "-h") usage(0);
 	else if (!arg.startsWith("--")) vaultPath = arg;
 	else usage();
 }

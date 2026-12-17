@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Usertools, Inc.
+
+/**
+ * An asked-for `--help` is a success, and a usage mistake is not. A script that reads the exit code must be
+ * able to tell the two apart: `usertrust-verify --help` exiting 1 reads as a failed run.
+ */
+
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+function runCli(...args: string[]) {
+	const repoRoot = join(import.meta.dirname, "..", "..", "..");
+	return spawnSync("npx", ["tsx", join(repoRoot, "packages", "verify", "src", "cli.ts"), ...args], {
+		cwd: repoRoot,
+		encoding: "utf-8",
+	});
+}
+
+describe("usertrust-verify --help", () => {
+	it.each(["--help", "-h"])("%s prints the usage on standard output and exits 0", (flag) => {
+		const res = runCli(flag);
+		expect(res.status).toBe(0);
+		expect(res.stdout).toContain("Usage: npx usertrust-verify");
+		expect(res.stderr).toBe("");
+	});
+
+	it("--help beside a path still exits 0", () => {
+		const res = runCli("some/.usertrust", "--help");
+		expect(res.status).toBe(0);
+		expect(res.stdout).toContain("Usage:");
+	});
+
+	it("no arguments keeps exit 1 with the same usage", () => {
+		const res = runCli();
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+	});
+
+	it("an unknown option keeps exit 1 with the same usage", () => {
+		const res = runCli("some/.usertrust", "--bogus-option");
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+	});
+
+	it("a flag with no value keeps exit 1", () => {
+		const res = runCli("some/.usertrust", "--tx");
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+	});
+
+	// A flag that takes a value must not take the next flag as one: `--pubkey --tx x` would read a file
+	// named `--tx` as the pinned key and take `x` for the vault. A path that starts with `--` is `./--name`.
+	const valueFlags = [
+		"--tx",
+		"--anchor",
+		"--anchors",
+		"--anchor-url",
+		"--bundle",
+		"--pubkey",
+		"--successor-pin",
+		"--vault-id",
+		"--max-anchor-age",
+		"--max-unanchored-events",
+	];
+	it.each(valueFlags)(
+		"%s followed by another flag is a usage error (exit 1), not a value",
+		(flag) => {
+			const res = runCli("some/.usertrust", flag, "--require-anchor");
+			expect(res.status).toBe(1);
+			expect(res.stdout).toContain("Usage:");
+			// not read as a file or a duration: the usage text is the whole answer
+			expect(res.stderr).not.toContain("--require-anchor");
+		},
+	);
+
+	it("`--pubkey --tx x` does not take `--tx` as the key file", () => {
+		const res = runCli("some/.usertrust", "--pubkey", "--tx", "x");
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("Usage:");
+		expect(res.stderr).not.toContain("--tx");
+	});
+
+	it("`-` is still a value (`--anchor -` reads standard input), and so is `./--name`", () => {
+		const dash = runCli("some/.usertrust", "--anchor", "-");
+		expect(dash.stdout).not.toContain("Usage:");
+		const dotted = runCli("some/.usertrust", "--pubkey", "./--name");
+		expect(dotted.stdout).not.toContain("Usage:");
+	});
+});
