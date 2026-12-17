@@ -19,6 +19,7 @@ Tamper-**evident**, not tamper-proof: detection produces a hard FAIL verdict, no
 # 1. Mint the vault's anchor identity (Ed25519 key — stored OUTSIDE the vault)
 usertrust anchor init
 # → prints the public key PEM + keyId. PIN THESE OUT-OF-BAND (see "Key ceremony").
+#   `usertrust anchor pubkey` prints the PEM again any time; `init --json` returns it as `publicKeyPem`.
 
 # 2. Anchor the current chain head to your append-only store
 usertrust anchor now --sink-file /mnt/worm/anchors.jsonl
@@ -169,8 +170,8 @@ can't suppress it. One rule:
 > anchoring interval.
 
 That is a two-line CloudWatch metric filter on `PutObject` events, or a scheduled SIEM search on
-the ingest index. Writer-side, `usertrust anchor status` reports the unanchored tail, outbox
-depth, and a `degraded` flag; an emitter you start in your own process also surfaces `lastEmitError`.
+the ingest index. Writer-side, `usertrust anchor status` reports the unanchored tail, the outbox
+depth, the result of the last `anchor now --scheduled` run and any mirror parse errors; an emitter you start in your own process also reports a `degraded` flag and `lastEmitError` from its `status()`.
 `usertrust anchor pubkey` prints the vault's genesis public key as PEM, for pinning with `--pubkey`.
 
 ## Auditor bundles
@@ -324,7 +325,7 @@ Prefer `--max-unanchored-events` over `--max-anchor-age` for freshness policy: r
 are operator-claimed, event counts are not.
 
 The core CLI (`usertrust verify`) accepts the same flags. `usertrust anchor` subcommands:
-`init`, `now`, `status`, `doctor` (probe a sink's delete/overwrite permissions), `export`,
+`init`, `pubkey` (print the genesis public key as PEM), `now`, `status`, `doctor` (probe a sink's delete/overwrite permissions), `export`,
 `export-bundle` (the records, for an auditor), `rotate`, `resume` (re-seed a lost local
 mirror from the store's newest record).
 

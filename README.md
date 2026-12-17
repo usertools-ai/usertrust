@@ -31,6 +31,8 @@ node --env-file=.usertrust/.env app.mjs
 
 or `export ANTHROPIC_API_KEY=...` yourself first.
 
+To see usertrust work with no key, no network and no money, run `npx usertrust demo`. It runs in a temporary vault, never yours, with a pretend client: it makes three governed calls, then one the PII rule refuses and one the budget refuses, and checks the chain it wrote. Every line starts with `demo: no AI was called, no money was spent`.
+
 That's it. One function wraps any supported LLM client. Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time)).
 
 ### Expected Output
@@ -157,6 +159,24 @@ Every call returns `{ response, receipt }`:
 }
 ```
 
+To print a receipt in plain words, dollars first, import `formatReceipt` from `usertrust/receipt`:
+
+```typescript
+import { formatReceipt } from "usertrust/receipt";
+
+console.log(formatReceipt(receipt));
+```
+
+```
+$0.0142 (142 usertokens)
+claude-fable-5 via anthropic
+held, then charged 142 usertokens; 49,858 usertokens ($4.9858) left in the session budget
+sealed a3f8c1d92b4e... in the audit chain at .usertrust/audit
+receipt tx_m4k7r2_a1b2c3, 2026-03-16T12:00:00.000Z
+```
+
+It reads receipt fields only, so it cannot print a model's response, and it strips control characters from every string. A receipt that is not settled says so, and a local model's cost is shown as nominal units, never as dollars.
+
 ### Settings, budgets and many agents
 
 - **Settings live in the config file.** Options such as `pii` are read from the config file `trust()` loads: `.usertrust/usertrust.config.json` by default, or the file you pass as `configPath`, which is read INSTEAD of the default (edit the one in use, or a setting such as `pii: "block"` stays off). See [Config](#config). `pii` can also be passed to `trust()` itself, e.g. `trust(client, { pii: "block" })`, which overrides the file; any option `trust()` does not declare is refused by name rather than ignored.
@@ -191,13 +211,15 @@ The header gives the budget and where it came from, the chain length and integri
 Every command except `ui` supports `--json` for machine-readable output.
 
 ```bash
+usertrust demo          # See it work: no key, no network, no money (a temporary vault, a pretend client)
 usertrust init          # Create .usertrust/ vault
 usertrust inspect       # Vault bank statement
 usertrust health        # Entropy diagnostics (6 signals, 0-100 score)
 usertrust verify        # Verify audit chain integrity and completeness (+ external anchors, --receipts)
-usertrust anchor        # External anchoring: init|now|status|doctor|export|export-bundle|rotate|resume
+usertrust anchor        # External anchoring: init|pubkey|now|status|export|export-bundle|doctor|rotate|resume
 usertrust snapshot      # Checkpoint/restore vault state
 usertrust tb            # TigerBeetle process management
+usertrust ui            # Open the visual ledger (usertrust-ui)
 usertrust completions   # Shell completions (bash, zsh, fish)
 ```
 
@@ -252,7 +274,7 @@ Create `.usertrust/usertrust.config.json`:
 }
 ```
 
-`budget`, `pii`, `parentUserId` and `scope` can also be passed to `trust()` (and to `createGovernor()`), and override the file: `trust(client, { pii: "block" })` blocks PII whatever the file says. Every other setting (`circuitBreaker`, `patterns`, `audit`, …) is read from the file only. Besides these, its own options (`configPath`, `dryRun`, `vaultBase`, `endpoint`, `allowUngoverned`) and `tier` (accepted, but currently not applied), any key passed to `trust()` is refused by name: it throws a `TypeError` such as `trust(): unknown option "circuitBreaker" (set it in .usertrust/usertrust.config.json)` instead of being ignored. So does a `pii` value the config does not allow. `allowUngoverned` is for `trust()` only: `createGovernor()` refuses it by name.
+`budget`, `tier`, `pii`, `parentUserId` and `scope` can also be passed to `trust()` (and to `createGovernor()`), and override the file: `trust(client, { pii: "block" })` blocks PII whatever the file says. Every other setting (`circuitBreaker`, `patterns`, `audit`, …) is read from the file only. Besides these, its own options (`configPath`, `dryRun`, `vaultBase`, `endpoint`, `allowUngoverned`), any key passed to `trust()` is refused by name: it throws a `TypeError` such as `trust(): unknown option "circuitBreaker" (set it in .usertrust/usertrust.config.json)` instead of being ignored. So does a `pii` value the config does not allow. `allowUngoverned` is for `trust()` only: `createGovernor()` refuses it by name.
 
 `defineConfig` takes the fully resolved `TrustConfig`, in which every field that has a default is required, and returns it parsed through the schema, so it does not accept a partial object. To build a config in code, pass overrides to `loadConfig`: it reads `.usertrust/usertrust.config.json`, replaces each top-level field you give (the whole field, not a merge) and validates the result. The actual config file must be `usertrust.config.json` (JSON format):
 
@@ -335,6 +357,14 @@ Format the data file once; start the replica each time you need it.
 
 TigerBeetle and its client need `io_uring` on Linux, and Docker's default seccomp profile blocks it; with it blocked, the client cannot start. In a container, run with `--security-opt seccomp=unconfined` (or a seccomp profile that allows `io_uring`). On a host where `kernel.io_uring_disabled` is set, it must be `0`.
 
+## Visual ledger
+
+```bash
+npx usertrust-ui
+```
+
+One desk, read-only on the vault, at `http://127.0.0.1:4180` (or the next free port): Spend, Share of spend, Ledger and Now side by side. Any window fills the screen from its title bar. See [packages/ui](./packages/ui/README.md).
+
 ## Verify
 
 Standalone verification with zero dependencies:
@@ -356,6 +386,8 @@ All hashes: valid (847/847)
 The verify package has zero runtime dependencies. It reads JSONL, recomputes SHA-256 hashes, and checks the chain. Anyone can verify a vault without trusting the usertrust SDK.
 
 `usertrust-verify` takes the path to the `.usertrust` directory; `usertrust verify` takes the project root that contains it. Giving `usertrust-verify` the project root reports a missing audit directory, not a tampered chain.
+
+`usertrust-verify .usertrust --tx <id>` prints one transaction's receipt, including the metering behind its charge: the four token counts (with the 1-hour part of a cache write), the rates per 1,000 tokens that priced them, the pricing table version and the usage source, so you can rebuild the charge by hand. Every value is read from the settled event in the chain; a field the receipt does not carry prints `not in receipt`. Its verdict reads `* VERIFIED *` only when the Merkle row is `INCLUSION VERIFIED` (an anchor covers the transaction and a key is pinned); a chain that merely checks out reads `CHAIN INTACT, NOT ANCHORED`.
 
 **Known issue, present in current releases (first documented in 4.1.0):** an audit log whose newest events were removed can read as verified. Without anchors the chain is checked only against itself, so a vault whose newest events were cut, and whose `.meta` file was deleted or rewritten to match, passes `usertrust verify` and `usertrust-verify` (exit 0, `UNANCHORED`). If the `.meta` file is left alone, the cut is reported only until the next governed call from a freshly started process; after that, verification passes over the shortened chain. To detect a removal, enable anchoring and run with `--anchors <file>` and `--pubkey <pem>`: a rollback below an anchor then fails with `ANCHOR_MISMATCH`. Without `--pubkey` the anchors are not checked, and the vault still passes as `ANCHOR_UNVERIFIABLE`. `usertrust verify --receipts <file>` also fails (exit 1, `INCOMPLETE`) when a receipt you kept names an event the log no longer holds. An anchor catches the deletion of the records it covers (those up to the tree size it recorded); records appended after the last anchor are still unanchored. Emptying `events.jsonl` while its `.meta` sidecar remains is not silent: the next append continues from the sidecar's hash and verification reports the gap. Enable [external anchoring](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) if the chain is your evidence. See `LIMITATIONS.md` section 8.
 
