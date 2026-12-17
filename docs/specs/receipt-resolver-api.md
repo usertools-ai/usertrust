@@ -51,7 +51,8 @@ and any third-party verifier.
    two-contracts-one-version defect the spec's own title bump fixed, pointing
    the other way. Its **§10** enumerates
    the sixteen companion updates this revision applies.
-2. **`2026-08-11-verify-page-design.md` — v0.5, FROZEN FOR BUILD** (usertrust;
+2. **The verify-page design — v0.5, FROZEN FOR BUILD** (a companion document
+   that is not in this repository; usertrust;
    v0.3 froze the schema, v0.4 carried the registryBinding conformity
    correction, v0.5 the failure-union completion and the rate-limit/opt-in
    syncs — the version-history block in that document names each; this

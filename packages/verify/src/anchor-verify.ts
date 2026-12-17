@@ -10,8 +10,8 @@
  * The anchor differential/parity tests pin the two together; any change must
  * land in both packages.
  *
- * Verifies signed anchor checkpoints (spec: docs/superpowers/specs/
- * 2026-07-26-external-anchoring-design.md) against a caller-pinned trust root:
+ * Verifies signed anchor checkpoints (see docs/anchoring.md) against a
+ * caller-pinned trust root:
  *  - strict record parsing (unknown fields / range violations are INVALID)
  *  - Ed25519 signature verification via node:crypto (ECDSA P-256 helper kept
  *    alg-agile)

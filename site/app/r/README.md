@@ -12,10 +12,9 @@ The §6 masthead + thermal-paper exhibit is retired. Honesty-critical copy
 extension evidence, work-claims and display annex stay below as
 check-it-yourself surfaces, not a second receipt.
 
-Normative spec: `docs/specs/2026-08-11-verify-page-design.md` (DRAFT v0.3,
-frozen for this build). Authority order above this README:
-receipt-spec v0.6-final > verify-page spec > the SDD plan
-(`docs/superpowers/plans/2026-08-11-verify-page.md`) > this file.
+Normative specs: `docs/specs/receipt-spec.md` (v0.10) and
+`docs/specs/receipt-resolver-api.md`. Authority order above this README:
+receipt-spec > resolver API spec > this file.
 
 ## Status: ships DARK
 

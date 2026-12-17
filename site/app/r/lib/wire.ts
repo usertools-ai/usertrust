@@ -7,7 +7,7 @@
  *      steps, the four named online checks, the closed failure vocabulary),
  *      §2/§5 (the projection and the receipt document); and v0.10 §15 (cluster
  *      receipts — the CLOSED `scope: "cluster"` document validated below).
- *   2. `docs/specs/2026-08-11-verify-page-design.md` v0.5 — §3 (the wire
+ *   2. the verify-page design spec (not in this repository) v0.5 — §3 (the wire
  *      table), §4.1/§4.2 (the concrete `apiVersion: "1"` union + the verdict
  *      algebra), §5 R1-R4 and R37 (identity, byte authority, fail-closed).
  *   3. `docs/specs/receipt-resolver-api.md` v0.3 — the resolver companion's

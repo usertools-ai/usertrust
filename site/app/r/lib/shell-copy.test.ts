@@ -1,7 +1,7 @@
 /**
  * The copy pin for §7's non-receipt state matrix (the states pass, Task 5).
  * Every `assert.equal` against a string literal here is a VERBATIM
- * transcription of `docs/specs/2026-08-11-verify-page-design.md` §7 — a
+ * transcription of the verify-page design spec (not in this repository) §7 — a
  * redesign that silently rewords one of these fails this file, not a
  * reviewer's memory of the spec. The exception is the 404, whose headline is
  * receipt-spec v0.10 §15.13's, which supersedes §7's `unknown` row.

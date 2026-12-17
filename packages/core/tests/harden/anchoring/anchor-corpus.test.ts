@@ -2,11 +2,12 @@
 // Copyright 2026 Usertools, Inc.
 
 /**
- * HARDEN — EXTERNAL ANCHORING ADVERSARIAL CORPUS (spec §10, constraints §5.11)
+ * HARDEN — EXTERNAL ANCHORING ADVERSARIAL CORPUS
  *
  * Every attack asserts the exact FAIL state + reason code. Fixtures are built
- * by the real writer + emitter, then mutated. Row numbers reference
- * docs/superpowers/specs/2026-07-26-external-anchoring-design.md §10.
+ * by the real writer + emitter, then mutated. The rows are numbered in the
+ * order of the attack table; the behaviour they pin is described in
+ * docs/anchoring.md.
  */
 
 import { rmSync, writeFileSync } from "node:fs";
