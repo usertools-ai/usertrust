@@ -558,7 +558,7 @@ describe("a rate that is only floating-point noise away from a six-place decimal
 				expect(isExactRate(rate), `${decimal} ${k > 0n ? "+" : ""}${k} doubles`).toBe(false);
 			}
 		}
-	});
+	}, 30_000); // timing: 30 s budget; this test took 1.4 to 2.7 s in CI, 3.2 s on the release leg and about 5.1 s on the release rebuild leg (two attempts), against vitest's 5 s default
 
 	it("the error says what is refused and what is read as the nearby decimal", () => {
 		let message = "";
