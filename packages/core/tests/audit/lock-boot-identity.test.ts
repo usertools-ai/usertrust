@@ -433,7 +433,7 @@ describe("a lock file's fields never reach a message raw — a pid is printed on
  * could say it was written before this boot.
  */
 describe("macOS: kern.bootsessionuuid is the boot id", () => {
-	const SESSION_A = "9A3AD2B9-1875-4563-9290-389A79A4A795"; // as sysctl prints it: upper-case
+	const SESSION_A = "7C4E91A2-3B58-4D06-9F1A-2E6B8D0C5A37"; // as sysctl prints it: upper-case
 	const SESSION_A_LOWER = SESSION_A.toLowerCase();
 	const SESSION_B = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9";
 	const SESSION_B_LOWER = SESSION_B.toLowerCase();
@@ -456,6 +456,7 @@ describe("macOS: kern.bootsessionuuid is the boot id", () => {
 		const [call] = proc.sysctlCalls;
 		expect(call?.file).toBe("/usr/sbin/sysctl");
 		expect(call?.args).toEqual(["-n", "kern.bootsessionuuid"]);
+		// timing: asserts the 1 s cap on the one sysctl call; nothing here waits, sysctl is mocked, so there is no headroom to measure
 		expect(call?.options).toMatchObject({ timeout: 1000, env: {} });
 		expect(call?.options).not.toHaveProperty("shell");
 	});
