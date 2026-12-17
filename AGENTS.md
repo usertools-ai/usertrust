@@ -2059,12 +2059,12 @@ CLI suites are CPU-bound on scrypt at `N = 2^17` against the 5s default timeout 
 `rotate + get` runs ~1.3s idle and ~2.8s under moderate contention on an 8-core machine, so a busy
 one can push it past 5s. A timeout that passes when you re-run the file alone is that, not a
 regression: re-run it in isolation, or `npx vitest run --retry=3`. Do not "fix" it by raising the
-timeout in the test — the number is not the problem. CI's own jobs run on larger runners and rarely
-see this, but the release workflow's build legs run on GitHub's standard `ubuntu-latest` runners and
+timeout in the test — the number is not the problem. CI's test jobs run on 16-vCPU runners for pushes and for pull requests from this repository, and
+rarely see this; the release workflow's build legs run on GitHub's standard `ubuntu-latest` runners and
 can, so it is not only a local problem. The one documented
 exception is the explicit 30 s budget on the "within four doubles of a six-place decimal" test in
-`packages/core/tests/ledger/exact.test.ts`: it timed out on the release rebuild leg twice, at about
-5.1 s each time, against 1.4 to 2.7 s in CI. Any other load-sensitive timeout is a re-run, not a longer one.
+`packages/core/tests/ledger/exact.test.ts`: it timed out on the release rebuild leg twice, at 5.1 s
+and 5.3 s, against 1.4 to 2.7 s in CI. Any other load-sensitive timeout is a re-run, not a longer one.
 
 There is no root `build` script; each package builds itself (`npm run build -w usertrust`, etc.).
 
