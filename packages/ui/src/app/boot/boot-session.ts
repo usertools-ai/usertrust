@@ -28,11 +28,22 @@ export const STILL_MS = 1400;
 /** A key event as the boot uses it. */
 export type BootKeyEvent = BootKeyInput & { preventDefault(): void; stopPropagation(): void };
 
-/** The two events the boot listens to, on the window. `capture` is part of a listener's identity when it is removed. */
+/**
+ * The events the boot listens to, on the window. `capture` is part of a listener's identity when it is removed. `keyup`
+ * is used only after a key has skipped the boot, to know when that key is let go.
+ */
 export interface ListenerTarget {
-	addEventListener(type: "keydown", listener: (e: BootKeyEvent) => void, capture: boolean): void;
+	addEventListener(
+		type: "keydown" | "keyup",
+		listener: (e: BootKeyEvent) => void,
+		capture: boolean,
+	): void;
 	addEventListener(type: "resize", listener: () => void, capture: boolean): void;
-	removeEventListener(type: "keydown", listener: (e: BootKeyEvent) => void, capture: boolean): void;
+	removeEventListener(
+		type: "keydown" | "keyup",
+		listener: (e: BootKeyEvent) => void,
+		capture: boolean,
+	): void;
 	removeEventListener(type: "resize", listener: () => void, capture: boolean): void;
 }
 
@@ -168,13 +179,61 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 	};
 	const drawn = (draw: () => void): boolean => attempt(draw) !== null;
 
+	// A key that skipped the boot may still be held when the boot is over, and its auto-repeats would then reach the desk,
+	// which the press itself did not. The repeats of that one key are consumed until it is let go, or any other key is
+	// pressed (a fresh press means it is no longer the one held), or the page leaves.
+	let release: (() => void) | null = null;
+	// The held key is told by its physical code, which a modifier let go of in between does not change (Shift+A skips as
+	// "A", and its repeats then arrive as "a"); a key that reports no code is told by its `key`.
+	const keyId = (e: BootKeyEvent): string =>
+		e.code !== undefined && e.code !== "" ? `code:${e.code}` : `key:${e.key}`;
+	const holdRepeats = (id: string): void => {
+		const onRepeat = (e: BootKeyEvent): void => {
+			if (keyId(e) === id && e.repeat === true) {
+				e.preventDefault();
+				e.stopPropagation();
+				return;
+			}
+			if (e.repeat !== true) release?.();
+		};
+		const onUp = (e: BootKeyEvent): void => {
+			if (keyId(e) === id) release?.();
+		};
+		release = () => {
+			release = null;
+			try {
+				target.removeEventListener("keydown", onRepeat, true);
+				target.removeEventListener("keyup", onUp, true);
+			} catch {
+				// A listener that cannot be removed stays; it consumes only repeats of one key.
+			}
+		};
+		// Both listeners or neither: one that cannot be added takes the other away again, so no repeat is consumed
+		// by a hold that has no way to end.
+		try {
+			target.addEventListener("keyup", onUp, true);
+			target.addEventListener("keydown", onRepeat, true);
+		} catch {
+			release();
+		}
+	};
+
 	const onKey = (e: BootKeyEvent): void => {
 		const verdict = attempt(() => bootKey(e, env.offFocused(), over));
 		if (verdict === null || verdict.value === "pass") return;
 		e.preventDefault();
 		e.stopPropagation();
-		if (verdict.value === "focus-off") attempt(() => env.focusOff());
-		else end();
+		if (verdict.value === "focus-off") {
+			attempt(() => env.focusOff());
+			return;
+		}
+		const id = keyId(e);
+		end();
+		try {
+			holdRepeats(id);
+		} catch {
+			// The boot is over; a hold that cannot be set up only means the repeats reach the desk, as before.
+		}
 	};
 	// The capture phase: the boot sees a key before the desk's own listeners do, and consumes the ones it acts on.
 	target.addEventListener("keydown", onKey, true);
@@ -235,6 +294,7 @@ export function startBootSession<M>(env: SessionEnv<M>): BootSession {
 		dispose() {
 			over = true;
 			teardown.run();
+			release?.();
 		},
 	};
 }

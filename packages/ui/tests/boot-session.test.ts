@@ -79,6 +79,23 @@ function fakeTarget() {
 		resize() {
 			for (const e of [...entries]) if (e.type === "resize") (e.fn as () => void)();
 		},
+		/** A key let go: delivered to the keyup listeners now on the window. */
+		keyup(key: string, code?: string): KeyProbe {
+			const probe: KeyProbe = {
+				key,
+				...(code !== undefined ? { code } : {}),
+				prevented: false,
+				stopped: false,
+				preventDefault() {
+					probe.prevented = true;
+				},
+				stopPropagation() {
+					probe.stopped = true;
+				},
+			};
+			for (const e of [...entries]) if (e.type === "keyup") (e.fn as (k: KeyProbe) => void)(probe);
+			return probe;
+		},
 	};
 }
 
@@ -268,7 +285,9 @@ describe("skipping by key", () => {
 		expect(k.prevented).toBe(true);
 		expect(k.stopped).toBe(true);
 		expect(r.counts.ended).toBe(1);
-		expect(r.count()).toBe(0); // the key listener and the resize listener both
+		expect(r.count()).toBe(2); // only the hold on the held key: its repeats and its keyup
+		r.keyup("a");
+		expect(r.count()).toBe(0); // the key listener and the resize listener are gone, and the hold with the key
 		expect(r.time.pending()).toBe(0);
 		r.time.advance(5000);
 		expect(r.painted.length).toBe(painted);
@@ -280,6 +299,22 @@ describe("skipping by key", () => {
 		const k = r.key({ key: "Escape" });
 		expect(k.prevented).toBe(true);
 		expect(k.stopped).toBe(true);
+		expect(r.counts.ended).toBe(1);
+	});
+
+	it("leaves F1 to F12 to the browser while the boot is up, and Escape skips it", async () => {
+		const r = rig();
+		await flush();
+		r.time.advance(100);
+		for (let n = 1; n <= 12; n++) {
+			const k = r.key({ key: `F${n}` });
+			expect(k.prevented, `F${n}`).toBe(false);
+			expect(k.stopped, `F${n}`).toBe(false);
+		}
+		expect(r.counts.ended).toBe(0);
+		const esc = r.key({ key: "Escape" });
+		expect(esc.prevented).toBe(true);
+		expect(esc.stopped).toBe(true);
 		expect(r.counts.ended).toBe(1);
 	});
 
@@ -336,6 +371,7 @@ describe("skipping by key", () => {
 		release(healthy());
 		await flush();
 		expect(r.counts.built).toBe(0);
+		r.keyup("x");
 		expect(r.count()).toBe(0);
 		expect(r.time.pending()).toBe(0);
 	});
@@ -434,6 +470,7 @@ describe("reduced motion", () => {
 		await flush();
 		r.key({ key: "q" });
 		expect(r.counts.ended).toBe(1);
+		r.keyup("q");
 		expect(r.count()).toBe(0);
 		expect(r.time.pending()).toBe(0);
 	});
@@ -493,6 +530,134 @@ describe("a boot that does not run", () => {
 		await flush();
 		r.time.advance(100);
 		expect(r.painted.length).toBeGreaterThan(0);
+	});
+});
+
+describe("a key held past the end", () => {
+	const skipped = async (key = "x") => {
+		const r = rig();
+		await flush();
+		r.time.advance(100);
+		const first = r.key({ key });
+		expect(first.prevented).toBe(true);
+		expect(r.counts.ended).toBe(1);
+		return r;
+	};
+
+	it("consumes the auto-repeats of the key that skipped, until it is let go", async () => {
+		const r = await skipped("x");
+		for (let i = 0; i < 5; i++) {
+			const rep = r.key({ key: "x", repeat: true });
+			expect(rep.prevented).toBe(true);
+			expect(rep.stopped).toBe(true);
+		}
+		expect(r.counts.ended).toBe(1);
+	});
+
+	it("lets go of the key at its keyup: nothing is left on the window, and a later repeat is the desk's", async () => {
+		const r = await skipped("x");
+		expect(r.count()).toBe(2); // the repeat listener and the keyup listener
+		r.keyup("x");
+		expect(r.count()).toBe(0);
+		const rep = r.key({ key: "x", repeat: true });
+		expect(rep.prevented).toBe(false);
+		expect(rep.stopped).toBe(false);
+	});
+
+	it("leaves the repeats of any other key to the desk", async () => {
+		const r = await skipped("x");
+		const other = r.key({ key: "ArrowDown", repeat: true });
+		expect(other.prevented).toBe(false);
+		expect(other.stopped).toBe(false);
+	});
+
+	it("lets go when any key is pressed afresh, the same key included, and does not consume that press", async () => {
+		for (const key of ["a", "x"]) {
+			const r = await skipped("x");
+			const press = r.key({ key });
+			expect(press.prevented).toBe(false);
+			expect(press.stopped).toBe(false);
+			expect(r.count()).toBe(0);
+			expect(r.key({ key: "x", repeat: true }).prevented).toBe(false);
+		}
+	});
+
+	it("lets go of another key's keyup only for its own key", async () => {
+		const r = await skipped("x");
+		r.keyup("y");
+		expect(r.count()).toBe(2);
+		expect(r.key({ key: "x", repeat: true }).prevented).toBe(true);
+	});
+
+	it("is let go when the page leaves", async () => {
+		const r = await skipped("x");
+		r.boot.dispose();
+		expect(r.count()).toBe(0);
+	});
+
+	it("holds nothing when the boot ends any other way", async () => {
+		const ends: [string, (r: ReturnType<typeof rig>) => void][] = [
+			["a click on the picture", (r) => r.boot.skip()],
+			["the link", (r) => r.boot.off()],
+			["the end of the run", (r) => r.time.advance(6000)],
+		];
+		for (const [name, act] of ends) {
+			const r = rig();
+			await flush();
+			act(r);
+			r.time.advance(10);
+			const rep = r.key({ key: "x", repeat: true });
+			expect(rep.prevented, name).toBe(false);
+			expect(r.count(), name).toBe(0);
+		}
+	});
+
+	it("lets go of the key by its physical code, so a modifier let go of in between does not free its repeats", async () => {
+		const r = rig();
+		await flush();
+		r.time.advance(100);
+		// Shift+A: the key reads "A" at the press, "a" once Shift is let go; the code is KeyA throughout.
+		expect(r.key({ key: "A", code: "KeyA" }).prevented).toBe(true);
+		const rep = r.key({ key: "a", code: "KeyA", repeat: true });
+		expect(rep.prevented).toBe(true);
+		expect(rep.stopped).toBe(true);
+		// Its keyup reads "a" as well, and ends the hold; another key's keyup does not.
+		r.keyup("s", "KeyS");
+		expect(r.count()).toBe(2);
+		r.keyup("a", "KeyA");
+		expect(r.count()).toBe(0);
+		expect(r.key({ key: "a", code: "KeyA", repeat: true }).prevented).toBe(false);
+	});
+
+	it("does not take a different physical key's repeats for the held key's, though they read the same", async () => {
+		const r = rig();
+		await flush();
+		r.time.advance(100);
+		r.key({ key: "1", code: "Digit1" });
+		const pad = r.key({ key: "1", code: "Numpad1", repeat: true });
+		expect(pad.prevented).toBe(false);
+	});
+
+	it("goes on when the hold cannot be set up, and takes back what it had added", async () => {
+		for (const failing of ["keyup", "keydown"]) {
+			const r = rig();
+			await flush();
+			const real = r.target.addEventListener.bind(r.target) as (...a: unknown[]) => void;
+			let armed = false;
+			r.target.addEventListener = ((type: string, fn: unknown, capture: boolean) => {
+				if (armed && type === failing) throw new Error(`no ${failing}`);
+				real(type, fn, capture);
+			}) as never;
+			armed = true;
+			const first = r.key({ key: "x", code: "KeyX" });
+			expect(first.prevented, failing).toBe(true);
+			expect(r.counts.ended, failing).toBe(1);
+			// Nothing is left on the window, so the repeats are the desk's.
+			expect(r.count(), failing).toBe(0);
+			const rep = r.key({ key: "x", code: "KeyX", repeat: true });
+			expect(rep.prevented, failing).toBe(false);
+			expect(rep.stopped, failing).toBe(false);
+		}
 	});
 });
 
@@ -608,6 +773,7 @@ describe("a drawing that throws", () => {
 		});
 		await flush();
 		r.key({ key: "a" });
+		r.keyup("a");
 		expect(r.count()).toBe(0);
 		expect(r.time.pending()).toBe(0);
 	});
