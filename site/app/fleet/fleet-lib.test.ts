@@ -191,6 +191,19 @@ test("receiptJson: a 1-hour cache write keeps its split, so the shown counts and
 	]);
 });
 
+test("receiptJson: the formula a record names is kept, and a record that names none gains none", () => {
+	const [named] = parseChainJsonl(event(9, "llm_call", { chargeFormula: "exact-ceil-1" }));
+	const json = receiptJson(named as FleetChainEvent);
+	assert.equal(json.chargeFormula, "exact-ceil-1");
+	assert.deepEqual(Object.keys(json).slice(-3), [
+		"pricingTableVersion",
+		"chargeFormula",
+		"auditHash",
+	]);
+	const [bare] = parseChainJsonl(event(9, "llm_call"));
+	assert.ok(!("chargeFormula" in receiptJson(bare as FleetChainEvent)));
+});
+
 test("receiptJson: budgetRemaining/receiptUrl NEVER render, even when present", () => {
 	const [e] = parseChainJsonl(
 		event(9, "llm_call", { budgetRemaining: 9999999, receiptUrl: "https://usertrust.ai/r/x" }),

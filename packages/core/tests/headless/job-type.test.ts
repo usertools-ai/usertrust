@@ -478,6 +478,9 @@ describe("headless records carry the authorize capture's jobType and typeSource"
 			usage: USAGE,
 			appliedRates: PRICED,
 			pricingTableVersion: PRICED,
+			// Added by exact whole-number charges: the arithmetic the cost was added up with. Not a job field, so it
+			// is the same on an unlabelled, a job-only and an invalid-log record.
+			chargeFormula: "exact-ceil-1",
 			source: "headless",
 			costBasis: "usd-proxy",
 			endpointClass: "cloud",

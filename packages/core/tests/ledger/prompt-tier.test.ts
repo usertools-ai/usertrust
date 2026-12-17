@@ -376,9 +376,11 @@ describe("an operator's row is priced FLAT, even one spread from a tiered table 
 		expect(costFromRates(rates, 150_000, 100)).toBe(Math.ceil(150_000 * 0.1 + 100 * 0.1));
 	});
 
-	it("an untiered custom row is returned as the operator's own object", () => {
+	it("an untiered custom row prices and publishes as its own rates: an equal copy, never a tier", () => {
 		const own: ModelRates = { inputPer1k: 3, outputPer1k: 7 };
-		expect(getModelRates("my-model", { "my-model": own })).toBe(own);
+		const priced = getModelRates("my-model", { "my-model": own });
+		expect(priced).toEqual(own);
+		expect(costFromRates(priced, 1000, 1000)).toBe(costFromRates(own, 1000, 1000));
 	});
 
 	it("resolveRates drops the tier from a custom row and from local-model rates", () => {

@@ -91,6 +91,7 @@ import {
 	XFER_SPEND,
 	XFER_TASK_LIMIT_GRANT,
 } from "./ledger/client.js";
+import { CHARGE_FORMULA } from "./ledger/exact.js";
 import { preflightLedger } from "./ledger/preflight.js";
 import {
 	copyAppliedRates,
@@ -2620,6 +2621,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						appliedRates: copyAppliedRates(appliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
+					chargeFormula: CHARGE_FORMULA,
 					...(callAuditDegraded ? { auditDegraded: true as const } : {}),
 					// Flag proxy stub receipts
 					...(proxyConn != null ? { proxyStub: true as const } : {}),
@@ -2830,6 +2832,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						// has no counterpart here. P1-2: its own frozen copy.
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						pricingTableVersion: PRICING_TABLE_VERSION,
+						chargeFormula: CHARGE_FORMULA,
 						chunksDelivered: completion.chunksDelivered,
 						// M2: metering provenance mirrors the receipt (A3 authorize-time scope).
 						endpointClass: endpoint.class,
@@ -2946,6 +2949,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
+					chargeFormula: CHARGE_FORMULA,
 					...(postedCost !== undefined ? { postedCost } : {}),
 					...(streamBudget !== undefined ? { budget: streamBudget } : {}),
 					...(callAuditDegraded ? { auditDegraded: true as const } : {}),
@@ -3558,6 +3562,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						// P1-2: its own frozen copy.
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						pricingTableVersion: PRICING_TABLE_VERSION,
+						chargeFormula: CHARGE_FORMULA,
 						// M2: metering provenance mirrors the receipt (A3 authorize-time scope).
 						endpointClass: endpoint.class,
 						costBasis: rateResolution.costBasis,
@@ -3784,6 +3789,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
+					chargeFormula: CHARGE_FORMULA,
 					...(postedCost !== undefined ? { postedCost } : {}),
 					...(settledBudget !== undefined ? { budget: settledBudget } : {}),
 					...(callAuditDegraded ? { auditDegraded: true as const } : {}),

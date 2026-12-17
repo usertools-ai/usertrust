@@ -840,3 +840,93 @@ describe("applied rates are immutable and unshared across record surfaces (revie
 		await governed.destroy();
 	});
 });
+
+// ── The arithmetic every record names ──
+
+describe("every record trust() writes names the arithmetic its cost was added up with", () => {
+	let tmpVault: string;
+
+	beforeEach(() => {
+		tmpVault = makeTmpVault("record-surfaces-formula");
+	});
+
+	afterEach(() => {
+		try {
+			rmSync(tmpVault, { recursive: true, force: true });
+		} catch {
+			// best-effort
+		}
+	});
+
+	/** The mocks' `create` is typed with no parameters, so the call goes through this one signature. */
+	const create = (governed: { messages: { create: unknown } }) =>
+		governed.messages.create as (params: unknown) => Promise<{
+			receipt: TrustReceipt;
+			response: unknown;
+		}>;
+	const REQUEST = { model: "claude-sonnet-4-6", max_tokens: 64, messages: MESSAGES };
+
+	/** The data of the one llm_call event the audit wrote. */
+	const onlyEventData = (audit: { events: AppendEventInput[] }): Record<string, unknown> => {
+		const events = llmCalls(audit);
+		expect(events).toHaveLength(1);
+		return (events[0] as AppendEventInput).data as Record<string, unknown>;
+	};
+
+	const USAGE = { input_tokens: 1000, output_tokens: 500 };
+	const STREAM_CHUNKS = [
+		{ type: "message_start", message: { usage: { input_tokens: 1000 } } },
+		{ type: "message_delta", usage: { output_tokens: 500 } },
+	];
+
+	it("non-stream: the receipt and the llm_call chain event carry chargeFormula exact-ceil-1", async () => {
+		const audit = makeMockAudit();
+		const governed = await trust(makeAnthropicMock(USAGE), {
+			budget: 10_000_000,
+			vaultBase: tmpVault,
+			_engine: makeEngine(),
+			_audit: audit,
+		});
+		const { receipt } = await create(governed)(REQUEST);
+		expect((receipt as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
+		expect(onlyEventData(audit).chargeFormula).toBe("exact-ceil-1");
+		await governed.destroy();
+	});
+
+	it("non-stream, a call settled at the estimate (no usage reported) names it too", async () => {
+		const audit = makeMockAudit();
+		const governed = await trust(makeAnthropicMock({}), {
+			budget: 10_000_000,
+			vaultBase: tmpVault,
+			_engine: makeEngine(),
+			_audit: audit,
+		});
+		const { receipt } = await create(governed)(REQUEST);
+		expect(receipt.usageSource).toBe("estimated");
+		expect((receipt as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
+		expect(onlyEventData(audit).chargeFormula).toBe("exact-ceil-1");
+		await governed.destroy();
+	});
+
+	it("stream: the handle, the terminal receipt and the llm_call chain event all carry it", async () => {
+		const audit = makeMockAudit();
+		const governed = await trust(makeStreamingAnthropicMock(STREAM_CHUNKS), {
+			budget: 10_000_000,
+			vaultBase: tmpVault,
+			_engine: makeEngine(),
+			_audit: audit,
+		});
+		const result = await create(governed)(REQUEST);
+		// The pre-settle handle the caller holds before the stream is read.
+		expect(result.receipt.settled).toBe(false);
+		expect((result.receipt as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
+		for await (const _ of result.response as AsyncIterable<unknown>) {
+			// consume so the hold settles
+		}
+		const terminal = await (result.response as { receipt: Promise<TrustReceipt> }).receipt;
+		expect(terminal.settled).toBe(true);
+		expect((terminal as { chargeFormula?: unknown }).chargeFormula).toBe("exact-ceil-1");
+		expect(onlyEventData(audit).chargeFormula).toBe("exact-ceil-1");
+		await governed.destroy();
+	});
+});

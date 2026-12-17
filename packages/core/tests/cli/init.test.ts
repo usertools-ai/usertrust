@@ -223,6 +223,37 @@ describe("usertrust init (interactive)", () => {
 		expect(rate).not.toHaveProperty("cacheWrite1hPer1k");
 	});
 
+	// A charge is added up exactly, so a rate finer than six places per 1K is refused. `x * 10` alone turns 0.07 into
+	// 0.7000000000000001, which the wizard would then skip: the model would silently keep its table rate.
+	it("writes clean per-1K rates for dollar rates whose float product has noise, and keeps the model", async () => {
+		expect(0.07 * 10).not.toBe(0.7); // positive control: the plain product is noisy
+		vi.mocked(clack.password)
+			.mockResolvedValueOnce("sk-ant-api03-testkey123")
+			.mockResolvedValueOnce("");
+		vi.mocked(clack.text)
+			.mockResolvedValueOnce("50")
+			.mockResolvedValueOnce("claude-sonnet-4-6")
+			.mockResolvedValueOnce("0.07") // input rate $/1M
+			.mockResolvedValueOnce("0.3") // output rate $/1M
+			.mockResolvedValueOnce("0.57") // cache-read rate $/1M (0.57 * 10 is 5.699999999999999)
+			.mockResolvedValueOnce("") // cache-write rate: blank
+			.mockResolvedValueOnce("") // cache-write 1-hour rate: blank
+			.mockResolvedValueOnce("");
+		vi.mocked(clack.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+
+		await run(tempDir);
+
+		const config = JSON.parse(
+			readFileSync(join(tempDir, ".usertrust", "usertrust.config.json"), "utf-8"),
+		);
+		expect(config.pricing).toBe("custom");
+		expect(config.customRates["claude-sonnet-4-6"]).toEqual({
+			inputPer1k: 0.7,
+			outputPer1k: 3,
+			cacheReadPer1k: 5.7,
+		});
+	});
+
 	it("--json flag produces non-interactive output with defaults", async () => {
 		await run(tempDir, { json: true });
 

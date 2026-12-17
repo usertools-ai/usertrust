@@ -147,7 +147,7 @@ describe("the charge columns", () => {
 		"seq,timestamp,kind,actor,model,provider,cost_ut,cost_usd,status,integrity,transfer_id,event_id,hash,previous_hash,usage_source,job,job_type_declared_not_checked,type_declared_by";
 	// The whole header, as text. A new column only ever goes on the end of this line.
 	const HEADER =
-		"seq,timestamp,kind,actor,model,provider,cost_ut,cost_usd,status,integrity,transfer_id,event_id,hash,previous_hash,usage_source,job,job_type_declared_not_checked,type_declared_by,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,input_rate_ut_per_1k,output_rate_ut_per_1k,cache_read_rate_ut_per_1k,cache_write_rate_ut_per_1k,pricing_table_version,cache_write_1h_tokens,cache_write_1h_rate_ut_per_1k,cache_write_1h_recorded";
+		"seq,timestamp,kind,actor,model,provider,cost_ut,cost_usd,status,integrity,transfer_id,event_id,hash,previous_hash,usage_source,job,job_type_declared_not_checked,type_declared_by,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,input_rate_ut_per_1k,output_rate_ut_per_1k,cache_read_rate_ut_per_1k,cache_write_rate_ut_per_1k,pricing_table_version,cache_write_1h_tokens,cache_write_1h_rate_ut_per_1k,cache_write_1h_recorded,charge_formula";
 
 	const TS = "2026-07-27T13:45:02.000Z";
 	function bare(seq: number, kind: string, actor: string): LedgerRow {
@@ -245,15 +245,15 @@ describe("the charge columns", () => {
 		`11,${TS},llm_call,"ops,""night""",claude-sonnet-4-6,anthropic,115,0.0115,ambiguous,chained,tx_7,evt-11,h11,h10,estimated,,,`,
 		`12,${TS},tool_use,agent-x,,,0,0,settled,chained,,evt-12,h12,h11,,,,`,
 	];
-	// The twelve cells each row gains, in the header's order. The last says whether the record carried a 1-hour
+	// The thirteen cells each row gains, in the header's order. The last says whether the record carried a 1-hour
 	// share at all: `yes` for the four rows that have one, usable or not, and empty for the two that have none.
 	const NEW_CELLS = [
-		"1000,500,2000,100,30,150,3,37.5,2026-11-02,40,60,yes",
-		",,,,,,,,,,,",
-		",,,,,,,,,,,",
-		",,0,,,0,,,,,,yes",
-		`,,,2000,,,,37.5,"v1,""beta""",500,,yes`,
-		`0,,,,1e-7,12.5,0.1,,"'=cmd()",,60,yes`,
+		"1000,500,2000,100,30,150,3,37.5,2026-11-02,40,60,yes,",
+		",,,,,,,,,,,,",
+		",,,,,,,,,,,,",
+		",,0,,,0,,,,,,yes,",
+		`,,,2000,,,,37.5,"v1,""beta""",500,,yes,`,
+		`0,,,,1e-7,12.5,0.1,,"'=cmd()",,60,yes,`,
 	];
 
 	/** One cell of a single row, found by its name in the header text above. Only for rows with no quoted cell. */
@@ -264,10 +264,10 @@ describe("the charge columns", () => {
 	it("the header is exactly this line, in this order", () => {
 		expect(toCsv([])).toBe(HEADER);
 		expect(CSV_HEADERS.join(",")).toBe(HEADER);
-		expect(CSV_HEADERS).toHaveLength(30);
+		expect(CSV_HEADERS).toHaveLength(31);
 	});
 
-	it("the 5.5.0 header is a prefix of it, column for column, and the twelve new names follow", () => {
+	it("the 5.5.0 header is a prefix of it, column for column, and the thirteen new names follow", () => {
 		const old = OLD_HEADER.split(",");
 		expect(old).toHaveLength(18);
 		const now = toCsv([]).split(",");
@@ -288,8 +288,9 @@ describe("the charge columns", () => {
 			"cache_write_1h_tokens",
 			"cache_write_1h_rate_ut_per_1k",
 			"cache_write_1h_recorded",
+			"charge_formula",
 		]);
-		expect(now[now.length - 1]).toBe("cache_write_1h_recorded");
+		expect(now[now.length - 1]).toBe("charge_formula");
 	});
 
 	it("every row keeps its first eighteen cells byte for byte", () => {
@@ -300,7 +301,38 @@ describe("the charge columns", () => {
 		});
 	});
 
-	it("every row gains exactly its twelve cells, after the old ones", () => {
+	it("charge_formula is the last column: the formula a record names, empty when it names none", () => {
+		const cell = (r: LedgerRow) => (toCsv([r]).split("\r\n")[1] as string).split(",").at(-1);
+		expect(cell({ ...bare(1, "llm_call", "a"), chargeFormula: "exact-ceil-1" })).toBe(
+			"exact-ceil-1",
+		);
+		expect(cell({ ...bare(1, "llm_call", "a"), chargeFormula: "float-ceil-0" })).toBe(
+			"float-ceil-0",
+		);
+		expect(cell(bare(1, "llm_call", "a"))).toBe("");
+		// An empty name and a record with none are told apart in the file: the first is a marker, the second is empty.
+		const recorded = (chargeFormula?: unknown) => {
+			const event: PersistedAuditEvent = {
+				id: "id-1",
+				timestamp: TS,
+				previousHash: "0".repeat(64),
+				hash: "a".repeat(64),
+				kind: "llm_call",
+				actor: "local",
+				data: { cost: 1, ...(chargeFormula === undefined ? {} : { chargeFormula }) },
+				sequence: 1,
+			};
+			const rows = toLedgerRows([event], { valid: true, breakIndex: null }, undefined, 0);
+			return (toCsv(rows).split("\r\n")[1] as string).split(",").at(-1);
+		};
+		expect(recorded()).toBe("");
+		expect(recorded("")).toBe("(empty)");
+		expect(recorded(["exact-ceil-1"])).toBe("(not a string)");
+		// A name is text like any other cell: one that would run as a spreadsheet formula is made inert.
+		expect(cell({ ...bare(1, "llm_call", "a"), chargeFormula: "=1+1" })).toBe(`"'=1+1"`);
+	});
+
+	it("every row gains exactly its thirteen cells, after the old ones", () => {
 		const lines = toCsv(FIXTURE).split("\r\n").slice(1);
 		expect(NEW_CELLS).toHaveLength(OLD_LINES.length);
 		OLD_LINES.forEach((old, i) => {
@@ -308,11 +340,11 @@ describe("the charge columns", () => {
 		});
 	});
 
-	it("a row with no usage has all twelve cells empty, never 0 and never no", () => {
+	it("a row with no usage has all thirteen cells empty, never 0 and never no", () => {
 		const line = toCsv([bare(9, "ungoverned_call", "nightly")]).split("\r\n")[1] as string;
-		expect(line.split(",")).toHaveLength(30);
-		expect(line.split(",").slice(18)).toEqual(["", "", "", "", "", "", "", "", "", "", "", ""]);
-		expect(line.endsWith("h8,,,,,,,,,,,,,,,,")).toBe(true);
+		expect(line.split(",")).toHaveLength(31);
+		expect(line.split(",").slice(18)).toEqual(["", "", "", "", "", "", "", "", "", "", "", "", ""]);
+		expect(line.endsWith("h8,,,,,,,,,,,,,,,,,")).toBe(true);
 	});
 
 	it("a recorded 0 prints 0, and the count or rate beside it that is absent stays empty", () => {
@@ -345,7 +377,7 @@ describe("the charge columns", () => {
 			appliedRates: { inputPer1k: 0, outputPer1k: 0, cacheReadPer1k: 0, cacheWritePer1k: 0 },
 			cacheWrite1h: { tokens: 0, ratePer1k: 0 },
 		};
-		expect(toCsv([zeros]).split("\r\n")[1]?.endsWith(",h0,,,,,0,0,0,0,0,0,0,0,,0,0,yes")).toBe(
+		expect(toCsv([zeros]).split("\r\n")[1]?.endsWith(",h0,,,,,0,0,0,0,0,0,0,0,,0,0,yes,")).toBe(
 			true,
 		);
 	});
@@ -376,7 +408,7 @@ describe("the charge columns", () => {
 	it("no share, a share with no usable number and a usable share print three different endings", () => {
 		const write = { usage: { cacheWriteTokens: 2000 }, appliedRates: { cacheWritePer1k: 37.5 } };
 		const ending = (r: LedgerRow) =>
-			(toCsv([r]).split("\r\n")[1] as string).split(",").slice(-3).join(",");
+			(toCsv([r]).split("\r\n")[1] as string).split(",").slice(-4, -1).join(",");
 		const none = ending({ ...bare(1, "llm_call", "a"), ...write });
 		const unusable = ending({ ...bare(1, "llm_call", "a"), ...write, cacheWrite1h: {} });
 		const usable = ending({
@@ -401,7 +433,7 @@ describe("the charge columns", () => {
 		for (const c of toCsv(FIXTURE)
 			.split("\r\n")
 			.slice(1)
-			.map((l) => l.slice(l.lastIndexOf(",") + 1))) {
+			.map((l) => l.split(",").at(-2))) {
 			expect(["", "yes"]).toContain(c);
 		}
 	});
@@ -419,7 +451,7 @@ describe("the charge columns", () => {
 				sequence: 1,
 			};
 			const rows = toLedgerRows([event], { valid: true, breakIndex: null }, undefined, 0);
-			return (toCsv(rows).split("\r\n")[1] as string).split(",").slice(-3).join(",");
+			return (toCsv(rows).split("\r\n")[1] as string).split(",").slice(-4, -1).join(",");
 		};
 		const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 2000 };
 		expect(recorded({ usage })).toBe(",,");
@@ -448,18 +480,18 @@ describe("the charge columns", () => {
 	it("the pricing table version is text: quoted when it must be, and never left runnable", () => {
 		const version = (pricingTableVersion: string) =>
 			toCsv([{ ...bare(1, "llm_call", "a"), pricingTableVersion }]).split("\r\n")[1] as string;
-		expect(version("2026-11-02").endsWith(",2026-11-02,,,")).toBe(true);
-		expect(version('v1,"beta"').endsWith(',"v1,""beta""",,,')).toBe(true);
-		expect(version("line\nbreak").endsWith(',"line\nbreak",,,')).toBe(true);
+		expect(version("2026-11-02").endsWith(",2026-11-02,,,,")).toBe(true);
+		expect(version('v1,"beta"').endsWith(',"v1,""beta""",,,,')).toBe(true);
+		expect(version("line\nbreak").endsWith(',"line\nbreak",,,,')).toBe(true);
 		for (const hostile of ["=cmd()", "+1", "-1", "@SUM(A1)"]) {
-			expect(version(hostile).endsWith(`,"'${hostile}",,,`)).toBe(true);
+			expect(version(hostile).endsWith(`,"'${hostile}",,,,`)).toBe(true);
 		}
 	});
 
 	it("the export prints what the record carries and works nothing out: no product, no sum", () => {
 		const line = toCsv([FIXTURE[0] as LedgerRow]).split("\r\n")[1] as string;
 		// 1000 at 30 is 30 UT, the tiers sum to 114.75 and the 1-hour remainder is 60 tokens: none is a cell.
-		expect(line.split(",")).toHaveLength(30);
+		expect(line.split(",")).toHaveLength(31);
 		expect(line).not.toContain("114.75");
 		expect(line.split(",").slice(18)).not.toContain("75");
 	});

@@ -451,7 +451,17 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 				{ model, max_tokens: 5, messages: [] },
 				{ ...DEFAULT_GATE_CONFIG, customRates: { [model]: rates as never } },
 			);
-		const bad = [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "1", null];
+		// 0.0000015 and 6.0000001 have seven decimal places: the ledger cannot add them up exactly, so the model is unpriced.
+		const bad = [
+			-1,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+			"1",
+			null,
+			0.0000015,
+			6.0000001,
+		];
 		for (const field of [
 			"inputPer1k",
 			"outputPer1k",
@@ -474,6 +484,156 @@ describe("the request gate: every unmetered shape is DENIED before any hold", ()
 		expect(
 			call("op-model", { inputPer1k: 1, outputPer1k: 2, cacheReadPer1k: undefined }).decision,
 		).toBe("allow");
+	});
+
+	it("a rate of more than six decimal places is refused AT AUTHORIZE: no throw, no hold, so no provider call and no settle", () => {
+		// The ledger cannot add such a rate up exactly and `costFromRates` throws on it. A gate that let it through would
+		// throw at authorize, or, for a 1-hour rate on a request that did not declare the 1-hour cache, only at settle,
+		// AFTER the provider call. Refusing it here keeps every such rate off the hold and the settle.
+		for (const field of [
+			"inputPer1k",
+			"outputPer1k",
+			"cacheReadPer1k",
+			"cacheWritePer1k",
+			"cacheWrite1hPer1k",
+		]) {
+			for (const route of [
+				{ host: ANTHROPIC, path: "/v1/messages", model: "op-claude" },
+				{ host: OPENAI, path: "/v1/chat/completions", model: "op-gpt" },
+			]) {
+				const rates = { inputPer1k: 1, outputPer1k: 2, [field]: 6.0000001 };
+				let result: GateResult | undefined;
+				expect(() => {
+					result = gate(
+						route.host,
+						route.path,
+						{ model: route.model, max_tokens: 5, messages: [{ role: "user", content: "hi" }] },
+						{ ...DEFAULT_GATE_CONFIG, customRates: { [route.model]: rates as never } },
+					);
+				}, `${route.host} ${field}`).not.toThrow();
+				expect(result && denied(result), `${route.host} ${field}`).toBe("model_unpriced");
+				expect(result && "hold" in result, `${route.host} ${field} holds nothing`).toBe(false);
+			}
+		}
+		// A value that is only floating-point noise away from a six-place decimal (the earlier wizard's `0.07 * 10`) is
+		// that decimal: it prices and allows.
+		expect(
+			gate(
+				OPENAI,
+				"/v1/chat/completions",
+				{ model: "op-gpt", max_tokens: 5, messages: [] },
+				{
+					...DEFAULT_GATE_CONFIG,
+					customRates: { "op-gpt": { inputPer1k: 0.07 * 10, outputPer1k: 0.57 * 10 } },
+				},
+			).decision,
+		).toBe("allow");
+		// And the hold keeps the decimal it priced, so what the settle later publishes is what the hold reserved.
+		const noisy = gate(
+			OPENAI,
+			"/v1/chat/completions",
+			{ model: "op-gpt", max_tokens: 5, messages: [] },
+			{
+				...DEFAULT_GATE_CONFIG,
+				customRates: {
+					"op-gpt": {
+						inputPer1k: 0.07 * 10,
+						outputPer1k: 0.57 * 10,
+						cacheReadPer1k: 0.07 * 10,
+						cacheWritePer1k: 0.57 * 10,
+					},
+				},
+			},
+		);
+		if (noisy.decision !== "allow") throw new Error("expected allow");
+		expect(noisy.hold.rates).toMatchObject({
+			inputPer1k: 0.7,
+			outputPer1k: 5.7,
+			cacheReadPer1k: 0.7,
+			cacheWritePer1k: 5.7,
+		});
+		expect(Object.isFrozen(noisy.hold.rates)).toBe(true);
+		// Control: six places prices and allows.
+		expect(
+			gate(
+				OPENAI,
+				"/v1/chat/completions",
+				{ model: "op-gpt", max_tokens: 5, messages: [] },
+				{
+					...DEFAULT_GATE_CONFIG,
+					customRates: { "op-gpt": { inputPer1k: 6.000001, outputPer1k: 2 } },
+				},
+			).decision,
+		).toBe("allow");
+	});
+});
+
+describe("the operator's row is copied once, so the check and the price see the same rates", () => {
+	it("a row that answers differently on a second read is priced at what the check saw, and refused when the first read is bad", () => {
+		const reading = (answers: number[]) => {
+			let reads = 0;
+			return {
+				row: {
+					get inputPer1k() {
+						reads++;
+						return answers[Math.min(reads - 1, answers.length - 1)];
+					},
+					outputPer1k: 2,
+				},
+				reads: () => reads,
+			};
+		};
+		const body = { model: "op-gpt", max_tokens: 5, messages: [{ role: "user", content: "hi" }] };
+		const authorize = (row: unknown) =>
+			gate(OPENAI, "/v1/chat/completions", body, {
+				...DEFAULT_GATE_CONFIG,
+				customRates: { "op-gpt": row as never },
+			});
+		// Good on the first read, bad after: with one read, the hold is priced at the good value and nothing throws.
+		const good = reading([1, 6.0000001]);
+		let result: GateResult | undefined;
+		expect(() => {
+			result = authorize(good.row);
+		}).not.toThrow();
+		expect(result?.decision).toBe("allow");
+		expect(good.reads()).toBe(1);
+		// Bad on the first read: refused, whatever it would say later.
+		const bad = reading([6.0000001, 1]);
+		expect(denied(authorize(bad.row))).toBe("model_unpriced");
+		expect(bad.reads()).toBe(1);
+	});
+});
+
+describe("config.customRates is read once, so the check and the price see the same map", () => {
+	const body = {
+		model: "gpt-4o-2024-08-06",
+		max_tokens: 5,
+		messages: [{ role: "user", content: "hi" }],
+	};
+	// A dated snapshot of a table model has no entry of its own: priced only if the operator names it.
+	const accessor = (answers: Array<Record<string, unknown> | undefined>) => {
+		let reads = 0;
+		const config = {
+			...DEFAULT_GATE_CONFIG,
+			get customRates() {
+				reads++;
+				return answers[Math.min(reads - 1, answers.length - 1)] as never;
+			},
+		};
+		return { config: config as typeof DEFAULT_GATE_CONFIG, reads: () => reads };
+	};
+	const own = { "gpt-4o-2024-08-06": { inputPer1k: 1, outputPer1k: 2 } };
+	it("an accessor that returns an empty map first and the operator's row second does not price a dated id at its base's rate", () => {
+		const a = accessor([{}, own]);
+		const result = gate(OPENAI, "/v1/chat/completions", body, a.config);
+		expect(denied(result)).toBe("model_unpriced");
+		expect(a.reads()).toBe(1);
+	});
+	it("an accessor that returns the operator's row first and an empty map second prices it from the row it checked", () => {
+		const a = accessor([own, {}]);
+		const result = gate(OPENAI, "/v1/chat/completions", body, a.config);
+		expect(result.decision).toBe("allow");
+		expect(a.reads()).toBe(1);
 	});
 });
 

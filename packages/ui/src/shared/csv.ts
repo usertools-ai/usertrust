@@ -64,6 +64,10 @@ export const CSV_HEADERS = [
 	// rate cannot be used leaves that cell empty above, and without this column it would read as no share, with the
 	// whole write priced at cache_write_rate_ut_per_1k.
 	"cache_write_1h_recorded",
+	// The arithmetic the cost was added up with, as the record names it (`exact-ceil-1`, `float-ceil-0`), empty when the
+	// record names none (priced by `float-ceil-0`). Two records with the same counts, rates and table version can charge
+	// one usertoken apart, and this is the column that says which arithmetic applies.
+	"charge_formula",
 	// THE RULE OF THIS FORMAT: a new column goes here, on the end. No column above ever moves, is renamed or changes
 	// what it holds, so a reader of an older export keeps working. `tests/csv.test.ts` pins the whole header as text.
 ] as const;
@@ -150,6 +154,7 @@ export function toCsv(rows: LedgerRow[]): string {
 				num(r.cacheWrite1h?.ratePer1k),
 				// `yes` or empty, never `no`: absent stays empty, like every cell here.
 				r.cacheWrite1h === undefined ? "" : "yes",
+				cell(r.chargeFormula),
 			].join(","),
 		);
 	}

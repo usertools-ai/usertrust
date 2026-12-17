@@ -83,6 +83,128 @@ describe("chargeOf", () => {
 		expect(c.differenceUt).toBe(0);
 	});
 
+	describe("the record's own charge formula", () => {
+		// The same record as the residue test above: the terms come to exactly 3.
+		const residue = {
+			usage: { inputTokens: 1, outputTokens: 194, cacheReadTokens: 290, cacheWriteTokens: 0 },
+			appliedRates: { inputPer1k: 3, outputPer1k: 15, cacheReadPer1k: 0.3, cacheWritePer1k: 3.75 },
+		};
+
+		it("exact-ceil-1: the whole figure is the true ceiling, 3, and a record that charged 4 differs by 1", () => {
+			const exactRecord = chargeOf({ ...residue, costUt: 3, chargeFormula: "exact-ceil-1" });
+			expect(exactRecord.sumText).toBe("3");
+			expect(exactRecord.computedUt).toBe(3);
+			expect(exactRecord.differenceUt).toBe(0);
+			const old = chargeOf({ ...residue, costUt: 4, chargeFormula: "exact-ceil-1" });
+			expect(old.computedUt).toBe(3);
+			expect(old.differenceUt).toBe(1);
+		});
+
+		it("float-ceil-0 named, or no name: the whole figure is the float fold's, 4", () => {
+			for (const chargeFormula of [undefined, "float-ceil-0"]) {
+				const c = chargeOf({ ...residue, costUt: 4, ...(chargeFormula ? { chargeFormula } : {}) });
+				expect(c.computedUt, String(chargeFormula)).toBe(4);
+				expect(c.differenceUt).toBe(0);
+			}
+		});
+
+		it("a name this page does not know prices no whole figure, and is read as neither formula", () => {
+			const c = chargeOf({ ...residue, costUt: 4, chargeFormula: "exact-ceil-9" });
+			expect(c.sumText).toBe("3");
+			expect(c.computedUt).toBeNull();
+			expect(c.differenceUt).toBeNull();
+		});
+
+		it("exact-ceil-1 floors a sum under one usertoken at 1 and rounds a part of one up", () => {
+			const tiny = {
+				usage: { ...NO_TOKENS, inputTokens: 1 },
+				appliedRates: { ...RATES, inputPer1k: 0.001 },
+			};
+			expect(chargeOf({ ...tiny, costUt: 1, chargeFormula: "exact-ceil-1" }).computedUt).toBe(1);
+			const over = {
+				usage: { ...NO_TOKENS, inputTokens: 1000 },
+				appliedRates: { ...RATES, inputPer1k: 1.000001 },
+			};
+			expect(chargeOf({ ...over, costUt: 2, chargeFormula: "exact-ceil-1" }).computedUt).toBe(2);
+		});
+
+		it("a ledger row carries the formula the event names", () => {
+			const rows = toLedgerRows(
+				[
+					{
+						id: "e1",
+						timestamp: "2026-12-01T00:00:00.000Z",
+						previousHash: "0".repeat(64),
+						kind: "llm_call",
+						actor: "local",
+						data: { cost: 3, settled: true, chargeFormula: "exact-ceil-1", ...residue },
+						hash: "a".repeat(64),
+						sequence: 1,
+					} as PersistedAuditEvent,
+				],
+				{ valid: true, breakIndex: null },
+				undefined,
+				0,
+			);
+			expect(rows[0]?.chargeFormula).toBe("exact-ceil-1");
+		});
+
+		it("an empty formula name is kept as a marker, not left empty: it reads as unknown, never as absent", () => {
+			const rows = toLedgerRows(
+				[
+					{
+						id: "e1",
+						timestamp: "2026-12-01T00:00:00.000Z",
+						previousHash: "0".repeat(64),
+						kind: "llm_call",
+						actor: "local",
+						data: { cost: 3, settled: true, chargeFormula: "", ...residue },
+						hash: "a".repeat(64),
+						sequence: 1,
+					} as PersistedAuditEvent,
+				],
+				{ valid: true, breakIndex: null },
+				undefined,
+				0,
+			);
+			expect(rows[0]?.chargeFormula).toBe("(empty)");
+			expect(chargeOf({ ...residue, costUt: 3, chargeFormula: "(empty)" }).computedUt).toBeNull();
+		});
+
+		it("a formula that is not a string is never coerced: it reads as an unknown name and breaks nothing", () => {
+			const rowsFor = (chargeFormula: unknown) =>
+				toLedgerRows(
+					[
+						{
+							id: "e1",
+							timestamp: "2026-12-01T00:00:00.000Z",
+							previousHash: "0".repeat(64),
+							kind: "llm_call",
+							actor: "local",
+							data: { cost: 3, settled: true, chargeFormula, ...residue },
+							hash: "a".repeat(64),
+							sequence: 1,
+						} as PersistedAuditEvent,
+					],
+					{ valid: true, breakIndex: null },
+					undefined,
+					0,
+				);
+			// `String(["exact-ceil-1"])` is "exact-ceil-1": an array must not read as the exact formula. `String({toString: 1})` throws.
+			for (const value of [["exact-ceil-1"], { toString: "invalid" }, 7, true, null]) {
+				const row = rowsFor(value)[0];
+				expect(row?.chargeFormula, JSON.stringify(value)).toBe("(not a string)");
+				expect(
+					chargeOf({
+						...residue,
+						costUt: 3,
+						...(row?.chargeFormula === undefined ? {} : { chargeFormula: row.chargeFormula }),
+					}).computedUt,
+				).toBeNull();
+			}
+		});
+	});
+
 	it("sums the terms in the order input, output, cache read, cache write", () => {
 		// The same three products come to exactly 3 summed from the other end, or with the last two added first; in
 		// this order, one at a time, they come to just above it.

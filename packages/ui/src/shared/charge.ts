@@ -5,12 +5,16 @@
  * How one charge adds up: each tier's token count, the rate applied to it and their product, the sum, and the
  * whole usertokens that sum was charged as, beside the cost the record carries.
  *
- * Two figures are kept apart on purpose. The WHOLE usertokens (`computedUt`) are worked out in floats exactly as
- * the charge was (`tieredCostRaw` in core's `ledger/pricing.ts`): each term `(tokens * ratePer1k) / 1000`, summed
- * in the order input, output, cache read, 5-minute write, 1-hour write, then rounded up, with a minimum of 1. The
- * TEXT of each product and of the sum is exact decimal arithmetic. The two can differ by a float's residue (three
- * terms whose decimals sum to exactly 3 can land just above 3 and be charged as 4): the whole figure then agrees
- * with the charge, and the text says what the terms come to.
+ * The whole usertokens (`computedUt`) are worked out as the record says it was charged (`chargeFormula`):
+ *   - `exact-ceil-1`: the true ceiling of the exact sum, the same figure the text of the sum shows (core's
+ *     `ledger/exact.ts`), with a minimum of 1.
+ *   - absent or `float-ceil-0`: every record written before exact charges. Each term `(tokens * ratePer1k) / 1000`
+ *     summed as floats in the order input, output, cache read, 5-minute write, 1-hour write, then rounded up, with a
+ *     minimum of 1. That fold could land a hair above a whole number and charge one usertoken more than the terms come
+ *     to (three terms whose decimals sum to exactly 3 charged as 4), so the whole figure agrees with THAT charge and the
+ *     text of the sum says what the terms come to.
+ *   - any other name: `computedUt` is `null`. A formula this page does not know is not read as either of the two.
+ * The TEXT of each product and of the sum is exact decimal arithmetic in every case.
  *
  * A count or rate the record does not carry is never read as 0: its tier has no product and the charge no sum.
  */
@@ -70,7 +74,10 @@ export interface Charge {
 	lines: ChargeLine[];
 	/** The exact, unrounded sum of every term, in usertokens. `null` unless `priced`. */
 	sumText: string | null;
-	/** The whole usertokens the terms come to, as a charge computes them. `null` unless `priced`. */
+	/**
+	 * The whole usertokens the terms come to, as the record's own formula computes them. `null` unless `priced`, and `null`
+	 * for a record that names a formula this page does not know.
+	 */
 	computedUt: number | null;
 	/** The cost the record carries (the metered amount); `null` when it carries none, or no usable number. */
 	costUt: number | null;
@@ -156,13 +163,32 @@ function termsOf(
 	];
 }
 
+/** The ceiling of an exact decimal, floored at 1. */
+function exactCeiling(value: Decimal): number {
+	// `value` is a sum of `tokens * ratePer1k`; the rate is per 1,000 tokens, so the usertokens are a thousandth of it.
+	const unit = 10n ** BigInt(value.places + 3);
+	const whole = (value.digits + unit - 1n) / unit;
+	return Number(whole < 1n ? 1n : whole);
+}
+
+/** The whole usertokens a record's own formula charges for these terms; `null` for a formula this page does not know. */
+function wholeUsertokens(
+	formula: string | undefined,
+	floatSum: number,
+	exact: Decimal,
+): number | null {
+	if (formula === undefined || formula === "float-ceil-0") return Math.max(1, Math.ceil(floatSum));
+	if (formula === "exact-ceil-1") return exactCeiling(exact);
+	return null;
+}
+
 export function chargeOf(
 	row: Pick<
 		LedgerRow,
-		"costUt" | "usage" | "appliedRates" | "cacheWrite1h" | "pricingTableVersion"
+		"costUt" | "usage" | "appliedRates" | "cacheWrite1h" | "pricingTableVersion" | "chargeFormula"
 	>,
 ): Charge {
-	// The charge's own arithmetic, in floats and in its order. Do not reorder or regroup: see the note above.
+	// The float fold, in its own order, for a record written by it. Do not reorder or regroup: see the note above.
 	let sum = 0;
 	let exact = ZERO;
 	const lines: ChargeLine[] = [];
@@ -203,7 +229,7 @@ export function chargeOf(
 				: lines.every((line) => line.parts.length > 0)
 					? "priced"
 					: "partial";
-	const computedUt = state === "priced" ? Math.max(1, Math.ceil(sum)) : null;
+	const computedUt = state === "priced" ? wholeUsertokens(row.chargeFormula, sum, exact) : null;
 	return {
 		state,
 		lines,

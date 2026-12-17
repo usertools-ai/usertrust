@@ -82,6 +82,12 @@ export interface LedgerRow {
 	cacheWrite1h?: { tokens?: number; ratePer1k?: number };
 	/** The version of the pricing table the applied rates came from. */
 	pricingTableVersion?: string;
+	/**
+	 * The arithmetic the cost was added up with, as the record names it: `exact-ceil-1` (the true ceiling of the true
+	 * sum) or `float-ceil-0` (the float fold every record written before exact charges used). Absent means the record
+	 * names none, which is the float fold.
+	 */
+	chargeFormula?: string;
 	hash: string;
 	previousHash: string;
 	integrity: RowIntegrity;
@@ -292,6 +298,18 @@ export function toLedgerRows(
 		if (pricingTableVersion !== undefined && pricingTableVersion !== "") {
 			row.pricingTableVersion = pricingTableVersion;
 		}
+		// Present when the record names one, whatever it says: `chargeOf` decides what a name it does not know means.
+		// A value that is not a string is kept as a name no formula has, so `chargeOf` reads it as unknown: it is never
+		// coerced (`String(["exact-ceil-1"])` would read as the exact formula, and `String({toString: 1})` throws).
+		// An empty string is a name too (no formula is called ""), so it gets a marker: left empty it would export as an
+		// empty CSV cell, the same as a record that names none (which is `float-ceil-0`).
+		if (e.data.chargeFormula !== undefined)
+			row.chargeFormula =
+				typeof e.data.chargeFormula !== "string"
+					? "(not a string)"
+					: e.data.chargeFormula === ""
+						? "(empty)"
+						: e.data.chargeFormula.slice(0, 40);
 		return row;
 	});
 }

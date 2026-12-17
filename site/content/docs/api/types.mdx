@@ -147,8 +147,10 @@ interface ReceiptUsage {
 The four RESOLVED per-1k rates a settle was metered with — i.e. **after** the [cache-rate
 fallback invariant](/docs/api/pricing#cache-tiers-and-the-fallback-invariant), so an absent cache
 tier appears here as `inputPer1k`, never as `undefined` or `0`. Together with `ReceiptUsage` this
-is the whole reconciliation surface: `ceil(sum(counts × rates / 1000))`, floored at 1, reproduces
-`TrustReceipt.cost` exactly, from the record alone.
+is the whole reconciliation surface: `max(1, ceil(sum(counts × rates / 1000)))`, added up in whole
+numbers with one rounding at the end (`chargeFormula: "exact-ceil-1"`), reproduces
+`TrustReceipt.cost` exactly, from the record alone. A receipt with no `chargeFormula` was written
+before exact charges and was priced by the earlier float arithmetic (`"float-ceil-0"`).
 
 ```typescript
 interface AppliedRates {

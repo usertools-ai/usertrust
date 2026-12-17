@@ -20,7 +20,8 @@
 			"!**/.source",
 			"!**/.next",
 			"!**/*.css",
-			"!**/*.svg"
+			"!**/*.svg",
+			"!**/packages/core/tests/fixtures/charge-vectors.json"
 		]
 	},
 	"overrides": [

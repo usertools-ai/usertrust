@@ -327,3 +327,30 @@ test("a malformed cacheWrite1h is rejected by v2 (negative control: the field is
 		);
 	}
 });
+
+test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is rejected by v2", () => {
+	const base: Record<string, Json> = {
+		transferId: "tx",
+		cost: 1,
+		budgetRemaining: 1,
+		auditHash: "a".repeat(64),
+		chainPath: ".usertrust/audit",
+		receiptUrl: null,
+		settled: true,
+		model: "m",
+		provider: "anthropic",
+		timestamp: "2026-12-01T00:00:00.000Z",
+	};
+	for (const [name, schema] of VERSIONS) {
+		assert.deepEqual(validate({ ...base, chargeFormula: "exact-ceil-1" }, schema, name), [], name);
+	}
+	const v2schema = VERSIONS.find(([n]) => n.includes("v2"))?.[1];
+	assert.ok(v2schema, "v2 schema present");
+	for (const bad of [1, null, true, { name: "exact-ceil-1" }, ["exact-ceil-1"]] as Json[]) {
+		assert.notDeepEqual(
+			validate({ ...base, chargeFormula: bad }, v2schema, "bad"),
+			[],
+			JSON.stringify(bad),
+		);
+	}
+});

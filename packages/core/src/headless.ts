@@ -103,6 +103,7 @@ import {
 	XFER_SPEND,
 	XFER_TASK_LIMIT_GRANT,
 } from "./ledger/client.js";
+import { CHARGE_FORMULA } from "./ledger/exact.js";
 import { preflightLedger } from "./ledger/preflight.js";
 import {
 	copyAppliedRates,
@@ -2735,6 +2736,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 							// P1-2: its own frozen copy.
 							appliedRates: copyAppliedRates(appliedRates),
 							pricingTableVersion: PRICING_TABLE_VERSION,
+							chargeFormula: CHARGE_FORMULA,
 							...(input.chunksDelivered != null ? { chunksDelivered: input.chunksDelivered } : {}),
 							source: "headless",
 							// The denomination, on the record: a local call is NOMINAL units, and a reader must not
@@ -2888,6 +2890,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 						appliedRates: copyAppliedRates(appliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
+					chargeFormula: CHARGE_FORMULA,
 					...(input.chunksDelivered != null ? { chunksDelivered: input.chunksDelivered } : {}),
 					...(postedCost !== undefined ? { postedCost } : {}),
 					...(settledBudget !== undefined ? { budget: settledBudget } : {}),

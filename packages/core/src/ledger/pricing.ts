@@ -17,6 +17,7 @@ import type {
 	RateSource,
 	TrustConfig,
 } from "../shared/types.js";
+import { ceilCharge, type ExactSum, exactSum, exactSumAsNumber, pricedRate } from "./exact.js";
 
 export interface ModelRates {
 	inputPer1k: number;
@@ -550,6 +551,18 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"nova-pro": { inputPer1k: 8, outputPer1k: 32 },
 };
 
+// The rows are read at settle time, after the provider call, and a settle that meets a rate it cannot add up exactly
+// throws after the hold's terminal claim. Frozen, no caller that gets a row from `getModelRates` can edit the table's
+// own rates (a rate edited to more than six places, or to NaN, would strand a hold).
+for (const row of Object.values(PRICING_TABLE)) {
+	if (row.longPrompt !== undefined) {
+		Object.freeze(row.longPrompt.rates);
+		Object.freeze(row.longPrompt);
+	}
+	Object.freeze(row);
+}
+Object.freeze(PRICING_TABLE);
+
 /**
  * Date the PRICING_TABLE rates were last verified against provider pricing pages.
  * Bump on every entry change; recorded on receipts so a metered cost can be
@@ -604,7 +617,7 @@ function lookupTableRates(model: string): ModelRates | undefined {
  * `FALLBACK_RATE equals the table maximum` in tests/ledger/pricing.test.ts computes
  * the maxima from PRICING_TABLE, so a dearer row added later fails until this moves.
  */
-export const FALLBACK_RATE: ModelRates = {
+export const FALLBACK_RATE: ModelRates = Object.freeze({
 	inputPer1k: 250,
 	outputPer1k: 1250,
 	cacheWritePer1k: 312.5,
@@ -612,7 +625,7 @@ export const FALLBACK_RATE: ModelRates = {
 	// at the derived rate, and a hold that derives nothing from silence (table rows with no
 	// 1-hour tier) would be capped below what the settle charged.
 	cacheWrite1hPer1k: 500,
-};
+});
 
 /** Maps provider names to their model key prefixes in PRICING_TABLE. */
 const PROVIDER_MODEL_MAP: Record<string, string[]> = {
@@ -765,7 +778,51 @@ export function warnCacheRateMigration(customRates: Record<string, ModelRates> |
  * is a deliberate choice for self-hosted models, not an absence.
  */
 function effectiveCacheRate(rate: number | undefined, inputPer1k: number): number {
-	return rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : inputPer1k;
+	return pricedOr(rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : inputPer1k);
+}
+
+/**
+ * A rate as it is priced AND as it is published: the six-place decimal a value is only floating-point noise away from
+ * (`0.07 * 10` is 0.7000000000000001, priced as 0.7), else the value unchanged. Charging reads a rate this way
+ * (`exact.ts`), so every surface that shows a rate must show the same number, or a recompute from the record lands a
+ * usertoken away from the charge. A rate that cannot be priced exactly is returned as it is, for the charge to refuse.
+ */
+function pricedOr(rate: number): number {
+	// A whole-number rate is its own decimal: skip the noise check (most table rates).
+	return Number.isInteger(rate) ? rate : (pricedRate(rate) ?? rate);
+}
+
+const RATE_FIELDS = [
+	"inputPer1k",
+	"outputPer1k",
+	"cacheReadPer1k",
+	"cacheWritePer1k",
+	"cacheWrite1hPer1k",
+] as const;
+
+/**
+ * A fresh plain row with each rate field read as it is priced ({@link pricedOr}). It is built from the five NAMED fields,
+ * each read ONCE through the row, and is what gets priced, never the row it came from: a rate the row answers from a getter,
+ * a prototype or a Proxy is kept (a spread would drop it, and a dropped cache-write rate falls back to the input rate, a
+ * silent discount), and a row that answers differently on a second read cannot be priced at another value. A tier is rebuilt
+ * the same way from the `thresholdTokens` and `rates` read once; the tier object itself is never kept.
+ *
+ * FLAT (an operator's row): `longPrompt` is never read, so nothing the row answers can bring a tier back onto a row that
+ * must price flat.
+ */
+function pricedRow(rates: ModelRates, flat = false): ModelRates {
+	const copy: Record<string, number> = {};
+	for (const k of RATE_FIELDS) {
+		const v = rates[k];
+		if (typeof v === "number") copy[k] = pricedOr(v);
+	}
+	const row = copy as unknown as ModelRates;
+	if (flat) return row;
+	const tier = rates.longPrompt;
+	if (tier === undefined) return row;
+	const thresholdTokens = tier.thresholdTokens;
+	const tierRates = tier.rates as ModelRates;
+	return { ...row, longPrompt: { thresholdTokens, rates: pricedRow(tierRates, true) } };
 }
 
 /**
@@ -792,8 +849,8 @@ export function effectiveCacheWriteRate(rates: ModelRates): number {
  */
 export function effectiveCacheWrite1hRate(rates: ModelRates): number {
 	const r = rates.cacheWrite1hPer1k;
-	if (r !== undefined && Number.isFinite(r) && r >= 0) return r;
-	return Math.max(effectiveCacheWriteRate(rates), 2 * rates.inputPer1k);
+	if (r !== undefined && Number.isFinite(r) && r >= 0) return pricedOr(r);
+	return pricedOr(Math.max(effectiveCacheWriteRate(rates), 2 * pricedOr(rates.inputPer1k)));
 }
 
 /**
@@ -1001,8 +1058,8 @@ export function resolveAppliedRates(rowRates: ModelRates, promptTokens?: number)
 	// is right only for a surface that prices nothing (a display).
 	const rates = promptTokens === undefined ? rowRates : promptTierRates(rowRates, promptTokens);
 	return Object.freeze({
-		inputPer1k: rates.inputPer1k,
-		outputPer1k: rates.outputPer1k,
+		inputPer1k: pricedOr(rates.inputPer1k),
+		outputPer1k: pricedOr(rates.outputPer1k),
 		cacheReadPer1k: effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k),
 		cacheWritePer1k: effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k),
 	});
@@ -1059,7 +1116,7 @@ function usableTier(rates: ModelRates): LongPromptTier | undefined {
  * the row's own rates. Strictly greater: a prompt of exactly the threshold is the lower
  * tier. A row without a tier is returned as is, so untiered pricing is unchanged.
  *
- * This is THE tier decision. `tieredCostRaw` calls it, so every estimate, settle and
+ * This is THE tier decision. `tieredCostSum` calls it, so every estimate, settle and
  * stream inherits it; the record surfaces (`resolveAppliedRates`, the 1-hour field) are
  * resolved from its result so a receipt publishes the tier that priced it.
  */
@@ -1095,10 +1152,12 @@ function withoutTier(rates: ModelRates): ModelRates {
  * table row (`{ ...getModelRates("claude-haiku-5-5"), inputPer1k: 100 }`) would otherwise
  * keep the table's `longPrompt`, which nothing validates and which need not be dearer than
  * the operator's own rates: a hold sized at that tier could then be BELOW the settle.
- * Returned as-is when it has no tier, so an untiered row keeps its identity.
+ * Always a fresh plain copy built from one read of each rate field, and `longPrompt` is never read: a row that answers
+ * `undefined` on its first read of `longPrompt` and a tier on a later one, or a Proxy that answers a tier its target does not
+ * hold, cannot bring a tier back onto a row that must price flat.
  */
 function flatRow(rates: ModelRates): ModelRates {
-	return rates.longPrompt === undefined ? rates : withoutTier(rates);
+	return pricedRow(rates, true);
 }
 
 /**
@@ -1106,7 +1165,9 @@ function flatRow(rates: ModelRates): ModelRates {
  * (a hold that settles later). A tiered row's `longPrompt` is an object of its own, so a
  * shallow copy would still share it with the table.
  */
-export function snapshotRates(rates: ModelRates): ModelRates {
+export function snapshotRates(row: ModelRates): ModelRates {
+	// What a hold keeps is what it priced: each rate as it is read at settle, not its floating-point noise.
+	const rates = pricedRow(row);
 	const tier = rates.longPrompt;
 	if (tier === undefined) return Object.freeze({ ...rates });
 	return Object.freeze({
@@ -1119,16 +1180,17 @@ export function snapshotRates(rates: ModelRates): ModelRates {
 }
 
 /**
- * Raw (unfloored) four-tier cost — the ONE place D1's cache-rate resolution
+ * The exact, unrounded four-tier cost: the ONE place D1's cache-rate resolution
  * (`effectiveCacheRate`) is applied to token counts. Both `costFromRates` and
  * `costFromRatesUnfloored` route through here so the two never drift and
- * there is exactly one rate-resolution site (D1).
+ * there is exactly one rate-resolution site (D1). It returns an `ExactSum`, never a
+ * float: the one division and the one rounding happen in `ledger/exact.ts`.
  *
  * Defends against non-finite/negative token counts (garbage `max_tokens`, or
  * provider usage that reports a negative/NaN value): any count that is not a
  * finite number >= 0 is treated as 0.
  */
-function tieredCostRaw(
+function tieredCostSum(
 	rowRates: ModelRates,
 	inputTokens: number,
 	outputTokens: number,
@@ -1136,7 +1198,7 @@ function tieredCostRaw(
 	cacheWriteTokens: number,
 	cacheWrite1hTokens: number,
 	promptTokensFloor: number,
-): number {
+): ExactSum {
 	const inTok = usableCount(inputTokens);
 	const outTok = usableCount(outputTokens);
 	const cacheReadTok = usableCount(cacheReadTokens);
@@ -1150,34 +1212,33 @@ function tieredCostRaw(
 		Math.max(inTok + cacheReadTok + cacheWriteTok, usableCount(promptTokensFloor)),
 	);
 
-	// OPERATION ORDER IS PART OF THE CONTRACT (review PR-85 P2-4). Multiply THEN
-	// divide — `(tokens * ratePer1k) / 1000`, never `(tokens / 1000) * ratePer1k`.
-	// The two are equal in real arithmetic and NOT equal in IEEE-754: `560 / 1000`
-	// is inexact, so the divide-first form yields 7.000000000000001 where the
-	// published form yields exactly 7, and the `Math.ceil` below turns that 1-ulp
-	// residue into a whole extra usertoken. This exact expression — mirrored in
-	// receipt.v2.schema.json, docs/api/types.mdx and the reconciliation integration
-	// test as `ceil(sum(counts x rates / 1000))` — is what an auditor recomputes
-	// from a receipt, so it must be what the money is computed with. Do not
-	// "simplify" the order.
-	const inputCost = (inTok * rates.inputPer1k) / 1000;
-	const outputCost = (outTok * rates.outputPer1k) / 1000;
-	const cacheReadCost =
-		(cacheReadTok * effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k)) / 1000;
 	// The 1-hour tokens are a SUBSET of cacheWriteTok (clamped to it), so the 5-minute
-	// term is the remainder and nothing is counted twice.
+	// term is the remainder and nothing is counted twice. The remainder is taken inside
+	// the exact sum (`less`), never as a float subtraction beforehand.
 	const write1hTok = clampWrite1h(cacheWrite1hTokens, cacheWriteTok);
-	// Each term multiplies THEN divides on its own, and the terms sum in the documented
-	// order (input, output, read, 5-minute write, 1-hour write): `ceil(sum(counts x rates /
-	// 1000))` is what an auditor recomputes, and summing two numerators before dividing
-	// rounds differently at the boundary (e.g. 607 / 1062 / 2800 / 2367 / 2059 on Sonnet
-	// lands a whole usertoken away from the per-term sum).
-	const cacheWrite5mCost =
-		((cacheWriteTok - write1hTok) * effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k)) /
-		1000;
-	const cacheWrite1hCost = (write1hTok * effectiveCacheWrite1hRate(rates)) / 1000;
 
-	return inputCost + outputCost + cacheReadCost + cacheWrite5mCost + cacheWrite1hCost;
+	// THE ARITHMETIC IS EXACT AND ITS ORDER DOES NOT MATTER. `exactSum` adds
+	// `count x ratePer1k` over whole-number units and the charge rounds UP once, at the end:
+	// `ceil(sum(counts x rates / 1000))`, floored at 1, is the true ceiling of the true sum,
+	// and it is what an auditor recomputes from a receipt (`chargeFormula: "exact-ceil-1"`).
+	// The earlier float fold (`float-ceil-0`, multiply THEN divide, summed in the order
+	// input, output, read, 5-minute write, 1-hour write) landed a hair above a whole number
+	// on some inputs and the ceiling charged one extra usertoken (580 where the terms add to
+	// exactly 579); it is no longer computed here, and a verifier keeps it for receipts written before it was replaced.
+	return exactSum([
+		{ count: inTok, ratePer1k: rates.inputPer1k },
+		{ count: outTok, ratePer1k: rates.outputPer1k },
+		{
+			count: cacheReadTok,
+			ratePer1k: effectiveCacheRate(rates.cacheReadPer1k, rates.inputPer1k),
+		},
+		{
+			count: cacheWriteTok,
+			less: write1hTok,
+			ratePer1k: effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k),
+		},
+		{ count: write1hTok, ratePer1k: effectiveCacheWrite1hRate(rates) },
+	]);
 }
 
 /**
@@ -1212,18 +1273,15 @@ export function costFromRates(
 	cacheWrite1hTokens = 0,
 	promptTokensFloor = 0,
 ): number {
-	return Math.max(
-		1,
-		Math.ceil(
-			tieredCostRaw(
-				rates,
-				inputTokens,
-				outputTokens,
-				cacheReadTokens,
-				cacheWriteTokens,
-				cacheWrite1hTokens,
-				promptTokensFloor,
-			),
+	return ceilCharge(
+		tieredCostSum(
+			rates,
+			inputTokens,
+			outputTokens,
+			cacheReadTokens,
+			cacheWriteTokens,
+			cacheWrite1hTokens,
+			promptTokensFloor,
 		),
 	);
 }
@@ -1248,14 +1306,16 @@ export function costFromRatesUnfloored(
 	cacheWriteTokens = 0,
 	cacheWrite1hTokens = 0,
 ): number {
-	return tieredCostRaw(
-		rates,
-		inputTokens,
-		outputTokens,
-		cacheReadTokens,
-		cacheWriteTokens,
-		cacheWrite1hTokens,
-		0,
+	return exactSumAsNumber(
+		tieredCostSum(
+			rates,
+			inputTokens,
+			outputTokens,
+			cacheReadTokens,
+			cacheWriteTokens,
+			cacheWrite1hTokens,
+			0,
+		),
 	);
 }
 

@@ -358,13 +358,26 @@ costFromRates(getModelRates("claude-fable-5"), 1000, 500, 2000, 0)
 // → 370 UT
 ```
 
-Each tier is computed as `(tokens × ratePer1k) / 1000` — **multiply before dividing**. This is the
-same order the [receipt schema](https://usertrust.ai/schemas/receipt.v2.schema.json) publishes as
-`ceil(sum(counts × rates / 1000))`, and it is load-bearing rather than stylistic: in IEEE-754 the
-divide-first form `(tokens / 1000) × ratePer1k` can land a ulp above an integer (560 cache-write
-tokens at 12.5/1k give `7.000000000000001`), which `Math.ceil` then rounds to a whole extra
-usertoken. Reconciling against a receipt with the published formula reproduces the charged cost
-exactly, on every input.
+The charge is `max(1, ceil(sum(counts × rates / 1000)))`, computed in **whole numbers**: each rate is
+read as the decimal it is written as (at most six decimal places per 1,000 tokens), every
+`tokens × ratePer1k` is added up as an integer, and there is **one** division and **one** rounding,
+at the end. The answer is the true ceiling of the true sum, so the order of the tiers cannot move
+it. This is the formula the [receipt schema](https://usertrust.ai/schemas/receipt.v2.schema.json)
+publishes, and a receipt names it in its `chargeFormula` field: `"exact-ceil-1"`.
+
+Receipts written before this version have no `chargeFormula` and were priced by the earlier float
+arithmetic, named `"float-ceil-0"`: each term multiplied then divided, summed as binary floats, then
+rounded up. When the true total was a whole number the float total could land a hair above it and
+charge one whole extra usertoken (580 where the terms add to exactly 579). The verifier still
+accepts every such receipt as it was written, and never re-prices it.
+
+Rates finer than six decimal places per 1,000 tokens are refused: a `customRates` or `local` rate
+like that fails when the config loads, and `costFromRates()` and `estimateCost()` throw
+`InexactRateError` for it. A value that is only binary floating-point noise away from a six-place
+decimal is read as that decimal (`0.07 * 10` is `0.7000000000000001`, and is read as `0.7`), so a
+config that an earlier `usertrust init` wrote keeps loading. A token count is a whole
+number of tokens when a provider reports it. A count that is not whole (an estimate you pass to
+`estimateCost()`) is added up at the exact value it holds, not rounded first.
 
 ### estimateCost()
 
