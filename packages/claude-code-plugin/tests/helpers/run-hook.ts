@@ -157,9 +157,6 @@ export function forgetPins(env: Record<string, string>): void {
  *   budget and the host deadline of every SessionEnd run; only a test's own value counts.
  * - Every run gets the passwd-home preload (`passwdHomeFor`). `nodeArgs` go before
  *   launch.mjs's path (another test-only `--import` preload, say).
- * - `stdinDelayMs`, when given, holds the hook's input back that long after it is spawned. The
- *   hook's budget counts from its start, so it has spent that long before it reads its input:
- *   a hook started late, as on a loaded machine, without loading the machine.
  * - `timeoutMs`, when given, kills a hook that runs longer (exit code 1): a test of a
  *   hook that must never hang reports the hang as a failure instead of hanging itself.
  * - `hooksDir`, when given, runs that directory's launch.mjs for the hook named by `hookPath`'s
@@ -180,11 +177,7 @@ export function runHook(
 	input: unknown,
 	env: Record<string, string>,
 	nodeArgs: string[] = [],
-	{
-		timeoutMs,
-		hooksDir,
-		stdinDelayMs,
-	}: { timeoutMs?: number; hooksDir?: string; stdinDelayMs?: number } = {},
+	{ timeoutMs, hooksDir }: { timeoutMs?: number; hooksDir?: string } = {},
 ): Promise<HookRunResult> {
 	const inherited = Object.fromEntries(
 		Object.entries(process.env).filter(
@@ -262,13 +255,7 @@ export function runHook(
 				killedAtHostDeadline: endedBySignal(sent, signal, stderr),
 			});
 		});
-		// The hook's budget counts from its start, and its input arrives after that: a late input
-		// is a hook that had already spent that long (a loaded machine, a slow host) when it began.
-		const send = () => {
-			child.stdin.write(JSON.stringify(input));
-			child.stdin.end();
-		};
-		if (stdinDelayMs === undefined) send();
-		else setTimeout(send, stdinDelayMs);
+		child.stdin.write(JSON.stringify(input));
+		child.stdin.end();
 	});
 }

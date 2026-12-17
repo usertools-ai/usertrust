@@ -81,6 +81,7 @@ import { runHook } from "./run-hook.js";
 
 const HOOKS = join(import.meta.dirname, "..", "..", "hooks");
 const WIDE_BUDGET = join(import.meta.dirname, "wide-budget.mjs");
+const LATE_START = join(import.meta.dirname, "late-start.mjs");
 /** What every hook of an order may spend: the 60% claim floor is then 36 s in, out of any loaded runner's reach. */
 const ORDERS_BUDGET_MS = 60_000;
 /** What a hook says when it did not claim a message for lack of time (transcript.mjs `selectOwn`). */
@@ -198,7 +199,7 @@ function startServer(): Promise<void> {
 function run(
 	name: string,
 	input: Record<string, unknown>,
-	options: { stdinDelayMs?: number; budgetMs?: number } = {},
+	options: { lateStartMs?: number; budgetMs?: number } = {},
 ) {
 	const budget = options.budgetMs ?? ORDERS_BUDGET_MS;
 	return runHook(
@@ -211,9 +212,11 @@ function run(
 			// SessionEnd's own budget, wide enough that a loaded runner never kills it mid-settle.
 			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "10000",
 			UT_CC_TEST_BUDGET_MS: String(budget),
+			...(options.lateStartMs === undefined
+				? {}
+				: { UT_CC_TEST_LATE_START_MS: String(options.lateStartMs) }),
 		},
-		["--import", WIDE_BUDGET],
-		options.stdinDelayMs === undefined ? {} : { stdinDelayMs: options.stdinDelayMs },
+		["--import", WIDE_BUDGET, "--import", LATE_START],
 	);
 }
 
@@ -453,7 +456,7 @@ export function defineAwaitingOrders(
 				const stop = await run(
 					"subagent-stop.mjs",
 					{ ...parentInput(), ...own },
-					{ stdinDelayMs: STARVE_MS, budgetMs: HOOK_BUDGET_MS },
+					{ lateStartMs: STARVE_MS, budgetMs: HOOK_BUDGET_MS },
 				);
 				expect(stop.stderr, "SubagentStop did not say it ran out of time").toContain(DEFERRED_SAY);
 				await check(both, "the starved SubagentStop", false, true);
