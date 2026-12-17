@@ -235,8 +235,8 @@ GET https://api.usertools.ai/v1/receipts/{receiptId}
   additional field, and nothing a keyed caller can see that the public cannot.
 
   **Key provisioning and custody are specified elsewhere, deliberately.**
-  The resolver service key lands with the MINT-KEY work under the EC2 custody
-  pattern (receipt-spec §9-A H1: key material lives on the EC2 proxy host
+  The resolver service key lands with the MINT-KEY work under the key-custody
+  pattern (receipt-spec §9-A H1: key material lives on the proxy host
   and no other host, env-file custody consistent with the proxy's existing
   secrets, or KMS if a rotation ceremony is wanted). Page-side key handling —
   storage, rotation, and the egress allow-list the page presents — is the
@@ -2386,7 +2386,7 @@ receipt can be produced at all:
    audit subsystem (plaintext `MERKLE_SIGNING_KEY`, undocumented in both
    `.env.example` files, ephemeral outside production). The spec REJECTS
    shared material: a distinct mint key must be provisioned, custody on the
-   **EC2 proxy host** and no other host, and both env keys documented.
+   **proxy host** and no other host, and both env keys documented.
 6. **`sessionId` nonce migration** — today's `sessionId` is a content hash and
    collides across concurrent runs; the spec requires a nonce/ULID minted at
    session open.
@@ -2498,7 +2498,7 @@ concrete shape for something §10 described abstractly.
 
 | Source | Adopted |
 |---|---|
-| **Ruling, 2026-08-10 (option (b) ratified)** | **Rate limiting: dedicated reader-IP header with service-key authentication.** The verify-page service authenticates with a service key; a valid key from the KNOWN EGRESS unlocks trust in **`Usertrust-Reader-IP`**, and the per-reader limit applies to the address it carries. That header is the ONLY attribution header: inbound `X-Forwarded-For` is now IGNORED ENTIRELY, on every request. An absent header on an authenticated request falls back to a keyed page-service allowance as the floor, and a MALFORMED value (non-single-value or non-IP-literal) degrades to the same floor — **never a rejection; the request is still served.** The page CONSTRUCTS the value from the platform-attested client IP (on Vercel, the platform's own trusted source), never derived from or merged with inbound `X-Forwarded-For`. **Ratification history:** the first form of this ruling forwarded a single-valued `X-Forwarded-For`; option (b) superseded it on the deciding fact that **the page's hosting platform rewrites `X-Forwarded-For` in transit**, putting that header's semantics under infrastructure neither side controls. Header NAME fixed at `Usertrust-Reader-IP` — no `X-` prefix (RFC 6648 deprecates it; matches the `Usertrust-Receipt` convention); the working name `X-Usertrust-Reader-IP` in cross-instance coordination syncs to this. This REPLACES the open coordination item v0.2 raised from verify-page §11/D1 — that item is now closed. Cited, not specified: the service key lands with the mint-key work under the EC2 custody pattern (§9-A H1), and both page-side key handling and header construction are the usertrust verify-page ship-gate addendum. The service key is rate-limit attribution only, never access — the endpoint stays public and the "no auth'd variants" non-goal is intact. |
+| **Ruling, 2026-08-10 (option (b) ratified)** | **Rate limiting: dedicated reader-IP header with service-key authentication.** The verify-page service authenticates with a service key; a valid key from the KNOWN EGRESS unlocks trust in **`Usertrust-Reader-IP`**, and the per-reader limit applies to the address it carries. That header is the ONLY attribution header: inbound `X-Forwarded-For` is now IGNORED ENTIRELY, on every request. An absent header on an authenticated request falls back to a keyed page-service allowance as the floor, and a MALFORMED value (non-single-value or non-IP-literal) degrades to the same floor — **never a rejection; the request is still served.** The page CONSTRUCTS the value from the platform-attested client IP (on Vercel, the platform's own trusted source), never derived from or merged with inbound `X-Forwarded-For`. **Ratification history:** the first form of this ruling forwarded a single-valued `X-Forwarded-For`; option (b) superseded it on the deciding fact that **the page's hosting platform rewrites `X-Forwarded-For` in transit**, putting that header's semantics under infrastructure neither side controls. Header NAME fixed at `Usertrust-Reader-IP` — no `X-` prefix (RFC 6648 deprecates it; matches the `Usertrust-Receipt` convention); the working name `X-Usertrust-Reader-IP` in cross-instance coordination syncs to this. This REPLACES the open coordination item v0.2 raised from verify-page §11/D1 — that item is now closed. Cited, not specified: the service key lands with the mint-key work under the key-custody pattern (§9-A H1), and both page-side key handling and header construction are the usertrust verify-page ship-gate addendum. The service key is rate-limit attribution only, never access — the endpoint stays public and the "no auth'd variants" non-goal is intact. |
 
 **Gate round-1 remediation — review findings, distinct from both the
 §10 items and that ruling:**

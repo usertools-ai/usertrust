@@ -1981,7 +1981,7 @@ them, and both cite this document.
 ### 9-A. §9 answers — CONFIRMED by the operator's review (2026-08-08), with rulings
 
 The operator's review confirmed a–c below and added: **(H1) key custody targets
-the EC2 proxy host, and no other host** (the mint worker, registry and
+the proxy host, and no other host** (the mint worker, registry and
 chain all live in the proxy service on that host; env-file custody
 consistent with the proxy's existing secrets, or KMS if rotation ceremony is
 wanted; §8's mint-key ≠ checkpoint-key rule
