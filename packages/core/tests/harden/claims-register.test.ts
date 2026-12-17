@@ -71,6 +71,12 @@ interface ScopeEntry {
 	/** With `dir`: read files exactly this many directories below it (1 for a package README). */
 	depth?: number;
 	section?: string;
+	/**
+	 * With `file`: the `### <this>` subsection of EVERY released (dated) section of a changelog. A
+	 * released entry is a dated record and is not scanned, but a line may still be added under its
+	 * `### Known issues` heading after the release, and that line is new public text.
+	 */
+	released?: string;
 }
 interface Register {
 	scope: { scan: ScopeEntry[]; exclude: string[]; denied: ScopeEntry[] };
@@ -107,6 +113,34 @@ function scannedText(text: string, section: string | undefined): string {
 	if (start === -1) throw new Error(`section ${section} not found`);
 	const next = text.indexOf("\n## [", start + 1);
 	return next === -1 ? text.slice(start) : text.slice(start, next);
+}
+
+/**
+ * The `### <heading>` subsection of every released (dated) `## [x.y.z] - date` section of a
+ * changelog, joined. Nothing else of a released section is read: its other lines are a dated
+ * record, and are not changed. Throws when no released section has the subsection, so a scope that
+ * loses what it reads fails here and not silently.
+ */
+function releasedSubsections(text: string, heading: string): string {
+	const out: string[] = [];
+	const sections = text.split(/^(?=## \[)/m).filter((sec) => /^## \[[^\]]+\] - /.test(sec));
+	for (const sec of sections) {
+		const start = sec.search(new RegExp(`^### ${heading}[ \\t]*$`, "m"));
+		if (start === -1) continue;
+		const rest = sec.slice(start);
+		// The subsection ends at the next heading of its own level or a higher one.
+		const afterHeading = rest.indexOf("\n") + 1;
+		const next = rest.slice(afterHeading).search(/^##?#? /m);
+		out.push(next === -1 ? rest : rest.slice(0, afterHeading + next));
+	}
+	if (out.length === 0) throw new Error(`no released section has a "### ${heading}" subsection`);
+	return out.join("\n");
+}
+
+/** What a scope entry reads of its file: a named section, a subsection of every released section, or all of it. */
+function scopeText(text: string, f: { section?: string; released?: string }): string {
+	if (f.released !== undefined) return releasedSubsections(text, f.released);
+	return scannedText(text, f.section);
 }
 
 interface Hit {
@@ -210,8 +244,8 @@ function walk(dir: string, ext: string, depth?: number): string[] {
 function scopeFiles(
 	entries: ScopeEntry[],
 	exclude: string[],
-): { file: string; section?: string }[] {
-	const out: { file: string; section?: string }[] = [];
+): { file: string; section?: string; released?: string }[] {
+	const out: { file: string; section?: string; released?: string }[] = [];
 	for (const e of entries) {
 		if (e.file !== undefined) {
 			// Not skip-if-missing: a scope that silently loses a file is the defect this file exists for.
@@ -219,7 +253,11 @@ function scopeFiles(
 				existsSync(join(REPO_ROOT, e.file)),
 				`${e.file} is in the register's scope but missing`,
 			).toBe(true);
-			out.push(e.section === undefined ? { file: e.file } : { file: e.file, section: e.section });
+			out.push({
+				file: e.file,
+				...(e.section === undefined ? {} : { section: e.section }),
+				...(e.released === undefined ? {} : { released: e.released }),
+			});
 		} else if (e.dir !== undefined && e.ext !== undefined) {
 			for (const f of walk(e.dir, e.ext, e.depth)) out.push({ file: f });
 		} else {
@@ -254,8 +292,7 @@ describe("the integrity claims register", () => {
 	it("scans enough of the documentation to mean something", () => {
 		expect(scanned.length).toBeGreaterThanOrEqual(20);
 		const hits = scanned.reduce(
-			(n, f) =>
-				n + [...normalize(scannedText(read(f.file), f.section)).matchAll(vocabulary)].length,
+			(n, f) => n + [...normalize(scopeText(read(f.file), f)).matchAll(vocabulary)].length,
 			0,
 		);
 		expect(hits).toBeGreaterThanOrEqual(100);
@@ -298,8 +335,9 @@ describe("the integrity claims register", () => {
 
 	it("(a) every integrity-vocabulary hit in the documentation is inside a registered statement or non-claim", () => {
 		const unregistered: string[] = [];
-		for (const { file, section } of scanned) {
-			const text = normalize(scannedText(read(file), section));
+		for (const scope of scanned) {
+			const { file } = scope;
+			const text = normalize(scopeText(read(file), scope));
 			const covered = [
 				...register.claims.flatMap((c) =>
 					c.statements.filter((s) => s.file === file).map((s) => s.text),
@@ -337,8 +375,9 @@ describe("the integrity claims register", () => {
 				`${d.id}: the text that contradicts it is gone from ${d.contradictedBy.file}; review the denial`,
 			).toBe(true);
 			const pattern = new RegExp(d.pattern, "gim");
-			for (const { file, section } of files) {
-				const text = normalize(scannedText(read(file), section));
+			for (const scope of files) {
+				const { file } = scope;
+				const text = normalize(scopeText(read(file), scope));
 				const allowed = (d.pendingCopy ?? [])
 					.filter((p) => p.file === file)
 					.map((p) => normalize(p.text));
@@ -432,6 +471,60 @@ describe("the register's checkers report a failure when there is one (positive c
 		expect(disablesRows('it("x", () => {});')).toBeUndefined();
 		// A commented-out skip disables nothing, as a commented-out row proves nothing.
 		expect(disablesRows('// it.skip("x", () => {});\nit("x", () => {});')).toBeUndefined();
+	});
+
+	it("a line added under a released section's Known issues is scanned; the rest of a released section is not", () => {
+		const log = [
+			"# Changelog",
+			"",
+			"## [Unreleased]",
+			"",
+			"### Fixed",
+			"",
+			"- new",
+			"",
+			"## [2.0.0] - 2026-02-01",
+			"",
+			"### Fixed",
+			"",
+			"- the log was tamper-proof once, a dated record",
+			"",
+			"### Known issues",
+			"",
+			"- a limit stated at release",
+			"- a line added after the release: the trail is tamper-proof.",
+			"",
+			"## [1.0.0] - 2026-01-01",
+			"",
+			"### Known issues",
+			"",
+			"- an older limit",
+			"",
+			"### Added",
+			"",
+			"- the first release, immutable by its own wording",
+			"",
+		].join("\n");
+		const reads = normalize(releasedSubsections(log, "Known issues"));
+		const v = /tamper-proof|immutable/gi;
+		// The planted line is read and reported; the dated record around it is not read at all.
+		expect(uncoveredHits(reads, v, []).map((h) => h.word)).toEqual(["tamper-proof"]);
+		expect(reads).toContain("a limit stated at release");
+		expect(reads).toContain("an older limit");
+		expect(reads).not.toContain("a dated record");
+		expect(reads).not.toContain("the first release");
+		expect(reads).not.toContain("- new");
+		// A registered span covers the planted line, as it covers any line.
+		expect(
+			uncoveredHits(reads, v, [
+				normalize("a line added after the release: the trail is tamper-proof."),
+			]),
+		).toEqual([]);
+		// A scope that finds nothing to read fails, so it cannot lose its subject without a sound.
+		expect(() => releasedSubsections(log, "No such heading")).toThrow(/no released section/);
+		expect(() =>
+			releasedSubsections("## [Unreleased]\n\n### Known issues\n\n- x\n", "Known issues"),
+		).toThrow(/no released section/);
 	});
 
 	it("a changelog scan reads only the named section", () => {
