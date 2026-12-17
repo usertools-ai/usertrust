@@ -20,7 +20,6 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Governor } from "usertrust";
@@ -30,6 +29,7 @@ import { hashKey } from "../src/config.js";
 import { createUsertrustServer, internalErrorLine, type UsertrustServer } from "../src/server.js";
 import { createFakeGovernor } from "./helpers/fake-governor.js";
 import { OLD_API_KEY_VALUE, redactWith } from "./helpers/old-api-key-pattern.js";
+import { holdPort, listeningPort, releaseHeldPorts } from "./helpers/ports.js";
 
 const CLI = join(import.meta.dirname, "..", "src", "cli", "main.ts");
 const PRELOAD = join(import.meta.dirname, "helpers", "source-preload.mjs");
@@ -50,6 +50,7 @@ afterEach(async () => {
 	server = undefined;
 	child?.kill("SIGKILL");
 	child = undefined;
+	await releaseHeldPorts();
 	for (const d of tracked.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -70,26 +71,6 @@ function looseTarget(): string {
 
 function linkRefusal(link: string, target: string): string {
 	return `usertrust: the vault ${link} is a symbolic link to ${target}, which other users can read (mode 755). usertrust does not change a directory through a link; make it owner-only with: chmod 700 ${target}`;
-}
-
-async function freePort(): Promise<number> {
-	const probe = createServer();
-	await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-	const address = probe.address();
-	await new Promise<void>((resolve) => probe.close(() => resolve()));
-	if (address === null || typeof address === "string") throw new Error("no port");
-	return address.port;
-}
-
-function accepts(port: number): Promise<boolean> {
-	return new Promise((resolve) => {
-		const socket = connect(port, "127.0.0.1");
-		socket.once("connect", () => {
-			socket.destroy();
-			resolve(true);
-		});
-		socket.once("error", () => resolve(false));
-	});
 }
 
 async function post(base: string, path: string, body: unknown): Promise<Response> {
@@ -806,9 +787,13 @@ interface CliRun {
 	exited: Promise<number | null>;
 }
 
-function startCli(configPath: string, cwd: string): CliRun {
+/**
+ * Starts the server process. By default with `--port 0`, so the kernel gives it a port when it
+ * binds and nothing is picked and released first; `listening` reads the port from its line.
+ */
+function startCli(configPath: string, cwd: string, args: string[] = ["--port", "0"]): CliRun {
 	let stderr = "";
-	const proc = spawn(process.execPath, [CLI, "--config", configPath], {
+	const proc = spawn(process.execPath, [CLI, "--config", configPath, ...args], {
 		cwd,
 		env: {
 			...process.env,
@@ -825,14 +810,18 @@ function startCli(configPath: string, cwd: string): CliRun {
 	return { proc, stderr: () => stderr, exited };
 }
 
-/** Resolves when the CLI prints its listening line; rejects if it exits first or takes too long. */
-function listening(run: CliRun): Promise<void> {
+/**
+ * Resolves with the port the CLI printed in its listening line; rejects if it exits first or takes
+ * too long.
+ */
+function listening(run: CliRun): Promise<number> {
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error(`no listen: ${run.stderr()}`)), START_MS);
 		run.proc.stderr?.on("data", () => {
-			if (run.stderr().includes("listening on")) {
+			const port = listeningPort(run.stderr());
+			if (port !== undefined) {
 				clearTimeout(timer);
-				resolve();
+				resolve(port);
 			}
 		});
 		void run.exited.then((code) => {
@@ -855,23 +844,25 @@ async function stopCli(run: CliRun, port: number): Promise<number | null> {
 	return code;
 }
 
-/** A dryRun server config with one tenant, `acme`, in a fresh directory; and the paths it names. */
-async function serverConfig(): Promise<{
+/**
+ * A dryRun server config with one tenant, `acme`, in a fresh directory; and the paths it names. The
+ * config names a port only when the test gives one (a port it holds, for a server that must not
+ * listen); otherwise the server is started with `--port 0`.
+ */
+function serverConfig(opts: { port?: number } = {}): {
 	configPath: string;
 	stateDir: string;
 	vault: string;
-	port: number;
 	cwd: string;
-}> {
+} {
 	const dir = tmp("utsrv-err-cli-");
 	const stateDir = join(dir, "state");
-	const port = await freePort();
 	const configPath = join(dir, "usertrust-server.config.json");
 	writeFileSync(
 		configPath,
 		JSON.stringify({
 			host: "127.0.0.1",
-			port,
+			...(opts.port !== undefined ? { port: opts.port } : {}),
 			stateDir,
 			dryRun: true,
 			tenants: [{ id: "acme", keyHash: hashKey(KEY), budget: 50_000 }],
@@ -881,7 +872,6 @@ async function serverConfig(): Promise<{
 		configPath,
 		stateDir,
 		vault: join(stateDir, "acme", ".usertrust"),
-		port,
 		cwd: tmp("utsrv-err-cwd-"),
 	};
 }
@@ -890,9 +880,9 @@ describe.skipIf(onWindows)("usertrust-server CLI: the key never reaches its log"
 	it(
 		"a refused tenant's 500 is logged on stderr with the reason, and the key appears nowhere in it",
 		async () => {
-			const s = await serverConfig();
+			const s = serverConfig();
 			const run = startCli(s.configPath, s.cwd);
-			await listening(run);
+			const port = await listening(run);
 
 			// After start: the tenant's vault (created at start, or not yet) becomes a link to a loose target.
 			const target = looseTarget();
@@ -900,7 +890,7 @@ describe.skipIf(onWindows)("usertrust-server CLI: the key never reaches its log"
 			rmSync(s.vault, { recursive: true, force: true });
 			symlinkSync(target, s.vault);
 			// The key rides the Authorization header AND the request body: neither may be logged.
-			const res = await post(`http://127.0.0.1:${s.port}`, "/v1/authorize", {
+			const res = await post(`http://127.0.0.1:${port}`, "/v1/authorize", {
 				model: "claude-sonnet-4-6",
 				estimatedInputTokens: 100,
 				maxOutputTokens: 100,
@@ -909,7 +899,7 @@ describe.skipIf(onWindows)("usertrust-server CLI: the key never reaches its log"
 			expect(res.status).toBe(500);
 			expect(await res.json()).toEqual(OPAQUE_500);
 
-			expect(await stopCli(run, s.port)).toBe(0);
+			expect(await stopCli(run, port)).toBe(0);
 			const stderr = run.stderr();
 			expect(stderr).toContain(
 				`usertrust-server: internal error: tenant=acme route=POST /v1/authorize: Error: ${linkRefusal(s.vault, target)}`,
@@ -962,12 +952,15 @@ describe.skipIf(onWindows)(
 		])(
 			"%s: exits non-zero, never listens, and names the tenant and the reason",
 			async (_name, plant) => {
-				const s = await serverConfig();
+				const held = await holdPort();
+				const s = serverConfig({ port: held.port });
 				mkdirSync(join(s.stateDir, "acme"), { recursive: true, mode: 0o700 });
 				const reason = plant(s.vault);
-				const { code, everListened, stderr } = await runToRefusal(s);
+				const { code, stderr } = await runToRefusal(s);
 				expect(code).toBe(1);
-				expect(everListened).toBe(false);
+				// it never tried to bind the port this test holds, and nothing reached it
+				expect(stderr).not.toContain("EADDRINUSE");
+				expect(held.connections()).toBe(0);
 				expect(stderr).not.toContain("listening on");
 				expect(stderr).toContain(`usertrust-server failed to start: tenant acme: ${reason}`);
 			},
@@ -979,13 +972,15 @@ describe.skipIf(onWindows)(
 		it.skipIf(process.getuid?.() === 0)(
 			"an absent vault under a read-only state dir: exits non-zero, never listens, names the tenant and the reason",
 			async () => {
-				const s = await serverConfig();
+				const held = await holdPort();
+				const s = serverConfig({ port: held.port });
 				mkdirSync(s.stateDir, { mode: 0o500 });
 				spawnSync("/bin/chmod", ["500", s.stateDir]);
 				try {
-					const { code, everListened, stderr } = await runToRefusal(s);
+					const { code, stderr } = await runToRefusal(s);
 					expect(code).toBe(1);
-					expect(everListened).toBe(false);
+					expect(stderr).not.toContain("EADDRINUSE");
+					expect(held.connections()).toBe(0);
 					expect(stderr).not.toContain("listening on");
 					expect(stderr).toContain(
 						`usertrust-server failed to start: tenant acme: EACCES: permission denied, mkdir '${join(s.stateDir, "acme")}'`,
@@ -999,33 +994,19 @@ describe.skipIf(onWindows)(
 	},
 );
 
-/** Runs the CLI until it exits, watching the port the whole time; a server that listens is killed. */
+/**
+ * Runs the CLI until it exits, on the port the config names (a port the test holds). A server that
+ * bound it before refusing would fail with EADDRINUSE instead of the refusal, and a refusal that
+ * came after it listened would show its "listening on" line: the callers assert neither appears.
+ */
 async function runToRefusal(s: {
 	configPath: string;
 	cwd: string;
-	port: number;
-}): Promise<{ code: number | null; everListened: boolean; stderr: string }> {
-	const run = startCli(s.configPath, s.cwd);
-	let exited = false;
-	const exit = run.exited.then((code) => {
-		exited = true;
-		return code;
-	});
-	let everListened = false;
-	const watch = (async () => {
-		while (!exited) {
-			if (await accepts(s.port)) {
-				everListened = true;
-				// A server that started is the failure: stop it now rather than wait out the test.
-				run.proc.kill("SIGKILL");
-			}
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
-	})();
-	const code = await exit;
-	await watch;
+}): Promise<{ code: number | null; stderr: string }> {
+	const run = startCli(s.configPath, s.cwd, []);
+	const code = await run.exited;
 	child = undefined;
-	return { code, everListened, stderr: run.stderr() };
+	return { code, stderr: run.stderr() };
 }
 
 describe.skipIf(onWindows)("usertrust-server CLI: a healthy tenant vault starts", () => {
@@ -1049,12 +1030,12 @@ describe.skipIf(onWindows)("usertrust-server CLI: a healthy tenant vault starts"
 	])(
 		"%s: listens, and stops cleanly",
 		async (_name, plant, modeAfter) => {
-			const s = await serverConfig();
+			const s = serverConfig();
 			plant(s.vault);
 			const run = startCli(s.configPath, s.cwd);
-			await listening(run);
+			const port = await listening(run);
 			if (modeAfter !== undefined) expect(statSync(s.vault).mode & 0o777).toBe(modeAfter);
-			expect(await stopCli(run, s.port)).toBe(0);
+			expect(await stopCli(run, port)).toBe(0);
 			expect(run.stderr()).not.toContain("internal error");
 		},
 		START_MS * 2,
@@ -1067,15 +1048,19 @@ describe("usertrust-server CLI: a SIGTERM the moment it says it is listening", (
 		async () => {
 			const codes: (number | null)[] = [];
 			for (let i = 0; i < 20; i++) {
-				const s = await serverConfig();
+				const s = serverConfig();
 				const run = startCli(s.configPath, s.cwd);
 				// No round trip: signalled from inside the data handler that first sees the line, as a
 				// supervisor that waits for it would.
 				run.proc.stderr?.on("data", () => {
 					if (run.stderr().includes("listening on")) run.proc.kill("SIGTERM");
 				});
-				codes.push(await run.exited);
+				const code = await run.exited;
 				child = undefined;
+				// It listened, so the signal came at the moment this test means. A server that failed to
+				// start would be a different failure, and its own log says why.
+				expect(run.stderr(), `run ${i}: the server did not listen`).toContain("listening on");
+				codes.push(code);
 			}
 			expect(codes).toEqual(Array(20).fill(0));
 		},
