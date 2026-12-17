@@ -42,6 +42,13 @@ export function assertNotKilledAtHostDeadline(result: HookRunResult): HookRunRes
 	return result;
 }
 
+/**
+ * How long a run whose host deadline is not enforced (`enforceHostDeadline: false`) may take before it is
+ * reported as a hang: the bound that keeps such a run from ever hanging silently. Long beside any real
+ * hook run, short of a test's own timeout (30 s).
+ */
+export const UNENFORCED_HANG_MS = 20_000;
+
 /** How long a killed hook gets to exit on SIGTERM before SIGKILL (launch.mjs forwards SIGTERM to its child). */
 const KILL_GRACE_MS = 1_000;
 
@@ -162,6 +169,14 @@ export function forgetPins(env: Record<string, string>): void {
  * - `hooksDir`, when given, runs that directory's launch.mjs for the hook named by `hookPath`'s
  *   file name instead of the plugin's own: a test's copy of the hooks, in which one hook is a
  *   stand-in (a hook that stays running, for a path the real one is built never to take).
+ * - `enforceHostDeadline: false` runs a SessionEnd hook without the kill at the host deadline, for a
+ *   row whose subject is what the hook does once its own budget is gone, not whether node starts inside
+ *   the deadline. A zero budget exists only for a configured deadline of 300 ms or less
+ *   (`sessionEndBudgetMs` takes its 300 ms margin off), and enforcing that deadline kills the hook mid-work
+ *   on a busy host. The run is never unbounded: one still running after `UNENFORCED_HANG_MS` (or the
+ *   caller's `timeoutMs`, when it is shorter) is killed and the call rejects, so a hang is never silent.
+ *   `hostDeadlineMs` is still reported and `killedAtHostDeadline` is false. Every other row keeps the
+ *   kill, and the rows of "the host's deadline" below assert it.
  * - SessionEnd's host deadline is enforced as Claude Code enforces it: a session-end hook
  *   still running `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` ms after spawn is killed (SIGTERM,
  *   then SIGKILL), or the host's default of 1,500 ms when the run's env leaves the variable
@@ -177,7 +192,11 @@ export function runHook(
 	input: unknown,
 	env: Record<string, string>,
 	nodeArgs: string[] = [],
-	{ timeoutMs, hooksDir }: { timeoutMs?: number; hooksDir?: string } = {},
+	{
+		timeoutMs,
+		hooksDir,
+		enforceHostDeadline = true,
+	}: { timeoutMs?: number; hooksDir?: string; enforceHostDeadline?: boolean } = {},
 ): Promise<HookRunResult> {
 	const inherited = Object.fromEntries(
 		Object.entries(process.env).filter(
@@ -195,7 +214,13 @@ export function runHook(
 	// The earlier of the host's deadline and the caller's own: the host's is ours to enforce
 	// only when it comes first, so a kill is attributed to the one that made it.
 	const hostFirst =
-		hostDeadlineMs !== undefined && (timeoutMs === undefined || hostDeadlineMs < timeoutMs);
+		enforceHostDeadline &&
+		hostDeadlineMs !== undefined &&
+		(timeoutMs === undefined || hostDeadlineMs < timeoutMs);
+	// An unenforced run is bounded by the caller's own timeout, else by the hang bound (reported, not silent).
+	const hangBoundMs = enforceHostDeadline
+		? undefined
+		: Math.min(timeoutMs ?? Infinity, UNENFORCED_HANG_MS);
 	const childEnv: Record<string, string | undefined> = {
 		...inherited,
 		// Never the developer's own Claude Code settings (peer-meter.mjs reads
@@ -232,6 +257,19 @@ export function runHook(
 					}, KILL_GRACE_MS);
 				}, hostDeadlineMs)
 			: undefined;
+		let hang: NodeJS.Timeout | undefined;
+		if (hangBoundMs !== undefined) {
+			const bound = hangBoundMs;
+			// timing: a 20 s bound, reached only by a hang; the hook's whole run took 70-347 ms in the rows (idle and heavily loaded host), and a missed bound fails the call, never passes it
+			hang = setTimeout(() => {
+				child.kill("SIGKILL");
+				reject(
+					new Error(
+						`the hook was still running ${bound} ms after spawn with its host deadline not enforced: a hang, not an exit to assert on`,
+					),
+				);
+			}, bound);
+		}
 		let stdout = "";
 		let stderr = "";
 		child.stdout.setEncoding("utf-8");
@@ -246,6 +284,7 @@ export function runHook(
 		child.on("close", (code, signal) => {
 			clearTimeout(hostKill);
 			clearTimeout(hardKill);
+			clearTimeout(hang);
 			resolve({
 				code: code ?? 1,
 				stdout,

@@ -221,7 +221,24 @@ const run = async (
 	hook: string,
 	input: Record<string, unknown>,
 	extra: Record<string, string> = {},
-) => assertNotKilledAtHostDeadline(await runHook(join(HOOKS, `${hook}.mjs`), input, envFor(extra)));
+) =>
+	assertNotKilledAtHostDeadline(
+		await runHook(join(HOOKS, `${hook}.mjs`), input, envFor(extra), [], {
+			enforceHostDeadline: !hasNoBudget(extra),
+		}),
+	);
+
+/**
+ * Whether a run's SessionEnd deadline leaves its hook no budget at all. The budget is the deadline less a 300 ms start-up
+ * margin (lib.mjs `sessionEndBudgetMs`), so a zero budget exists only for a configured deadline of 300 ms or less, and
+ * enforcing that deadline kills the hook mid-work on a busy host. A run like that is for the out-of-budget path's records
+ * (what it writes down), not for whether node starts inside 300 ms, so `run` does not enforce the deadline for it (a hang
+ * still fails: run-hook.ts). The rows that assert the host's kill call `runHook` themselves.
+ */
+const hasNoBudget = (env: Record<string, string>): boolean => {
+	const raw = env.CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS ?? "";
+	return /^[0-9]{1,9}$/.test(raw) && Number(raw) <= 300;
+};
 
 const ESTIMATE_MODE = { UT_CC_USAGE: "estimate" };
 const transcriptPath = () => join(projectDir, `${SESSION}.jsonl`);
@@ -1748,6 +1765,8 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 						: { UT_CC_FAULT: scenario.fault, UT_CC_FAULT_LOG: faultLogPath() }),
 				}),
 				scenario.fault === undefined ? [] : ["--import", FAULT_AT],
+				// A zero budget is the out-of-budget path, which a 300 ms host kill would cut short on a busy host.
+				{ enforceHostDeadline: scenario.budgetMs !== 0 },
 			);
 			assertNotKilledAtHostDeadline(end);
 			await chmod(join(stateDir, "transcripts", "claims"), 0o700).catch(() => {});
@@ -1800,7 +1819,7 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 	);
 
 	describe("the host deadline is enforced on a SessionEnd hook", () => {
-		const sleepPastDeadline = async (timeoutMs?: number) => {
+		const sleepPastDeadline = async (timeoutMs?: number, enforceHostDeadline = true) => {
 			await backdate();
 			await writeLines(main(), TWO());
 			// The first cursor save sleeps 2.5 s; the host deadline of a 1.2 s budget is 1.5 s.
@@ -1813,7 +1832,7 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 					UT_CC_FAULT_LOG: faultLogPath(),
 				}),
 				["--import", FAULT_AT],
-				timeoutMs === undefined ? {} : { timeoutMs },
+				{ ...(timeoutMs === undefined ? {} : { timeoutMs }), enforceHostDeadline },
 			);
 		};
 
@@ -1830,6 +1849,17 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 				);
 				// What the table runner asserts of an exit is not there: the exit sweep never ran.
 				expect(await phased("remainder")).toEqual([]);
+			},
+			LONG,
+		);
+
+		it(
+			"a run whose host deadline is not enforced is still bounded: a hook that stays running is reported as a hang, not waited for",
+			async () => {
+				// The deadline is 1,500 ms and the hook sleeps 2,500 ms; unenforced, only the caller's bound (600 ms) can end it.
+				await expect(sleepPastDeadline(600, false)).rejects.toThrow(
+					/still running 600 ms after spawn with its host deadline not enforced: a hang/,
+				);
 			},
 			LONG,
 		);
