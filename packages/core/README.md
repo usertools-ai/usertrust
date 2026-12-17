@@ -30,7 +30,7 @@ node --env-file=.usertrust/.env app.mjs
 
 or `export ANTHROPIC_API_KEY=...` yourself first.
 
-To see usertrust work with no key, no network and no money, run `npx usertrust demo`. It runs in a temporary vault, never yours, with a pretend client: it makes three governed calls, then one the PII rule refuses and one the budget refuses, and checks the chain it wrote. Without `--json`, every line starts with `demo: no AI was called, no money was spent`.
+To see usertrust work with no key and no money, run `npx usertrust demo` (the demo itself makes no network call). It runs in a temporary vault, never yours, with a pretend client: it makes three governed calls, then one the PII rule refuses and one the budget refuses, and checks the chain it wrote. Without `--json`, every line starts with `demo: no AI was called, no money was spent`.
 
 That's it. One function wraps any supported LLM client. Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time)).
 
@@ -301,7 +301,7 @@ const config = await loadConfig({
 
 **Circuit breakers** — Per-provider failure isolation. When a provider starts failing, the breaker opens and requests fail fast instead of cascading.
 
-**Pattern memory** — Records a hash of each prompt with the model, cost and outcome in `.usertrust/patterns/memory.json`, and can suggest a model from it (`suggestModel()`). It does not route calls: nothing in the SDK changes the model on the strength of what it recorded, and proxy mode is not implemented.
+**Pattern memory** — Keeps a history of model, cost and outcome by hash in `.usertrust/patterns/memory.json`, and can suggest a model from it (`suggestModel()`). It does not route calls: nothing in the SDK changes the model on the strength of what it recorded, and proxy mode is not implemented.
 
 ## Why this exists
 
