@@ -539,6 +539,26 @@ describe("macOS: kern.bootsessionuuid is the boot id", () => {
 		);
 	});
 
+	it.each([
+		["an empty vault", undefined],
+		["a lock with no boot id whose PID is dead", { pid: DEAD_PID }],
+		["a lock with a boot id whose PID is dead", { pid: DEAD_PID, bootId: SESSION_B_LOWER }],
+	] as Array<[string, Record<string, unknown> | undefined]>)(
+		"a failing sysctl is asked ONCE per acquisition, not once per use of the boot id: %s",
+		async (_what, planted) => {
+			onMac({ error: "EIO" });
+			const chain = await freshChain();
+			const v = vault();
+			if (planted !== undefined) plantLock(v, planted);
+			expect(acquire(chain, v).taken).toBe(true);
+			expect(proc.sysctlCalls, "one call for the whole acquisition").toHaveLength(1);
+			// ...and the NEXT acquisition asks again: the failure is held for one acquisition only.
+			const other = vault();
+			expect(acquire(chain, other).taken).toBe(true);
+			expect(proc.sysctlCalls).toHaveLength(2);
+		},
+	);
+
 	it("a SUCCESSFUL read is cached: this process does not ask sysctl again", async () => {
 		onMac({ value: SESSION_A });
 		const chain = await freshChain();

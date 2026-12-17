@@ -671,6 +671,7 @@ function readDarwinBootSession(): string | undefined {
  */
 function thisBootId(): string | undefined {
 	if (cachedBootId !== undefined) return cachedBootId;
+	if (acquisitionBootId?.resolved === true) return acquisitionBootId.id;
 	try {
 		const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim();
 		if (BOOT_ID.test(id)) cachedBootId = id;
@@ -678,8 +679,21 @@ function thisBootId(): string | undefined {
 		/* unknown — and not cached */
 	}
 	if (cachedBootId === undefined) cachedBootId = readDarwinBootSession();
+	if (acquisitionBootId !== undefined) {
+		acquisitionBootId.resolved = true;
+		acquisitionBootId.id = cachedBootId;
+	}
 	return cachedBootId;
 }
+
+/**
+ * The boot id as ONE acquisition resolved it, a failure included. A failed read is not cached for the
+ * process (a later acquisition retries), but within one acquisition the answer is reused: writing the
+ * lock's content, judging a stale lock, and writing the content again would otherwise ask a failing or
+ * hung `sysctl` up to three times, each up to its timeout. Set only for the span of
+ * {@link acquireProcessLock}, which is synchronous end to end, so nothing else can read it.
+ */
+let acquisitionBootId: { resolved: boolean; id: string | undefined } | undefined;
 
 /**
  * This process's PID namespace (Linux: the `/proc/self/ns/pid` link target), or `undefined` when it
@@ -1423,6 +1437,17 @@ function currentAcquisition(logPath: string, writerId: string): string | undefin
  * from another namespace as before.
  */
 function acquireProcessLock(logPath: string, writerId: string, leasable: boolean): boolean {
+	const outer = acquisitionBootId;
+	acquisitionBootId = { resolved: false, id: undefined };
+	try {
+		return acquireProcessLockOnce(logPath, writerId, leasable);
+	} finally {
+		acquisitionBootId = outer;
+	}
+}
+
+/** One acquisition's body: see {@link acquireProcessLock}. */
+function acquireProcessLockOnce(logPath: string, writerId: string, leasable: boolean): boolean {
 	// The physical spelling (the JS realpath: lstat + readlink, no /proc — never `.native`, which
 	// needs /proc on musl). An absent directory throws ENOENT here, before anything is created
 	// (#182.1).
