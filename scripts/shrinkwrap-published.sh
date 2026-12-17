@@ -8,8 +8,11 @@
 # `shipped-tree` job, after `publish`; run it by hand with a version and its tag (v<version>).
 # Before anything is read, the registry must serve ALL SIX packages at this version: the tarball of
 # each is fetched (`npm pack <name>@<version>`, checked against the registry's integrity), and a
-# package the registry has not served yet is tried again, up to $SHRINKWRAP_LIST_TRIES rounds
-# $SHRINKWRAP_WAIT_S apart. A fresh publish's metadata can show a version before its tarball is
+# package the registry answers "not found" for is tried again every $SHRINKWRAP_WAIT_S seconds, for
+# $SHRINKWRAP_LIST_BUDGET_S seconds in all (a wall-clock deadline: each fetch gets the time that
+# remains, at most $SHRINKWRAP_PACK_S seconds, and is killed at its limit, so a registry that hangs
+# is named as one inside the bound). Any other failure (integrity, authentication) is reported at
+# once and not waited out. A fresh publish's metadata can show a version before its tarball is
 # served (the v6.0.0 run read the tarball at once and got a 404 for a package that was published).
 # Then, for each of usertrust-server and usertrust-ui, all three of these must hold:
 #  1. the registry reports `_hasShrinkwrap: true` for <name>@<version>. npm honours a dependency's
@@ -28,7 +31,8 @@ COMMIT=${2:?usage: shrinkwrap-published.sh <version> <commit>}
 NPM=${SHRINKWRAP_NPM:-npm}
 TRIES=${SHRINKWRAP_TRIES:-30}
 WAIT_S=${SHRINKWRAP_WAIT_S:-10}
-LIST_TRIES=${SHRINKWRAP_LIST_TRIES:-60}
+LIST_BUDGET_S=${SHRINKWRAP_LIST_BUDGET_S:-600}
+PACK_S=${SHRINKWRAP_PACK_S:-60}
 HELP="node scripts/shrinkwrap-acceptance.mjs"
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/shrinkwrap-published.XXXXXX")
 bad=()
@@ -48,10 +52,33 @@ attempt() { # attempt <n> <command...>: the command, up to n times, 5 s apart (a
 	return 1
 }
 
-fetch_one() { # fetch_one <npm name>: its tarball from the registry, into $work/pack/<name>
-	local dir=$work/pack/$1
+# fetch_one <npm name>: its tarball from the registry, into $work/pack/<name>, within the time that
+# remains of $deadline and at most $PACK_S seconds, with no retry of npm's own. It writes the outcome
+# to $work/pack/<name>/kind: served; notfound (a 404: not served yet); hang (killed at its limit); error
+# (anything else: an integrity or authentication failure is not waited out); late (no time was left).
+fetch_one() {
+	local dir=$work/pack/$1 left lim rc
 	mkdir -p "$dir"
-	(cd "$dir" && "$NPM" pack "$1@$VERSION" >/dev/null 2>"$dir/pack.err")
+	left=$((deadline - SECONDS))
+	if [ "$left" -le 0 ]; then
+		echo late >"$dir/kind"
+		return 1
+	fi
+	lim=$((left < PACK_S ? left : PACK_S))
+	(cd "$dir" && npm_config_fetch_retries=0 npm_config_fetch_timeout=$((lim * 1000)) \
+		perl -e 'alarm shift; exec @ARGV or exit 127' "$lim" "$NPM" pack "$1@$VERSION" >/dev/null 2>"$dir/pack.err")
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		echo served >"$dir/kind"
+	elif [ "$rc" -eq 142 ]; then
+		echo "no answer within ${lim} s" >"$dir/pack.err"
+		echo hang >"$dir/kind"
+	elif /usr/bin/grep -q -E 'E404|404 Not Found|code 404' "$dir/pack.err"; then
+		echo notfound >"$dir/kind"
+	else
+		echo error >"$dir/kind"
+	fi
+	[ "$rc" -eq 0 ]
 }
 
 check() { # check <dir under packages/>
@@ -108,16 +135,29 @@ names=$(bash scripts/release.sh names) || {
 	exit 2
 }
 missing=$names
-for ((round = 1; round <= LIST_TRIES; round++)); do
+deadline=$((SECONDS + LIST_BUDGET_S))
+while :; do
 	still=""
-	for pkg in $missing; do fetch_one "$pkg" || still="$still $pkg"; done
+	stop=""
+	for pkg in $missing; do
+		fetch_one "$pkg" && continue
+		still="$still $pkg"
+		[ "$(cat "$work/pack/$pkg/kind")" = error ] && stop=1
+	done
 	missing=${still# }
-	[ -z "$missing" ] && break
-	[ "$round" -lt "$LIST_TRIES" ] && sleep "$WAIT_S"
+	[ -z "$missing" ] || [ -n "$stop" ] && break
+	left=$((deadline - SECONDS))
+	[ "$left" -gt 0 ] || break
+	sleep "$((WAIT_S < left ? WAIT_S : left))"
 done
 if [ -n "$missing" ]; then
 	for pkg in $missing; do
-		broken "$pkg" "the registry did not serve its tarball after $LIST_TRIES rounds: $(tail -c 300 "$work/pack/$pkg/pack.err" | tr '\n' ' ')"
+		err=$(tail -c 300 "$work/pack/$pkg/pack.err" 2>/dev/null | tr '\n' ' ')
+		case $(cat "$work/pack/$pkg/kind") in
+		error) broken "$pkg" "npm pack failed with an error that is not 'not found yet', so it was not waited out: $err" ;;
+		hang) broken "$pkg" "the registry did not answer a request for its tarball within the limit ($err) inside the ${LIST_BUDGET_S} s wait" ;;
+		*) broken "$pkg" "the registry did not serve its tarball within ${LIST_BUDGET_S} s: $err" ;;
+		esac
 	done
 else
 	echo "all six packages are served at $VERSION"

@@ -156,6 +156,8 @@ describe("shrinkwrap-acceptance.sh files: the registry work after the verdict is
 //   served-<pkg>.json the npm-shrinkwrap.json pack puts in the tarball (none: no file in the tarball)
 //   installed-<pkg>.json the tree install places under node_modules/<pkg> (default: served)
 //   packfail-<pkg>   how many of the first pack calls fail with a 404, as a registry that lists a version before it serves the tarball (default 0)
+//   packerr-<pkg>    pack fails with this npm error code, every time (an integrity or authentication failure, not a 404)
+//   packhang-<pkg>   pack hangs for this many seconds
 //   calls             one line per call
 const FAKE_NPM = `#!/usr/bin/env node
 const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
@@ -165,6 +167,8 @@ fs.appendFileSync(path.join(F, "calls"), a.join(" ") + "\\n");
 const opt = (n) => { const f = path.join(F, n); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : undefined; };
 if (a[0] === "view") { process.stdout.write((opt("flag-" + pkg) ?? "true").trim() + "\\n"); process.exit(0); }
 if (a[0] === "pack") {
+	if (opt("packerr-" + pkg) !== undefined) { process.stderr.write("npm error code " + opt("packerr-" + pkg).trim() + "\\n"); process.exit(1); }
+	if (opt("packhang-" + pkg) !== undefined) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, parseInt(opt("packhang-" + pkg), 10) * 1000);
 	const left = parseInt(opt("packfail-" + pkg) ?? "0", 10);
 	if (left > 0) { fs.writeFileSync(path.join(F, "packfail-" + pkg), String(left - 1)); process.stderr.write("npm error 404 Not Found - " + pkg + "-" + ver + ".tgz\\n"); process.exit(1); }
 	const t = fs.mkdtempSync(path.join(F, "pack-")); fs.mkdirSync(path.join(t, "package"));
@@ -206,7 +210,7 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		}
 	});
 	/** Runs the check against a fake npm serving this commit's shrinkwraps, after `breakIt(fake dir)`. */
-	function run(breakIt = () => {}) {
+	function run(breakIt = () => {}, extraEnv = {}) {
 		const fake = fresh("published");
 		const npm = join(fake, "npm");
 		writeFileSync(npm, FAKE_NPM);
@@ -223,8 +227,9 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 				FAKE: fake,
 				SHRINKWRAP_NPM: npm,
 				SHRINKWRAP_TRIES: "2",
-				SHRINKWRAP_LIST_TRIES: "6",
+				SHRINKWRAP_LIST_BUDGET_S: "30",
 				SHRINKWRAP_WAIT_S: "0",
+				...extraEnv,
 				GITHUB_STEP_SUMMARY: summary,
 				RUNNER_TEMP: fake,
 			},
@@ -286,12 +291,15 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		}
 	});
 
-	it("fails loudly, naming the package, when one of the six is still not served after the rounds", () => {
-		const r = run((f) => writeFileSync(join(f, "packfail-usertrust-openclaw"), "99"));
+	it("fails loudly, naming the package, when one of the six is still not served when the wait's time is up", () => {
+		const r = run((f) => writeFileSync(join(f, "packfail-usertrust-openclaw"), "9999"), {
+			SHRINKWRAP_LIST_BUDGET_S: "3",
+			SHRINKWRAP_WAIT_S: "1",
+		});
 		assert.equal(r.status, 1, r.out);
 		assert.match(
 			r.out,
-			/::error::usertrust-openclaw@\S+: the registry did not serve its tarball after 6 rounds/,
+			/::error::usertrust-openclaw@\S+: the registry did not serve its tarball within 3 s/,
 		);
 		assert.doesNotMatch(
 			r.out,
@@ -300,6 +308,36 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		);
 		assert.doesNotMatch(r.calls, /^(view|install) /m);
 		assert.match(r.sum, /FAILED/);
+	});
+
+	it("a registry that hangs is stopped at the wait's deadline and named as hanging, not left to run the job out", () => {
+		// timing: a 3 s budget against a 120 s hang; the assertion is on the name and on the time the
+		// script took (well under the hang), not on an exact second.
+		const t0 = Date.now();
+		const r = run((f) => writeFileSync(join(f, "packhang-usertrust-verify"), "120"), {
+			SHRINKWRAP_LIST_BUDGET_S: "3",
+			SHRINKWRAP_WAIT_S: "1",
+		});
+		const took = (Date.now() - t0) / 1000;
+		assert.equal(r.status, 1, r.out);
+		assert.match(r.out, /::error::usertrust-verify@\S+: the registry did not answer a request/);
+		assert.match(r.out, /no answer within [123] s/);
+		assert.ok(took < 30, `stopped at its deadline, not after the hang: ${took} s`);
+		assert.match(r.sum, /usertrust-verify/);
+	});
+
+	it("an error that is not 'not found' (an integrity failure) fails at once, naming the package, and is not waited out", () => {
+		const r = run((f) => writeFileSync(join(f, "packerr-usertrust-ui"), "EINTEGRITY"), {
+			SHRINKWRAP_LIST_BUDGET_S: "600",
+			SHRINKWRAP_WAIT_S: "30",
+		});
+		assert.equal(r.status, 1, r.out);
+		assert.match(
+			r.out,
+			/::error::usertrust-ui@\S+: npm pack failed with an error that is not 'not found yet'.*EINTEGRITY/,
+		);
+		assert.equal(r.calls.match(/^pack usertrust-ui@/gm)?.length, 1, "tried once, not retried");
+		assert.doesNotMatch(r.calls, /^(view|install) /m);
 	});
 
 	it("fails loudly when the registry does not set _hasShrinkwrap, and still checks the other package", () => {
