@@ -432,7 +432,10 @@ assert.ok(
 const BASELINE_RELEASES = HISTORY.slice(0, baselineIndex + 1);
 const BASELINE = BASELINE_RELEASES[baselineIndex]?.[1] as Schema;
 
-/** -1, 0 or 1: whether release `a` came before, is, or came after release `b`. Anything that is not a tag is never later. */
+/**
+ * -1, 0 or 1: whether release `a` came before, is, or came after release `b`. When either is not a tag (`current`, a
+ * mutant's label) the result is NaN, which is never greater than zero, so a name that is not a release is never "later".
+ */
 function compareTags(a: string, b: string): number {
 	const [x, y] = [versionOf(a), versionOf(b)];
 	for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return Math.sign((x[i] ?? 0) - (y[i] ?? 0));
@@ -585,15 +588,30 @@ function tighterThan(
 
 const WORDING_KEYS = new Set(["$schema", "$id", "title", "description", "examples"]);
 
-/** A copy of a schema fragment with its wording taken out, at every depth, so two can be compared for what they accept. */
+/**
+ * A copy of a oneOf (or one of its branches) with its wording taken out, so two can be compared for what they
+ * accept. Wording is removed only where a schema sits: the keys of a `properties` map are property names, and the
+ * values of `const` and `enum` are data, so a property called "description" keeps its name and a const that holds
+ * an object with a "title" key is compared whole. Only `properties` and `oneOf` hold schemas among the supported
+ * keywords; assertKeywordsKnown refuses any other keyword before this runs.
+ */
 function withoutWording(fragment: Json): Json {
 	if (Array.isArray(fragment)) return fragment.map(withoutWording);
 	if (fragment === null || typeof fragment !== "object") return fragment;
-	return Object.fromEntries(
-		Object.entries(fragment as Record<string, Json>)
-			.filter(([key]) => !WORDING_KEYS.has(key))
-			.map(([key, value]) => [key, withoutWording(value)]),
-	);
+	const out: Record<string, Json> = {};
+	for (const [key, value] of Object.entries(fragment as Record<string, Json>)) {
+		if (WORDING_KEYS.has(key)) continue;
+		if (key === "oneOf") out[key] = withoutWording(value);
+		else if (key === "properties") {
+			out[key] = Object.fromEntries(
+				Object.entries(value as Record<string, Json>).map(([name, child]) => [
+					name,
+					withoutWording(child),
+				]),
+			);
+		} else out[key] = value;
+	}
+	return out;
 }
 
 /**
@@ -1068,6 +1086,48 @@ test("negative control: wording inside a oneOf branch is free to change, what th
 		tighterThan(amount("a"), amount("a", { type: "string", format: "date-time" }), "x").join(),
 		/x\.amount: oneOf changed/,
 	);
+});
+
+test("negative control: a property or a value that shares a name with a wording key is not wording", () => {
+	const branch = (prop: Schema, extra: Schema = {}): Schema => ({
+		properties: {
+			amount: {
+				oneOf: [
+					{ type: "object", properties: { description: prop }, ...extra },
+					{ type: "number" },
+				],
+			},
+		},
+	});
+	// a property called "description", "title" or "examples" is declared, so retyping it is a change
+	for (const name of ["description", "title", "examples", "$id"]) {
+		const named = (prop: Schema): Schema => ({
+			properties: { amount: { oneOf: [{ type: "object", properties: { [name]: prop } }] } },
+		});
+		assert.match(
+			tighterThan(named({ type: "string" }), named({ type: "number" }), "x").join(),
+			/x\.amount: oneOf changed/,
+			`a property called "${name}" retyped inside a oneOf branch`,
+		);
+		assert.deepEqual(
+			tighterThan(
+				named({ type: "string", description: "one wording" }),
+				named({ type: "string", description: "another wording" }),
+				"x",
+			),
+			[],
+			`wording inside a property called "${name}" is still free`,
+		);
+	}
+	// values are not schemas: an enum or const that happens to hold an object with a wording key is compared whole
+	const valued = (value: Json): Schema => ({
+		properties: { amount: { oneOf: [{ const: value }, { type: "number" }] } },
+	});
+	assert.match(
+		tighterThan(valued({ description: "a" }), valued({ description: "b" }), "x").join(),
+		/x\.amount: oneOf changed/,
+	);
+	assert.deepEqual(tighterThan(branch({ type: "string" }), branch({ type: "string" }), "x"), []);
 });
 
 test("an example receipt with no usage gets no 1-hour cache-write variant, which its own schema would refuse", () => {
