@@ -67,7 +67,7 @@
 // these orders test. They run every hook with `ORDERS_BUDGET_MS` instead (the way SessionEnd's
 // budget is widened by CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS), and `assertPerCall` fails a
 // SubagentStop that deferred anyway, so a deferral can never pass as an order. The deferral has
-// its own row: `defineStarvedSubagentStop`.
+// its own row: `defineAwaitingOrders(kind, sibling, shape, { starved: true })`.
 //
 // Every transcript here is SYNTHETIC, in the measured shape (transcript.mjs, "WHAT THE
 // TRANSCRIPT HOLDS"). No real transcript content is used.
