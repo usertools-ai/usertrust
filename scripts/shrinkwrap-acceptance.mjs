@@ -9,6 +9,12 @@
 //       entry at place P must be installed at node_modules/<package name>/P with its version, and
 //       nothing else may be installed under node_modules/<package name>/node_modules (both ways,
 //       place by place). Prints HONOURED or NOT-HONOURED with each difference; exit 0 / 1.
+//   hashes <npm-shrinkwrap.json> <version> <lockstep name>...
+//       does every entry name its bytes? Each entry must carry an `integrity`, with ONE exception,
+//       the documented one: one of the named lockstep packages at <version>, with the
+//       registry address of its tarball and no `integrity` (docs/releasing.md, "The shipped
+//       dependency tree": its tarball is assembled in the same release, so its digest cannot be
+//       known when the shrinkwrap is written). Prints HASHED or UNHASHED with each entry; exit 0 / 1.
 //   where <install dir> <name>
 //       prints every place <name> is installed at, with its version (for the log)
 //   candidate <npm-shrinkwrap.json>
@@ -50,6 +56,32 @@ function placed(dir, pkg, file) {
 	}
 	console.log(`NOT-HONOURED ${pkg}: ${diffs.length} of ${n} entries differ`);
 	for (const d of diffs.slice(0, 40)) console.log(`  ${d}`);
+	return 1;
+}
+
+const REGISTRY = "https://registry.npmjs.org";
+function hashes(file, version, ...lockstep) {
+	const entries = Object.entries(read(file).packages).filter(([place]) => place);
+	const bad = [];
+	let exempt = 0;
+	for (const [place, entry] of entries) {
+		if (typeof entry.integrity === "string" && entry.integrity !== "") continue;
+		const name = nameOf(place);
+		const url = `${REGISTRY}/${name}/-/${name.split("/").pop()}-${version}.tgz`;
+		if (lockstep.includes(name) && entry.version === version && entry.resolved === url) exempt++;
+		else
+			bad.push(
+				`${place}: no integrity, and it is not a lockstep package at ${version} with its registry address`,
+			);
+	}
+	if (bad.length === 0) {
+		console.log(
+			`HASHED: ${entries.length - exempt} of ${entries.length} entries carry an integrity, the other ${exempt} are lockstep packages at ${version}`,
+		);
+		return 0;
+	}
+	console.log(`UNHASHED: ${bad.length} of ${entries.length} entries name no bytes`);
+	for (const b of bad.slice(0, 40)) console.log(`  ${b}`);
 	return 1;
 }
 
@@ -98,10 +130,10 @@ const runAsCommand = (() => {
 })();
 if (runAsCommand) {
 	const [cmd, ...a] = process.argv.slice(2);
-	const fn = { placed, where, candidate, mutate }[cmd];
+	const fn = { placed, hashes, where, candidate, mutate }[cmd];
 	if (!fn) {
 		console.error(
-			"usage: shrinkwrap-acceptance.mjs placed <dir> <pkg> <shrinkwrap> | where <dir> <name> | candidate <shrinkwrap> | mutate <shrinkwrap> <place> <version> <resolved> <integrity>",
+			"usage: shrinkwrap-acceptance.mjs placed <dir> <pkg> <shrinkwrap> | hashes <shrinkwrap> <version> <lockstep name>... | where <dir> <name> | candidate <shrinkwrap> | mutate <shrinkwrap> <place> <version> <resolved> <integrity>",
 		);
 		process.exit(2);
 	}

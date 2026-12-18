@@ -18,7 +18,10 @@
 #  1. the registry reports `_hasShrinkwrap: true` for <name>@<version>. npm honours a dependency's
 #     npm-shrinkwrap.json only when that flag is set. A fresh publish can take a while to appear,
 #     so the flag is polled ($SHRINKWRAP_TRIES times, $SHRINKWRAP_WAIT_S apart);
-#  2. the registry's tarball (the one fetched above) carries an npm-shrinkwrap.json byte-identical to `release.sh shrinkwrap <commit>`;
+#  2. the registry's tarball (the one fetched above) carries an npm-shrinkwrap.json byte-identical to
+#     `release.sh shrinkwrap <commit>`, and every entry of it names its bytes: an `integrity` on each,
+#     except the lockstep packages at <version> with their registry address (`shrinkwrap-acceptance.mjs
+#     hashes`, the documented exception);
 #  3. a clean install by name, into an empty directory with its own cache and --ignore-scripts,
 #     places the tree exactly as that shrinkwrap writes it, place by place and both ways
 #     (`shrinkwrap-acceptance.mjs placed`).
@@ -111,6 +114,14 @@ check() { # check <dir under packages/>
 	fi
 	if ! cmp -s "$work/$d.shipped.json" "$work/$d.expected.json"; then
 		broken "$pkg" "the registry's npm-shrinkwrap.json is not the one $COMMIT gives"
+		return
+	fi
+	local hashed
+	if hashed=$($HELP hashes "$work/$d.shipped.json" "$VERSION" $names); then
+		printf '%s\n' "$hashed"
+	else
+		printf '%s\n' "$hashed"
+		broken "$pkg" "its npm-shrinkwrap.json has an entry that names no bytes (no integrity, and not a lockstep package)"
 		return
 	fi
 	echo "$pkg@$VERSION: the registry's npm-shrinkwrap.json is the one $COMMIT gives ($(wc -c <"$work/$d.shipped.json" | tr -d ' ') bytes)"

@@ -87,6 +87,89 @@ describe("shrinkwrap-acceptance.mjs placed", () => {
 	});
 });
 
+describe("shrinkwrap-acceptance.mjs hashes (every entry names its bytes)", () => {
+	const NAMES = [
+		"usertrust",
+		"usertrust-verify",
+		"usertrust-openclaw",
+		"usertrust-server",
+		"usertrust-acs-adapter",
+		"usertrust-ui",
+	];
+	const url = (n, v) => `https://registry.npmjs.org/${n}/-/${n}-${v}.tgz`;
+	/** A shrinkwrap with one third-party entry, one of ours, edited by `edit(packages)`. */
+	function swFile(edit = () => {}) {
+		const packages = {
+			"": { name: "usertrust-server", version: "6.0.0" },
+			"node_modules/usertrust": { version: "6.0.0", resolved: url("usertrust", "6.0.0") },
+			"node_modules/left-pad": { version: "1.3.0", integrity: "sha512-abc", resolved: "https://x" },
+		};
+		edit(packages);
+		const f = join(fresh("hashes"), "npm-shrinkwrap.json");
+		writeFileSync(f, JSON.stringify({ lockfileVersion: 3, packages }));
+		return f;
+	}
+	const hashes = (file, version = "6.0.0", names = NAMES) =>
+		spawnSync(process.execPath, [HELP, "hashes", file, version, ...names], { encoding: "utf8" });
+
+	it("accepts the shrinkwraps this commit generates for usertrust-server and usertrust-ui", () => {
+		const version = execFileSync("bash", [join(ROOT, "scripts/release.sh"), "version"], {
+			cwd: ROOT,
+			encoding: "utf8",
+		}).trim();
+		for (const d of ["server", "ui"]) {
+			const f = join(fresh("real"), "npm-shrinkwrap.json");
+			writeFileSync(
+				f,
+				execFileSync("bash", [join(ROOT, "scripts/release.sh"), "shrinkwrap", "HEAD", d, version], {
+					cwd: ROOT,
+					encoding: "utf8",
+				}),
+			);
+			const r = hashes(f, version);
+			assert.equal(r.status, 0, `${d}: ${r.stdout}${r.stderr}`);
+			assert.match(
+				r.stdout,
+				/^HASHED: \d+ of \d+ entries carry an integrity, the other [12] are lockstep/,
+			);
+		}
+	});
+	it("refuses a third-party entry with no integrity, and names its place", () => {
+		const r = hashes(swFile((p) => delete p["node_modules/left-pad"].integrity));
+		assert.equal(r.status, 1, r.stdout);
+		assert.match(r.stdout, /^UNHASHED: 1 of 2 entries/);
+		assert.match(r.stdout, /node_modules\/left-pad: no integrity/);
+	});
+	it("refuses a lockstep entry at another version or another address", () => {
+		for (const edit of [
+			(p) => (p["node_modules/usertrust"].version = "5.5.0"),
+			(p) =>
+				(p["node_modules/usertrust"].resolved = "https://elsewhere.example/usertrust-6.0.0.tgz"),
+			(p) => delete p["node_modules/usertrust"].resolved,
+		]) {
+			const r = hashes(swFile(edit));
+			assert.equal(r.status, 1, r.stdout);
+			assert.match(r.stdout, /node_modules\/usertrust: no integrity/);
+		}
+	});
+	it("makes the exception only for the named lockstep packages, not for any usertrust-* name", () => {
+		const f = swFile((p) => {
+			p["node_modules/usertrust-evil"] = {
+				version: "6.0.0",
+				resolved: url("usertrust-evil", "6.0.0"),
+			};
+		});
+		const r = hashes(f);
+		assert.equal(r.status, 1, r.stdout);
+		assert.match(r.stdout, /node_modules\/usertrust-evil: no integrity/);
+		assert.equal(hashes(swFile()).status, 0);
+	});
+	it("an empty or non-string integrity is not a hash", () => {
+		const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = "")));
+		assert.equal(r.status, 1, r.stdout);
+	});
+});
+
 describe("shrinkwrap-acceptance.sh", () => {
 	for (const args of [[], ["verdaccio"], ["both"]]) {
 		it(`refuses ${args.length ? `the mode "${args[0]}"` : "no mode"} with usage, exit 2`, () => {
@@ -225,6 +308,10 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		const r = spawnSync("bash", [join(ROOT, "scripts/shrinkwrap-published.sh"), version, "HEAD"], {
 			cwd: fake,
 			encoding: "utf8",
+			// timing: 90 s ceiling for one run, six times the under 15 s the slowest row takes on a loaded laptop.
+			// A run that does not end (a loop with its deadline check removed) is cut off and fails its
+			// row, instead of hanging the runner.
+			timeout: 90_000,
 			env: {
 				...process.env,
 				FAKE: fake,
@@ -243,7 +330,7 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		} catch {}
 		return {
 			...r,
-			out: r.stdout + r.stderr,
+			out: r.stdout + r.stderr + (r.error ? `\n${r.error.message}` : ""),
 			sum,
 			calls: readFileSync(join(fake, "calls"), "utf8"),
 		};
@@ -265,6 +352,7 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 				new RegExp(`${pkg}@${version.replaceAll(".", "\\.")}: _hasShrinkwrap=true`),
 			);
 			assert.match(r.out, new RegExp(`HONOURED ${pkg}: all \\d+ entries`));
+			assert.match(r.out, /HASHED: \d+ of \d+ entries carry an integrity/);
 			// all three checks ran against the registry, by name
 			for (const verb of ["view", "pack", "install"])
 				assert.match(r.calls, new RegExp(`^${verb} .*${pkg}@`, "m"));
@@ -311,6 +399,21 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		);
 		assert.doesNotMatch(r.calls, /^(view|install) /m);
 		assert.match(r.sum, /FAILED/);
+	});
+
+	it("the wait paces its rounds by the wait's interval: a package not served is asked for once per interval, not in a spin", () => {
+		// 3 s of budget and 1 s between rounds: the rounds start at about 0, 1 and 2 s. Without the sleep the
+		// same 3 s hold dozens of fetches.
+		const r = run((f) => writeFileSync(join(f, "packfail-usertrust-openclaw"), "9999"), {
+			SHRINKWRAP_LIST_BUDGET_S: "3",
+			SHRINKWRAP_WAIT_S: "1",
+		});
+		assert.equal(r.status, 1, r.out);
+		const asked = r.calls.match(/^pack usertrust-openclaw@/gm)?.length ?? 0;
+		assert.ok(
+			asked >= 2 && asked <= 5,
+			`asked ${asked} times in a 3 s wait with 1 s between rounds\n${r.calls}`,
+		);
 	});
 
 	it("a registry that hangs is stopped at the wait's deadline and named as hanging, not left to run the job out", () => {
