@@ -9,6 +9,7 @@
 // Run with `node --test scripts/shrinkwrap-acceptance.test.mjs`.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	copyFileSync,
@@ -104,12 +105,15 @@ describe("shrinkwrap-acceptance.mjs hashes (every entry names its bytes)", () =>
 		"usertrust-ui",
 	];
 	const url = (n, v) => `https://registry.npmjs.org/${n}/-/${n}-${v}.tgz`;
+	/** A real digest of `seed`: the right length for its algorithm, in canonical padded base64. */
+	const digest = (alg, seed) => `${alg}-${createHash(alg).update(seed).digest("base64")}`;
+	const GOOD = digest("sha512", "left-pad");
 	/** A shrinkwrap with one third-party entry, one of ours, edited by `edit(packages)`. */
 	function swFile(edit = () => {}) {
 		const packages = {
 			"": { name: "usertrust-server", version: "6.0.0" },
 			"node_modules/usertrust": { version: "6.0.0", resolved: url("usertrust", "6.0.0") },
-			"node_modules/left-pad": { version: "1.3.0", integrity: "sha512-abc", resolved: "https://x" },
+			"node_modules/left-pad": { version: "1.3.0", integrity: GOOD, resolved: "https://x" },
 		};
 		edit(packages);
 		const f = join(fresh("hashes"), "npm-shrinkwrap.json");
@@ -191,15 +195,33 @@ describe("shrinkwrap-acceptance.mjs hashes (every entry names its bytes)", () =>
 		assert.match(r.stdout, /node_modules\/usertrust: its integrity is not/);
 	});
 	it("this check is stricter than npm: it refuses sha1 and md5 digests and a stray token or an `?opts` suffix, which npm reads", () => {
-		// ssri.parse reads each of these as a hash (the sha1, the md5, the good token, or the digest with its options). Every integrity in the
-		// shipped shrinkwraps of 6.0.0 is sha512, so a different algorithm or a stray token is a change worth stopping on.
+		// ssri.parse reads each of these as a hash (the sha1, the md5, the good token, or the digest with its
+		// options). Every integrity in the shipped shrinkwraps of 6.0.0 is sha512, so a different algorithm or a
+		// stray token is a change worth stopping on.
 		for (const bad of [
-			"md5-abc",
-			"sha1-abc",
-			"sha512-abc !",
-			"sha512-abc x",
-			"sha512-abc?foo",
-			"sha512-abc!",
+			digest("md5", "m"),
+			digest("sha1", "s"),
+			`${GOOD} !`,
+			`${GOOD} x`,
+			`${GOOD}?foo`,
+			`${GOOD}!`,
+		]) {
+			const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = bad)));
+			assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stdout}`);
+			assert.match(
+				r.stdout,
+				/node_modules\/left-pad: its integrity is not one sha256, sha384 or sha512 digest, or several/,
+			);
+		}
+	});
+	it("a token that is not a whole digest is refused: too short, the wrong length, not canonical, or beside a good one", () => {
+		// The pattern alone passes `sha256-A` and `sha512-abc`; the decoded length and the canonical form must hold.
+		for (const bad of [
+			"sha256-A",
+			"sha512-abc",
+			`sha512-${digest("sha256", "g").slice("sha256-".length)}`,
+			GOOD.replace(/=+$/, ""),
+			`${GOOD} sha256-A`,
 		]) {
 			const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = bad)));
 			assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stdout}`);
@@ -211,11 +233,11 @@ describe("shrinkwrap-acceptance.mjs hashes (every entry names its bytes)", () =>
 	});
 	it("accepts sha256, sha384 and sha512 digests, padded, and several in one string", () => {
 		for (const ok of [
-			"sha512-abc",
-			"sha256-ab+/c=",
-			"sha384-ab12==",
-			"sha512-abc sha256-def",
-			" sha512-abc ",
+			digest("sha512", "a"),
+			digest("sha256", "b"),
+			digest("sha384", "c"),
+			`${digest("sha512", "d")} ${digest("sha256", "e")}`,
+			` ${digest("sha512", "f")} `,
 		]) {
 			const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = ok)));
 			assert.equal(r.status, 0, `${JSON.stringify(ok)}: ${r.stdout}`);
@@ -295,12 +317,12 @@ describe("shrinkwrap-acceptance.sh files: the registry work after the verdict is
 //   packtarget-<pkg> how many of the first pack calls fail with ETARGET ("No matching version found"), as npm reports a version the registry's metadata does not list yet (default 0)
 //   packerr-<pkg>    pack fails with this npm error code, every time (an integrity or authentication failure, not a 404)
 //   packhang-<pkg>   pack hangs for this many seconds
-//   calls             one line per call
+//   calls             one line per call, ending in @<the time of the call in ms>
 const FAKE_NPM = `#!/usr/bin/env node
 const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
 const F = process.env.FAKE, a = process.argv.slice(2), spec = a.find((x, i) => i > 0 && /^[^-].*@/.test(x));
 const pkg = spec.slice(0, spec.lastIndexOf("@")), ver = spec.slice(spec.lastIndexOf("@") + 1);
-fs.appendFileSync(path.join(F, "calls"), a.join(" ") + "\\n");
+fs.appendFileSync(path.join(F, "calls"), a.join(" ") + " @" + Date.now() + "\\n");
 const opt = (n) => { const f = path.join(F, n); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : undefined; };
 if (a[0] === "view") { process.stdout.write((opt("flag-" + pkg) ?? "true").trim() + "\\n"); process.exit(0); }
 if (a[0] === "pack") {
@@ -458,19 +480,24 @@ describe("shrinkwrap-published.sh (the release's post-publish check)", { timeout
 		assert.match(r.sum, /FAILED/);
 	});
 
-	it("the wait paces its rounds by the wait's interval: a package not served is asked for once per interval, not in a spin", () => {
-		// 3 s of budget and 1 s between rounds: the rounds start at about 0, 1 and 2 s. Without the sleep the
-		// same 3 s hold dozens of fetches.
+	it("the wait paces its rounds by the wait's interval: a package not served is asked for again no sooner than one interval later", () => {
+		// timing: 10 s of budget on a whole-second clock leaves at least 9 s of real time, so a second round fits
+		// unless the first takes more than 8 s; the test reads the times the fake registry logged, so how long a
+		// round takes does not decide it. Without the sleep the gaps between asks are a few ms.
 		const r = run((f) => writeFileSync(join(f, "packfail-usertrust-openclaw"), "9999"), {
-			SHRINKWRAP_LIST_BUDGET_S: "3",
+			SHRINKWRAP_LIST_BUDGET_S: "10",
 			SHRINKWRAP_WAIT_S: "1",
 		});
 		assert.equal(r.status, 1, r.out);
-		const asked = r.calls.match(/^pack usertrust-openclaw@/gm)?.length ?? 0;
-		assert.ok(
-			asked >= 2 && asked <= 5,
-			`asked ${asked} times in a 3 s wait with 1 s between rounds\n${r.calls}`,
+		const at = [...r.calls.matchAll(/^pack usertrust-openclaw@.* @(\d+)$/gm)].map((m) =>
+			Number(m[1]),
 		);
+		assert.ok(at.length >= 2, `asked ${at.length} times\n${r.calls}`);
+		for (let i = 1; i < at.length; i++)
+			assert.ok(
+				at[i] - at[i - 1] >= 950,
+				`ask ${i + 1} came ${at[i] - at[i - 1]} ms after ask ${i}, under the 1 s interval\n${r.calls}`,
+			);
 	});
 
 	it("acts on the verdict of `hashes`: a shipped entry without the digest this release requires fails the check and names the package", () => {

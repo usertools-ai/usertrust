@@ -62,15 +62,22 @@ function placed(dir, pkg, file) {
 const REGISTRY = "https://registry.npmjs.org";
 /**
  * The `integrity` this check accepts: one or more whitespace-separated digests, each `sha256-`, `sha384-` or `sha512-`
- * and base64. Some strings npm's `ssri.parse` reads as no hash at all (`x`, a run of spaces, `sha512-`), and pacote
+ * followed by a digest of that algorithm's length (32, 48 or 64 bytes) in canonical, padded base64. Some strings npm's `ssri.parse` reads as no hash at all (`x`, a run of spaces, `sha512-`), and pacote
  * then checks nothing, so such an entry would install unverified. This pattern is stricter than npm: it also refuses
  * strings npm reads (`sha1-` and `md5-` digests, a stray token beside a good one). Every integrity in the shipped
  * shrinkwraps of 6.0.0 is sha512, so any other algorithm or a stray token is a change worth stopping on.
  */
-const DIGEST = /^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
+const DIGEST = /^(sha256|sha384|sha512)-([A-Za-z0-9+/]+={0,2})$/;
+const DIGEST_BYTES = { sha256: 32, sha384: 48, sha512: 64 };
+const isToken = (t) => {
+	const m = DIGEST.exec(t);
+	if (!m) return false;
+	const bytes = Buffer.from(m[2], "base64");
+	return bytes.length === DIGEST_BYTES[m[1]] && bytes.toString("base64") === m[2];
+};
 const isDigest = (s) => {
 	const tokens = s.trim().split(/\s+/);
-	return tokens.length > 0 && tokens.every((t) => DIGEST.test(t));
+	return tokens.length > 0 && tokens.every(isToken);
 };
 function hashes(file, version, ...lockstep) {
 	const entries = Object.entries(read(file).packages).filter(([place]) => place);
