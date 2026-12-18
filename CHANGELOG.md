@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-18
+
 ### Fixed
 
 - **`usertrust-verify --help` and `-h` now exit 0.** On its own, either one prints the usage on standard output and exits 0; it exited 1 before. Beside any other argument it is a usage error, exit 1, in vault mode (`usertrust-verify <vault> …`), as are no arguments, an unknown option and a flag with no value; that now includes a value position (`--vault-id -h`), where `-h` was read as the value before. In receipt mode (`usertrust-verify receipt …`), `--help` and `-h` still exit 3. So a script that passes a variable as the only argument must check that the variable is not `--help` or `-h`: with `VAULT="--help"`, `usertrust-verify "$VAULT"` now exits 0 without opening a vault.
