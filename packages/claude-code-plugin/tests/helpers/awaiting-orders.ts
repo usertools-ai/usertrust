@@ -64,10 +64,13 @@
 // left (transcript.mjs `claimFloor`), and at SubagentStop, which writes no gap of its own, the
 // message waits for the next settle point. So a SubagentStop that starts late, on a loaded
 // machine, leaves its call uncharged and ungapped until the Stop: right by design, and not what
-// these orders test. They run every hook with `ORDERS_BUDGET_MS` instead (the way SessionEnd's
-// budget is widened by CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS), and `assertPerCall` fails a
-// SubagentStop that deferred anyway, so a deferral can never pass as an order. The deferral has
-// its own row: `defineAwaitingOrders(kind, sibling, shape, { starved: true })`.
+// these orders test. They run every hook but SessionEnd with `ORDERS_BUDGET_MS` instead.
+// SessionEnd keeps its own budget: session-end.mjs sets it (lib.mjs `sessionEndBudgetMs`, 9.7 s
+// from CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS here) when it loads, after the preload. And
+// `assertPerCall` fails a SubagentStop that deferred anyway, so a deferral can never pass as an
+// order. The deferral has its own row:
+// `defineAwaitingOrders(kind, sibling, shape, { starved: true })`, which also holds the starved
+// SubagentStop to writing no gap of its own.
 //
 // Every transcript here is SYNTHETIC, in the measured shape (transcript.mjs, "WHAT THE
 // TRANSCRIPT HOLDS"). No real transcript content is used.
@@ -82,7 +85,7 @@ import { runHook } from "./run-hook.js";
 const HOOKS = join(import.meta.dirname, "..", "..", "hooks");
 const WIDE_BUDGET = join(import.meta.dirname, "wide-budget.mjs");
 const LATE_START = join(import.meta.dirname, "late-start.mjs");
-/** What every hook of an order may spend: the 60% claim floor is then 36 s in, out of any loaded runner's reach. */
+/** What every hook of an order but SessionEnd may spend (SessionEnd sets its own): the 60% claim floor is then 36 s in, out of any loaded runner's reach. */
 const ORDERS_BUDGET_MS = 60_000;
 /** What a hook says when it did not claim a message for lack of time (transcript.mjs `selectOwn`). */
 const DEFERRED_SAY = "not claimed this time (out of time)";
@@ -452,6 +455,9 @@ export function defineAwaitingOrders(
 				const both: Call[] = ["tu_1", "tu_2"];
 				const check = (covered: Call[], at: string, final = false, deferred = false) =>
 					assertPerCall(holds, covered, at, shape, final, deferred);
+				// The gaps written so far (PostToolUse's own stay legitimate): a deferral writes none.
+				const gaps = async () => (await watchRecords()).filter((r) => r.kind === "gap");
+				const gapsBefore = await gaps();
 				// The hook starts STARVE_MS late, at its ordinary 10 s budget: past the 60% claim floor.
 				const stop = await run(
 					"subagent-stop.mjs",
@@ -460,6 +466,7 @@ export function defineAwaitingOrders(
 				);
 				expect(stop.stderr, "SubagentStop did not say it ran out of time").toContain(DEFERRED_SAY);
 				await check(both, "the starved SubagentStop", false, true);
+				expect(await gaps(), "the starved SubagentStop wrote a gap").toEqual(gapsBefore);
 				expect(postedIn().msg_r, "the starved SubagentStop posted the response").toBe(0);
 				const session = await run("stop.mjs", parentInput());
 				expect(session.stderr, "the Stop ran out of time").not.toContain(DEFERRED_SAY);
