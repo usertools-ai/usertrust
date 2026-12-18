@@ -168,6 +168,42 @@ describe("shrinkwrap-acceptance.mjs hashes (every entry names its bytes)", () =>
 		const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = "")));
 		assert.equal(r.status, 1, r.stdout);
 	});
+	it("an integrity that npm reads as no hash is not a hash: a word, spaces, an unsupported algorithm, a bad token among good ones", () => {
+		// npm's ssri.parse gives null for these and pacote then checks nothing.
+		for (const bad of [
+			"x",
+			"  ",
+			"\t",
+			"md5-abc",
+			"sha1-abc",
+			"sha512-",
+			"sha512-abc !",
+			"sha512-abc x",
+		]) {
+			const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = bad)));
+			assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stdout}`);
+			assert.match(
+				r.stdout,
+				/node_modules\/left-pad: its integrity is not a sha256, sha384 or sha512 digest/,
+			);
+		}
+		// A lockstep entry that carries a bad integrity is not excused by being a lockstep entry.
+		const r = hashes(swFile((p) => (p["node_modules/usertrust"].integrity = "x")));
+		assert.equal(r.status, 1, r.stdout);
+		assert.match(r.stdout, /node_modules\/usertrust: its integrity is not/);
+	});
+	it("accepts the digests npm reads: sha256, sha384, sha512, padded, and several in one string", () => {
+		for (const ok of [
+			"sha512-abc",
+			"sha256-ab+/c=",
+			"sha384-ab12==",
+			"sha512-abc sha256-def",
+			" sha512-abc ",
+		]) {
+			const r = hashes(swFile((p) => (p["node_modules/left-pad"].integrity = ok)));
+			assert.equal(r.status, 0, `${JSON.stringify(ok)}: ${r.stdout}`);
+		}
+	});
 });
 
 describe("shrinkwrap-acceptance.sh", () => {

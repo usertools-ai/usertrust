@@ -60,15 +60,31 @@ function placed(dir, pkg, file) {
 }
 
 const REGISTRY = "https://registry.npmjs.org";
+/**
+ * An `integrity` npm checks bytes against: one or more whitespace-separated digests, each `sha256-`, `sha384-` or
+ * `sha512-` and base64. npm's `ssri.parse` reads any other string (`x`, a run of spaces) as no hash at all, and pacote
+ * then checks nothing, so such an entry would install unverified.
+ */
+const DIGEST = /^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
+const isDigest = (s) => {
+	const tokens = s.trim().split(/\s+/);
+	return tokens.length > 0 && tokens.every((t) => DIGEST.test(t));
+};
 function hashes(file, version, ...lockstep) {
 	const entries = Object.entries(read(file).packages).filter(([place]) => place);
 	const bad = [];
 	let exempt = 0;
 	for (const [place, entry] of entries) {
-		if (typeof entry.integrity === "string" && entry.integrity !== "") continue;
+		if (typeof entry.integrity === "string" && isDigest(entry.integrity)) continue;
 		const name = nameOf(place);
 		const url = `${REGISTRY}/${name}/-/${name.split("/").pop()}-${version}.tgz`;
-		if (lockstep.includes(name) && entry.version === version && entry.resolved === url) exempt++;
+		if (entry.integrity !== undefined && entry.integrity !== "")
+			// Present but not a digest npm reads: no exemption, a lockstep entry carries none.
+			bad.push(
+				`${place}: its integrity is not a sha256, sha384 or sha512 digest, so npm would not check it`,
+			);
+		else if (lockstep.includes(name) && entry.version === version && entry.resolved === url)
+			exempt++;
 		else
 			bad.push(
 				`${place}: no integrity, and it is not a lockstep package at ${version} with its registry address`,

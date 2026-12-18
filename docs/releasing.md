@@ -544,7 +544,7 @@ of every project that depends on it.
   failure) fails at once, naming the package; the packages it cut short say so. Then, for each of usertrust-server and usertrust-ui, it requires all three: the
   registry reports `_hasShrinkwrap: true` for that version; the registry's tarball carries an
   `npm-shrinkwrap.json` byte-identical to the one the release commit gives, and every entry of it
-  names its bytes (an `integrity` on each, except the lockstep packages at the release's version
+  names its bytes (an `integrity` digest that npm reads, sha256, sha384 or sha512, on each, except the lockstep packages at the release's version
   with their registry address, the exception above); and a clean install by name, into an empty directory with
   `--ignore-scripts`, places the tree exactly as that file writes it. It holds no write token, no
   OIDC token and no secret. It runs after the packages are out, so it cannot stop a release: a
