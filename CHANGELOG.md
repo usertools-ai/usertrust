@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Dependencies
+
+- **The dashboard in `usertrust-ui` is built with React 19.3.1, and its bundle is about 11% larger.** `usertrust-ui` ships the dashboard as a built bundle, so the newer React, React DOM and `@tanstack/react-virtual` are part of it: its JavaScript grows from 404 kB to 450 kB (130 kB to 144 kB compressed).
+
 ## [6.0.1] - 2026-12-18
 
 ### Fixed
