@@ -26,7 +26,10 @@ updates:
       # 1.x line the peer range also allows is tested by the `sdk-1x` job from its own pin
       # (SDK_1X_VERSION in ci.yml), which moves by hand, together with the classification of that
       # version's methods and request fields. A major bump of the lock file would silently turn the
-      # floor jobs into 1.x jobs. update-types keeps security updates (see the note above).
+      # floor jobs into 1.x jobs. update-types keeps minor and patch updates, and a security fix that
+      # ships inside 0.x, open. The ignore is evaluated before grouping, so it also mutes the
+      # security-update PR when a fix ships only in a 1.x release (the Dependabot alert still fires):
+      # apply that one by hand, with the classification described above.
       - dependency-name: "@anthropic-ai/sdk"
         update-types: ["version-update:semver-major"]
       # vitest and @vitest/* are held out of every version update, patch and minor included.
