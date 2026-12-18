@@ -21,6 +21,14 @@ updates:
       # package, including security updates. Do not "simplify" it away.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # The lock file's @anthropic-ai/sdk is the supported floor (0.116), on purpose: every CI job
+      # except `sdk-1x` runs on it, and tests/govern/sdk-lines.test.ts fails on any other major. The
+      # 1.x line the peer range also allows is tested by the `sdk-1x` job from its own pin
+      # (SDK_1X_VERSION in ci.yml), which moves by hand, together with the classification of that
+      # version's methods and request fields. A major bump of the lock file would silently turn the
+      # floor jobs into 1.x jobs. update-types keeps security updates (see the note above).
+      - dependency-name: "@anthropic-ai/sdk"
+        update-types: ["version-update:semver-major"]
       # vitest and @vitest/* are held out of every version update, patch and minor included.
       # Dependabot's npm 10.9.2 crashes in arborist's peer loader on this tree whenever a vitest-family
       # candidate is resolved ("Cannot read properties of null (reading 'edgesOut')"), and that fails
