@@ -42,6 +42,14 @@ export function assertNotKilledAtHostDeadline(result: HookRunResult): HookRunRes
 	return result;
 }
 
+/**
+ * How long a run whose host deadline is not enforced (`enforceHostDeadline: false`) may take before it is
+ * reported as a hang: the bound that keeps such a run from ever hanging silently. Ten times the longest an
+ * out-of-budget hook took in the rows on a heavily loaded host (347 ms), and inside vitest's 5 s default test
+ * timeout, so a hang is reported by name and not as the runner's generic timeout.
+ */
+export const UNENFORCED_HANG_MS = 4_000;
+
 /** How long a killed hook gets to exit on SIGTERM before SIGKILL (launch.mjs forwards SIGTERM to its child). */
 const KILL_GRACE_MS = 1_000;
 
@@ -162,6 +170,14 @@ export function forgetPins(env: Record<string, string>): void {
  * - `hooksDir`, when given, runs that directory's launch.mjs for the hook named by `hookPath`'s
  *   file name instead of the plugin's own: a test's copy of the hooks, in which one hook is a
  *   stand-in (a hook that stays running, for a path the real one is built never to take).
+ * - `enforceHostDeadline: false` runs a SessionEnd hook without the kill at the host deadline, for a
+ *   row whose subject is what the hook does once its own budget is gone, not whether node starts inside
+ *   the deadline. A zero budget exists only for a configured deadline of 300 ms or less
+ *   (`sessionEndBudgetMs` takes its 300 ms margin off), and enforcing that deadline kills the hook mid-work
+ *   on a busy host. The run is never unbounded: one still running after `UNENFORCED_HANG_MS` (or the
+ *   caller's `timeoutMs`, when it is shorter) is killed and the call rejects, so a hang is never silent.
+ *   `hostDeadlineMs` is still reported and `killedAtHostDeadline` is false. Every other row keeps the
+ *   kill, and the rows of "the host's deadline" below assert it.
  * - SessionEnd's host deadline is enforced as Claude Code enforces it: a session-end hook
  *   still running `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` ms after spawn is killed (SIGTERM,
  *   then SIGKILL), or the host's default of 1,500 ms when the run's env leaves the variable
@@ -177,7 +193,11 @@ export function runHook(
 	input: unknown,
 	env: Record<string, string>,
 	nodeArgs: string[] = [],
-	{ timeoutMs, hooksDir }: { timeoutMs?: number; hooksDir?: string } = {},
+	{
+		timeoutMs,
+		hooksDir,
+		enforceHostDeadline = true,
+	}: { timeoutMs?: number; hooksDir?: string; enforceHostDeadline?: boolean } = {},
 ): Promise<HookRunResult> {
 	const inherited = Object.fromEntries(
 		Object.entries(process.env).filter(
@@ -195,7 +215,13 @@ export function runHook(
 	// The earlier of the host's deadline and the caller's own: the host's is ours to enforce
 	// only when it comes first, so a kill is attributed to the one that made it.
 	const hostFirst =
-		hostDeadlineMs !== undefined && (timeoutMs === undefined || hostDeadlineMs < timeoutMs);
+		enforceHostDeadline &&
+		hostDeadlineMs !== undefined &&
+		(timeoutMs === undefined || hostDeadlineMs < timeoutMs);
+	// An unenforced run is bounded by the caller's own timeout, else by the hang bound (reported, not silent).
+	const hangBoundMs = enforceHostDeadline
+		? undefined
+		: Math.min(timeoutMs ?? Infinity, UNENFORCED_HANG_MS);
 	const childEnv: Record<string, string | undefined> = {
 		...inherited,
 		// Never the developer's own Claude Code settings (peer-meter.mjs reads
@@ -218,7 +244,13 @@ export function runHook(
 		const child = spawn(process.execPath, [...preload, ...nodeArgs, ...script], {
 			env: childEnv,
 			stdio: ["pipe", "pipe", "pipe"],
-			...(timeoutMs === undefined || hostFirst ? {} : { timeout: timeoutMs }),
+			// An unenforced run is ended by the hang timer alone (below): spawn's own `timeout` would fire at the same
+			// bound and, a few ms either way, close the call before the timer could reject it. It leads its own
+			// process group, so the hang kill reaches the launcher's child too, which a signal to the launcher alone does not.
+			...(enforceHostDeadline ? {} : { detached: true }),
+			...(timeoutMs === undefined || hostFirst || !enforceHostDeadline
+				? {}
+				: { timeout: timeoutMs }),
 		});
 		const sent = new Set<string>();
 		let hardKill: NodeJS.Timeout | undefined;
@@ -232,6 +264,27 @@ export function runHook(
 					}, KILL_GRACE_MS);
 				}, hostDeadlineMs)
 			: undefined;
+		let hang: NodeJS.Timeout | undefined;
+		if (hangBoundMs !== undefined) {
+			const bound = hangBoundMs;
+			// timing: a 4 s bound (or the caller's shorter timeoutMs), reached only by a hang; the hook's whole run took 70-347 ms in the rows (idle and heavily loaded host), and a missed bound fails the call, never passes it
+			hang = setTimeout(() => {
+				// The whole group: the launcher cannot forward SIGKILL to its child.
+				try {
+					process.kill(-(child.pid as number), "SIGKILL");
+				} catch {
+					child.kill("SIGKILL");
+				}
+				reject(
+					Object.assign(
+						new Error(
+							`the hook was still running ${bound} ms after spawn with its host deadline not enforced: a hang, not an exit to assert on`,
+						),
+						{ pid: child.pid },
+					),
+				);
+			}, bound);
+		}
 		let stdout = "";
 		let stderr = "";
 		child.stdout.setEncoding("utf-8");
@@ -246,6 +299,7 @@ export function runHook(
 		child.on("close", (code, signal) => {
 			clearTimeout(hostKill);
 			clearTimeout(hardKill);
+			clearTimeout(hang);
 			resolve({
 				code: code ?? 1,
 				stdout,
