@@ -19,7 +19,7 @@
 #     npm-shrinkwrap.json only when that flag is set. A fresh publish can take a while to appear,
 #     so the flag is polled ($SHRINKWRAP_TRIES times, $SHRINKWRAP_WAIT_S apart);
 #  2. the registry's tarball (the one fetched above) carries an npm-shrinkwrap.json byte-identical to
-#     `release.sh shrinkwrap <commit>`, and every entry of it names its bytes: an `integrity` digest npm reads on each,
+#     `release.sh shrinkwrap <commit>`, and every entry of it names its bytes: one sha256, sha384 or sha512 digest (or several) as its `integrity`, on each,
 #     except the lockstep packages at <version> with their registry address (`shrinkwrap-acceptance.mjs
 #     hashes`, the documented exception);
 #  3. a clean install by name, into an empty directory with its own cache and --ignore-scripts,

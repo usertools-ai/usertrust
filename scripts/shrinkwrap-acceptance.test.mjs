@@ -209,7 +209,7 @@ describe("shrinkwrap-acceptance.mjs hashes (every entry names its bytes)", () =>
 			);
 		}
 	});
-	it("accepts the digests npm reads: sha256, sha384, sha512, padded, and several in one string", () => {
+	it("accepts sha256, sha384 and sha512 digests, padded, and several in one string", () => {
 		for (const ok of [
 			"sha512-abc",
 			"sha256-ab+/c=",
