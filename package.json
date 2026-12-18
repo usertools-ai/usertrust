@@ -24,10 +24,10 @@
 	"devDependencies": {
 		"@anthropic-ai/sdk": "^0.116.0",
 		"@biomejs/biome": "^2.5.7",
-		"@types/node": "^26.2.0",
+		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^4.1.12",
 		"openai": "^7.4.0",
-		"tsx": "^4.23.11",
+		"tsx": "^4.23.16",
 		"typescript": "^5.9.0",
 		"vitest": "^4.1.12"
 	},
