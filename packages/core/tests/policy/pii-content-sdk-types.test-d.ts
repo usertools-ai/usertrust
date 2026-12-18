@@ -382,10 +382,27 @@ type ListedItem =
 	| "video_metadata_call_output"
 	| "video_read_call"
 	| "video_read_call_output"
+	| "web_search_call"
 	| "configuration_update";
 type ItemFieldsMatch<K extends ListedItem> = IsExact<Fields<ItemNode<K>>, AllKeys<ItemOf<K>>>;
 export type ResponsesItems = Assert<
 	IsExact<{ [K in ListedItem]: ItemFieldsMatch<K> }, { [K in ListedItem]: true }>
+>;
+type WebSearchResultNode = Of<Field<ItemNode<"web_search_call">, "results">>;
+type WebSearchResult = Element<ItemOf<"web_search_call">["results"]>;
+export type ResponsesWebSearchResultTypes = Assert<
+	IsExact<Tags<WebSearchResultNode>, WebSearchResult["type"]>
+>;
+export type ResponsesWebSearchResults = Assert<
+	IsExact<
+		{
+			[K in WebSearchResult["type"]]: IsExact<
+				Fields<Branch<WebSearchResultNode, K>>,
+				AllKeys<Typed<WebSearchResult, K>>
+			>;
+		},
+		{ [K in WebSearchResult["type"]]: true }
+	>
 >;
 export type ResponsesShellOutput = Assert<
 	IsExact<

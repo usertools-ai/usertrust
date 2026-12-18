@@ -785,6 +785,34 @@ describe("OpenAI responses", () => {
 					output: v,
 				})),
 			],
+			[
+				"a web search result's snippet and title",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "search", queries: ["weather in paris"] },
+					results: [{ type: "text_result", snippet: v, title: v, url: "https://example.org/w" }],
+				})),
+			],
+			[
+				"a web search image result's caption",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "search", queries: ["weather in paris"] },
+					results: [
+						{
+							type: "image_result",
+							caption: v,
+							image_url: "https://example.org/i.png",
+							source_website_url: "https://example.org/",
+							thumbnail_url: null,
+						},
+					],
+				})),
+			],
 		],
 		[
 			[
@@ -953,7 +981,7 @@ describe("OpenAI responses", () => {
 						type: "video_read_call",
 						id: v,
 						call_id: v,
-						execution: "client",
+						execution: v,
 						status: "completed",
 						modalities: ["frames"],
 						start_seconds: 0,
@@ -968,6 +996,60 @@ describe("OpenAI responses", () => {
 						output: { frames: [{ timestamp_seconds: 0, image_url: v }] },
 					},
 				]),
+			],
+			[
+				"a hosted video read call: its file id, compression, frame options and modalities",
+				item((v) => ({
+					type: "video_read_call",
+					id: v,
+					call_id: v,
+					execution: "server",
+					status: v,
+					modalities: ["frames", "audio"],
+					start_seconds: 0,
+					end_seconds: 1,
+					compression: 2,
+					frames: {
+						fps: 2,
+						crop: { height: 1, width: 1, x: 0, y: 0 },
+						size: { height: 1, width: 1 },
+					},
+					file_id: v,
+				})),
+			],
+			[
+				"a web search call's id, status, action and a result's urls and sizes",
+				item((v) => ({
+					type: "web_search_call",
+					id: v,
+					status: v,
+					action: { type: "open_page", url: v },
+					results: [
+						{ type: "text_result", snippet: "sunny", title: "Paris weather", url: v },
+						{
+							type: "image_result",
+							caption: null,
+							image_url: v,
+							source_website_url: v,
+							thumbnail_url: v,
+							image_height: 1,
+							image_width: 1,
+							thumbnail_height: 1,
+							thumbnail_width: 1,
+						},
+					],
+				})),
+			],
+			[
+				"a custom tool call output's id, status and caller",
+				item((v) => ({
+					type: "custom_tool_call_output",
+					id: v,
+					call_id: v,
+					output: "done",
+					status: v,
+					caller: { type: "program", caller_id: v },
+				})),
 			],
 			[
 				"a configuration update",

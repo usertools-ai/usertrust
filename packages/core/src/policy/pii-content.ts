@@ -478,6 +478,7 @@ export const OPENAI_RESPONSES_ITEMS = byType(
 			id: C,
 			call_id: C,
 			output: responsesContent,
+			status: C,
 			caller: C,
 		}),
 		mcp_call: obj({
@@ -556,7 +557,31 @@ export const OPENAI_RESPONSES_ITEMS = byType(
 		compaction_trigger: C,
 		item_reference: C,
 		file_search_call: C,
-		web_search_call: C,
+		// A web search call replays what the search returned, and the model reads it: a text result's
+		// snippet and title, and an image result's caption, are text. The urls, sizes, ids and the
+		// action (what was searched or opened) are sent as written.
+		web_search_call: obj({
+			type: C,
+			id: C,
+			status: C,
+			action: C,
+			results: arr(
+				byType({
+					text_result: obj({ type: C, snippet: T, title: T, url: C }),
+					image_result: obj({
+						type: C,
+						caption: T,
+						image_url: C,
+						source_website_url: C,
+						thumbnail_url: C,
+						image_height: C,
+						image_width: C,
+						thumbnail_height: C,
+						thumbnail_width: C,
+					}),
+				}),
+			),
+		}),
 		computer_call: C,
 		computer_call_output: C,
 		image_generation_call: C,
