@@ -17,8 +17,10 @@ updates:
     open-pull-requests-limit: 10
     ignore:
       # A TypeScript major is a deliberate compiler migration, never a weekly bump (#60, #69).
-      # update-types is load-bearing: a bare dependency-name ignores ALL updates for the
-      # package, including security updates. Do not "simplify" it away.
+      # update-types is load-bearing: a bare dependency-name ignores EVERY version update for the
+      # package, minor and patch included. Do not "simplify" it away. It has no effect on security
+      # updates either way: a security-update job applies only an ignore's explicit `versions`
+      # (dependabot-core, IgnoreCondition#ignored_versions).
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
       # The lock file's @anthropic-ai/sdk is the supported floor (0.116), on purpose: every CI job
@@ -26,10 +28,9 @@ updates:
       # 1.x line the peer range also allows is tested by the `sdk-1x` job from its own pin
       # (SDK_1X_VERSION in ci.yml), which moves by hand, together with the classification of that
       # version's methods and request fields. A major bump of the lock file would silently turn the
-      # floor jobs into 1.x jobs. update-types keeps minor and patch updates, and a security fix that
-      # ships inside 0.x, open. The ignore is evaluated before grouping, so it also mutes the
-      # security-update PR when a fix ships only in a 1.x release (the Dependabot alert still fires):
-      # apply that one by hand, with the classification described above.
+      # floor jobs into 1.x jobs. update-types keeps minor and patch updates open, and security
+      # updates too (see the note above): a security fix that ships only in a 1.x release still opens
+      # its PR, and merging it needs the classification described above.
       - dependency-name: "@anthropic-ai/sdk"
         update-types: ["version-update:semver-major"]
       # vitest and @vitest/* are held out of every version update, patch and minor included.

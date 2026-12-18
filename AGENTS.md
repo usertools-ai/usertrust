@@ -2259,8 +2259,9 @@ Real, verified, and worth knowing before you touch the surrounding code.
   The pinned version+hash is regenerated with `corepack use npm@<version>` — bump it freely, just
   never change the name back. `dependabot.yml` also ignores TypeScript semver-majors — a TS major
   is a deliberate compiler migration, never a weekly bump. That ignore is updater-wide (evaluated
-  before grouping), and it also mutes the security-update PR in the one case where a fix ships
-  only in an ignored major (the Dependabot alert still fires; in-major fixes are unaffected).
+  before grouping) for version updates. It does not mute a security-update PR, even for a fix that
+  ships only in an ignored major: a security-update job applies only an ignore's explicit
+  `versions` (dependabot-core, `IgnoreCondition#ignored_versions`).
 - **Vercel builds `site/` with npm.** `site/` carries exactly one lockfile — `package-lock.json` —
   so Vercel's lockfile detection falls through to npm, and production installs the same tree the
   pre-merge gate above tests. The preview that made the flip logged `Skipping build cache since
