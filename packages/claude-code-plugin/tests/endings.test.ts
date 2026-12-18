@@ -9,7 +9,6 @@
 // hook's own timer (`hang`), a connection refused before anything was sent (the server stops
 // listening first), a connection dropped once the request went out, and a 307 redirect to a
 // port fetch refuses outright: an answer, never followed, as the request may have been acted on.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from "node:fs/promises";
@@ -1838,9 +1837,11 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 			await writeFile(
 				join(copy, "session-end.mjs"),
 				[
+					'import { writeFileSync } from "node:fs";',
 					'import { settings } from "./config.mjs";',
 					'import { requireLaunch } from "./lib.mjs";',
 					"requireLaunch();",
+					`writeFileSync(${JSON.stringify(join(copy, "child.pid"))}, String(process.pid));`,
 					"const { url, key } = settings();",
 					'await fetch(url + "/v1/health", { headers: { authorization: "Bearer " + key } });',
 					"await new Promise((resolve) => setTimeout(resolve, 30_000));",
@@ -1858,6 +1859,8 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 			await chmod(config, 0o600);
 			return {
 				hooksDir: copy,
+				/** Where the stand-in hook writes its own pid, the child's, before it does anything else. */
+				pidFile: join(copy, "child.pid"),
 				env: { TEST_PASSWD_HOME: home, UT_CC_CONFIG: config },
 			};
 		};
@@ -1903,7 +1906,7 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 				expect(UNENFORCED_HANG_MS).toBeLessThan(5_000);
 				// A configured session: the launcher runs the hook as a child, and the child stays running. Unenforced, only the
 				// caller's bound (3 s, inside the 4 s hang bound and long enough for the child to have started on a busy host) can end it, by the hang timer alone, so the call rejects whatever the order of two timers.
-				const { hooksDir, env } = await configuredSleepingHook();
+				const { hooksDir, env, pidFile } = await configuredSleepingHook();
 				const hung = await runHook(
 					join(HOOKS, "session-end.mjs"),
 					seInput(),
@@ -1917,19 +1920,30 @@ describe("SessionEnd's one exit sweep: whatever the exit, what it selected and d
 				expect(hung?.message).toMatch(
 					/still running 3000 ms after spawn with its host deadline not enforced: a hang/,
 				);
-				// The child ran (it asked the server for its health), so a launcher AND a child were alive: the whole group is killed.
+				// The child ran (it asked the server for its health, and wrote its pid first): it is alive, a process of its own
+				// below the launcher, until the hang kill, and it must be gone after. Its own pid is what is checked: a check of
+				// the group alone passes when no group was made.
 				expect(seen.map((request) => request.path)).toEqual(["/v1/health"]);
-				const survivors = (): string => {
+				const child = Number(nodeFs.readFileSync(pidFile, "utf-8"));
+				expect(child).toBeGreaterThan(0);
+				expect(child).not.toBe(hung?.pid);
+				const alive = (): boolean => {
 					try {
-						return execFileSync("ps", ["-o", "pid=", "-g", String(hung?.pid)], {
-							encoding: "utf-8",
-						}).trim();
+						process.kill(child, 0);
+						return true;
 					} catch {
-						return "";
+						return false;
 					}
 				};
-				// timing: waits up to 3 s for the kernel to finish reaping a SIGKILLed group; the 30 s sleeper must be gone, and a group left alive stays so for 30 s
-				await vi.waitFor(() => expect(survivors()).toBe(""), { timeout: 3_000, interval: 25 });
+				await vi.waitFor(
+					() =>
+						expect(
+							alive(),
+							`the hook's child (pid ${child}) is still running after the hang kill`,
+						).toBe(false),
+					// timing: waits up to 3 s for the kernel to reap a SIGKILLed child; the stand-in sleeps 30 s, so a child left alive is still alive when this ends
+					{ timeout: 3_000, interval: 25 },
+				);
 			},
 			LONG,
 		);
