@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Dependencies
+
+- **`usertrust init` is built on `@clack/prompts` 1.9.0, and pattern matching on `minimatch` 11.0.18.** The package's ranges now start at `@clack/prompts` `^1.9.0` and `minimatch` `^11.0.18`. `@clack/prompts` 1.9.0 adds an accessible mode to its spinner, which it turns on when the `ACCESSIBLE` environment variable is set to anything but empty, `0` or `false`: with it set, the spinners in `usertrust init` print plain lines one after another instead of an animation. `@clack/prompts` 1.9.0 depends on `sisteransi` 2, which is published as an ES module only; `@clack/prompts` was already one, and `usertrust` needs Node 22 or later, so loading it works as before. From 11.0.13 to 11.0.18, `minimatch` changes how a compiled pattern is weighed in its internal cache (aimed at `optimizationLevel` 2, which `usertrust` does not set); the rest of that range is formatting, tests and build tooling.
+
 ## [6.0.1] - 2026-12-18
 
 ### Fixed
