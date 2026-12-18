@@ -541,9 +541,11 @@ of every project that depends on it.
   that version (a fresh publish's metadata can show a version before its tarball is served), and
   reads nothing before that. A request that hangs is stopped at its limit and named; a "not found" or "no
   matching version" answer is waited out, and any other error (an integrity or authentication
-  failure) fails at once, naming the package; the packages it cut short say so. Then, for each of usertrust-server and usertrust-ui, it requires all three: the registry reports `_hasShrinkwrap:
-  true` for that version; the registry's tarball carries an `npm-shrinkwrap.json` byte-identical to
-  the one the release commit gives; and a clean install by name, into an empty directory with
+  failure) fails at once, naming the package; the packages it cut short say so. Then, for each of usertrust-server and usertrust-ui, it requires all three: the
+  registry reports `_hasShrinkwrap: true` for that version; the registry's tarball carries an
+  `npm-shrinkwrap.json` byte-identical to the one the release commit gives, and every entry of it
+  names its bytes (an `integrity` of one sha256, sha384 or sha512 digest, or several, on each, except the lockstep packages at the release's version
+  with their registry address, the exception above); and a clean install by name, into an empty directory with
   `--ignore-scripts`, places the tree exactly as that file writes it. It holds no write token, no
   OIDC token and no secret. It runs after the packages are out, so it cannot stop a release: a
   failure fails the run, and **the CHANGELOG's claim that installs get the tested tree is corrected

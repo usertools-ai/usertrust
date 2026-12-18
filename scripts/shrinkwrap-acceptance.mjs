@@ -9,6 +9,12 @@
 //       entry at place P must be installed at node_modules/<package name>/P with its version, and
 //       nothing else may be installed under node_modules/<package name>/node_modules (both ways,
 //       place by place). Prints HONOURED or NOT-HONOURED with each difference; exit 0 / 1.
+//   hashes <npm-shrinkwrap.json> <version> <lockstep name>...
+//       does every entry name its bytes? Each entry must carry an `integrity`, with ONE exception,
+//       the documented one: one of the named lockstep packages at <version>, with the
+//       registry address of its tarball and no `integrity` (docs/releasing.md, "The shipped
+//       dependency tree": its tarball is assembled in the same release, so its digest cannot be
+//       known when the shrinkwrap is written). Prints HASHED or UNHASHED with each entry; exit 0 / 1.
 //   where <install dir> <name>
 //       prints every place <name> is installed at, with its version (for the log)
 //   candidate <npm-shrinkwrap.json>
@@ -50,6 +56,59 @@ function placed(dir, pkg, file) {
 	}
 	console.log(`NOT-HONOURED ${pkg}: ${diffs.length} of ${n} entries differ`);
 	for (const d of diffs.slice(0, 40)) console.log(`  ${d}`);
+	return 1;
+}
+
+const REGISTRY = "https://registry.npmjs.org";
+/**
+ * The `integrity` this check accepts: one or more whitespace-separated digests, each `sha256-`, `sha384-` or `sha512-`
+ * followed by a digest of that algorithm's length (32, 48 or 64 bytes) in canonical, padded base64. Some strings npm's `ssri.parse` reads as no hash at all (`x`, a run of spaces, `sha512-`), and pacote
+ * then checks nothing, so such an entry would install unverified. This pattern is stricter than npm: it also refuses
+ * strings npm reads (`sha1-` and `md5-` digests, a stray token beside a good one). Every integrity in the shipped
+ * shrinkwraps of 6.0.0 is sha512, so any other algorithm or a stray token is a change worth stopping on.
+ */
+const DIGEST = /^(sha256|sha384|sha512)-([A-Za-z0-9+/]+={0,2})$/;
+const DIGEST_BYTES = { sha256: 32, sha384: 48, sha512: 64 };
+const isToken = (t) => {
+	const m = DIGEST.exec(t);
+	if (!m) return false;
+	const bytes = Buffer.from(m[2], "base64");
+	return bytes.length === DIGEST_BYTES[m[1]] && bytes.toString("base64") === m[2];
+};
+const isDigest = (s) => {
+	const tokens = s.trim().split(/\s+/);
+	return tokens.length > 0 && tokens.every(isToken);
+};
+function hashes(file, version, ...lockstep) {
+	const entries = Object.entries(read(file).packages).filter(([place]) => place);
+	const bad = [];
+	let exempt = 0;
+	for (const [place, entry] of entries) {
+		if (typeof entry.integrity === "string" && isDigest(entry.integrity)) continue;
+		const name = nameOf(place);
+		const url = `${REGISTRY}/${name}/-/${name.split("/").pop()}-${version}.tgz`;
+		if (entry.integrity !== undefined && entry.integrity !== "")
+			// Present but not a digest this release accepts: no exemption, a lockstep entry carries none.
+			bad.push(
+				`${place}: its integrity is not one sha256, sha384 or sha512 digest, or several, which this release requires`,
+			);
+		else if (lockstep.includes(name) && entry.version === version && entry.resolved === url)
+			exempt++;
+		else
+			bad.push(
+				`${place}: no integrity, and it is not a lockstep package at ${version} with its registry address`,
+			);
+	}
+	if (bad.length === 0) {
+		console.log(
+			`HASHED: ${entries.length - exempt} of ${entries.length} entries carry an integrity, the other ${exempt} are lockstep packages at ${version}`,
+		);
+		return 0;
+	}
+	console.log(
+		`UNHASHED: ${bad.length} of ${entries.length} entries do not carry the digest this release requires`,
+	);
+	for (const b of bad.slice(0, 40)) console.log(`  ${b}`);
 	return 1;
 }
 
@@ -98,10 +157,10 @@ const runAsCommand = (() => {
 })();
 if (runAsCommand) {
 	const [cmd, ...a] = process.argv.slice(2);
-	const fn = { placed, where, candidate, mutate }[cmd];
+	const fn = { placed, hashes, where, candidate, mutate }[cmd];
 	if (!fn) {
 		console.error(
-			"usage: shrinkwrap-acceptance.mjs placed <dir> <pkg> <shrinkwrap> | where <dir> <name> | candidate <shrinkwrap> | mutate <shrinkwrap> <place> <version> <resolved> <integrity>",
+			"usage: shrinkwrap-acceptance.mjs placed <dir> <pkg> <shrinkwrap> | hashes <shrinkwrap> <version> <lockstep name>... | where <dir> <name> | candidate <shrinkwrap> | mutate <shrinkwrap> <place> <version> <resolved> <integrity>",
 		);
 		process.exit(2);
 	}
