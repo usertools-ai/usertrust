@@ -34,13 +34,7 @@ import {
 } from "../fixtures/pii-detector-5.0.4.js";
 
 type Kind =
-	| "phone"
-	| "credit_card"
-	| "ipv4"
-	| "generic_secret"
-	| "api_key"
-	| "aws_key"
-	| "github_token";
+	"phone" | "credit_card" | "ipv4" | "generic_secret" | "api_key" | "aws_key" | "github_token";
 type Check = (s: string) => boolean;
 
 const NBSP = String.fromCodePoint(0xa0);

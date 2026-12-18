@@ -59,9 +59,7 @@ async function writeLog(text: string, sid = SID) {
 
 type Event = Record<string, unknown>;
 type Parsed =
-	| { state: "none" }
-	| { state: "invalid"; reason: string }
-	| { state: "ok"; events: Event[] };
+	{ state: "none" } | { state: "invalid"; reason: string } | { state: "ok"; events: Event[] };
 interface JobLogLib {
 	JOB_TYPES: string[];
 	TYPE_SOURCES: string[];

@@ -566,12 +566,7 @@ export interface AuditEvent {
 // ── Board types (from Turf) ──
 export type BoardDecision = "approved" | "blocked" | "escalated";
 export type ConcernType =
-	| "hallucination"
-	| "bias"
-	| "safety"
-	| "scope_creep"
-	| "resource_abuse"
-	| "policy_violation";
+	"hallucination" | "bias" | "safety" | "scope_creep" | "resource_abuse" | "policy_violation";
 export type DirectorVote = "approve" | "veto" | "abstain";
 
 // ── LLM Client detection ──

@@ -19,14 +19,7 @@ import { TBTransferError, TransferIdRetiredError, TrustTBClient, XFER_SPEND } fr
  * its own first attempt cannot be a not-found.
  */
 export type TransferRole =
-	| "reserve"
-	| "post"
-	| "void"
-	| "void-late"
-	| "overage"
-	| "overage-retry"
-	| "late"
-	| "late-retry";
+	"reserve" | "post" | "void" | "void-late" | "overage" | "overage-retry" | "late" | "late-retry";
 
 /**
  * A debt charge:
@@ -36,8 +29,7 @@ export type TransferRole =
  *   ledger refuses the charge persistently, e.g. a closed account), never "retry later".
  */
 export type ChargeOutcome =
-	| "done"
-	| { failed: true; role: "overage" | "late"; transferIds: [string, string] };
+	"done" | { failed: true; role: "overage" | "late"; transferIds: [string, string] };
 
 /** The ledger transfer id for one role of one hold. */
 export function transferIdFor(holdKey: string, role: TransferRole): bigint {

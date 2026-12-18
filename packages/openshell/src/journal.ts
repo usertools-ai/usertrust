@@ -70,13 +70,7 @@ export function loadSqlite(load: ModuleLoader = nodeRequire): SqliteModule {
 }
 
 export type HoldState =
-	| "open"
-	| "settling"
-	| "settled"
-	| "voiding"
-	| "voided"
-	| "expiring"
-	| "expired";
+	"open" | "settling" | "settled" | "voiding" | "voided" | "expiring" | "expired";
 
 export const TERMINAL_STATES: ReadonlySet<HoldState> = new Set(["settled", "voided", "expired"]);
 
@@ -333,8 +327,7 @@ function toRow(r: RawRow): HoldRow {
 }
 
 export type SettlementClaim =
-	| { won: true }
-	| { won: false; state: HoldState | "missing"; intent: unknown };
+	{ won: true } | { won: false; state: HoldState | "missing"; intent: unknown };
 
 export type Reservation =
 	| { admitted: true; existing: boolean }

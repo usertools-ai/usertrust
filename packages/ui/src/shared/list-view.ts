@@ -35,8 +35,7 @@ export interface ListInput {
  *   the list holds can be named: the records for this point are not held yet.
  */
 export type BeforeWindow =
-	| { kind: "before"; firstHeld: number; upTo: number }
-	| { kind: "not-held"; upTo: number };
+	{ kind: "before"; firstHeld: number; upTo: number } | { kind: "not-held"; upTo: number };
 
 export interface ListView {
 	/** The rows at the position (live: every row held), before the filters. */

@@ -747,13 +747,11 @@ export interface Governor {
 
 /** What `Governor.abort()` did: see there. */
 export type AbortOutcome =
-	| { readonly aborted: true; readonly voidError?: string }
-	| { readonly aborted: false };
+	{ readonly aborted: true; readonly voidError?: string } | { readonly aborted: false };
 
 /** What `Governor.release()` did: see there. */
 export type ReleaseOutcome =
-	| { readonly released: true; readonly voidError?: string }
-	| { readonly released: false };
+	{ readonly released: true; readonly voidError?: string } | { readonly released: false };
 
 /** What a settle for a hold this governor no longer has is: see `Governor.recordUnheldSettlement()`. */
 export interface UnheldSettlementParams {

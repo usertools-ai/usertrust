@@ -64,8 +64,7 @@ export function deadLetterPath(vaultDir: string): string {
 
 /** One line of the file: a record whose checksum holds, or one that cannot be read as a dead letter. */
 export type DeadLetterLine =
-	| { unreadable: true }
-	| { unreadable?: false; entry: Record<string, unknown> };
+	{ unreadable: true } | { unreadable?: false; entry: Record<string, unknown> };
 
 /**
  * Parse one non-blank line of the dead-letter file. EVERY reader of the file goes through this: a line that does not

@@ -104,10 +104,7 @@ export type FailureCode =
 export type MissingWhat = "trustSnapshot" | "receiptBytes" | "proof" | "checkpoint" | "trustKey";
 
 export type CheckName =
-	| "registryBinding"
-	| "predecessorLinkage"
-	| "checkpointHistory"
-	| "anchorEvidence";
+	"registryBinding" | "predecessorLinkage" | "checkpointHistory" | "anchorEvidence";
 
 export type CheckResult = "passed" | "failed" | "notApplicable" | "unavailable";
 
