@@ -18,7 +18,7 @@
 
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,14 +76,28 @@ function runCustomer(
 }
 
 /**
- * The faults that make each surface's ITERATION throw. A Responses stream's mid-stream
- * error event does not: the OpenAI SDK yields it as an ordinary event (its type is
- * "error"), so it has a row of its own below.
+ * Whether the installed OpenAI SDK throws when a Responses stream carries a mid-stream
+ * error event. From 7.6.0 it throws an APIError out of the iteration, as it does for a
+ * Chat Completions stream; before that (the package accepts `openai` from 7.4.0) it yielded
+ * the event as an ordinary event (its type is "error") and the stream simply ended. The
+ * rows follow the SDK that is installed.
  */
+const installedOpenai = (
+	JSON.parse(readFileSync(join(repoRoot, "node_modules", "openai", "package.json"), "utf-8")) as {
+		version: string;
+	}
+).version
+	.split(".")
+	.map(Number);
+const openaiThrowsOnErrorEvent =
+	(installedOpenai[0] ?? 0) > 7 ||
+	((installedOpenai[0] ?? 0) === 7 && (installedOpenai[1] ?? 0) >= 6);
+
+/** The faults that make each surface's ITERATION throw. */
 const THROWING_FAULTS = {
 	anthropic: ["cut", "error"],
 	openai: ["cut", "error"],
-	"openai-responses": ["cut"],
+	"openai-responses": openaiThrowsOnErrorEvent ? ["cut", "error"] : ["cut"],
 } as const;
 
 describe("a stream that fails mid-way never crashes the caller's process", () => {
@@ -118,19 +132,23 @@ describe("a stream that fails mid-way never crashes the caller's process", () =>
 		}, 60_000);
 	}
 
-	it("openai-responses, error event: the SDK yields it, so nothing throws and nothing crashes", () => {
-		const docs = runCustomer("openai-responses", "error", "docs");
-		expect(docs.stderr, docs.stderr).not.toMatch(/Node\.js v\d+/);
-		expect(docs.code, docs.stderr).toBe(0);
-		expect(docs.outcome?.iteration).toBe("ended");
-		// Today the stream simply ends, so it settles like any stream that ends: the error
-		// event carries no usage, so at the estimate. Pinned as current behaviour, not as
-		// a ruling on whether a failed Responses stream should be charged.
-		const awaited = runCustomer("openai-responses", "error", "receipt");
-		expect(awaited.code, awaited.stderr).toBe(0);
-		expect(awaited.outcome?.receipt).toBe("resolved");
-		expect(awaited.outcome?.receiptSettled).toBe(true);
-	}, 60_000);
+	it.skipIf(openaiThrowsOnErrorEvent)(
+		"openai-responses, error event: an SDK that yields it ends the stream, nothing throws and nothing crashes",
+		() => {
+			const docs = runCustomer("openai-responses", "error", "docs");
+			expect(docs.stderr, docs.stderr).not.toMatch(/Node\.js v\d+/);
+			expect(docs.code, docs.stderr).toBe(0);
+			expect(docs.outcome?.iteration).toBe("ended");
+			// Today the stream simply ends, so it settles like any stream that ends: the error
+			// event carries no usage, so at the estimate. Pinned as current behaviour, not as
+			// a ruling on whether a failed Responses stream should be charged.
+			const awaited = runCustomer("openai-responses", "error", "receipt");
+			expect(awaited.code, awaited.stderr).toBe(0);
+			expect(awaited.outcome?.receipt).toBe("resolved");
+			expect(awaited.outcome?.receiptSettled).toBe(true);
+		},
+		60_000,
+	);
 
 	it("anthropic messages.stream(), cut: the docs pattern exits 0", () => {
 		const { code, stderr, outcome } = runCustomer("anthropic-helper", "cut", "docs");

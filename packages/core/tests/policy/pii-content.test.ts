@@ -611,6 +611,7 @@ const responses = (prompt: string, ...items: Loose[]): Loose => ({
 	input: [{ role: "user", content: prompt }, ...items],
 });
 const item = (make: (v: string) => Loose) => (p: string, v: string) => responses(p, make(v));
+const items = (make: (v: string) => Loose[]) => (p: string, v: string) => responses(p, ...make(v));
 const respTop = (make: (v: string) => Loose) => (p: string, v: string) => ({
 	...responses(p),
 	...make(v),
@@ -765,6 +766,25 @@ describe("OpenAI responses", () => {
 				"a tool search call's arguments",
 				item((v) => ({ type: "tool_search_call", call_id: "t1", arguments: { query: v } })),
 			],
+			[
+				"a video metadata call's diagnostic string",
+				item((v) => ({
+					type: "video_metadata_call_output",
+					call_id: "vm1",
+					execution: "server",
+					output: v,
+				})),
+			],
+			[
+				"a video read call's diagnostic string",
+				item((v) => ({
+					type: "video_read_call_output",
+					call_id: "vr1",
+					execution: "server",
+					status: "completed",
+					output: v,
+				})),
+			],
 		],
 		[
 			[
@@ -862,6 +882,76 @@ describe("OpenAI responses", () => {
 					user: v,
 					previous_response_id: v,
 				})),
+			],
+			[
+				"a request's access programs, background options, image options and storage routing",
+				respTop((v) => ({
+					access_programs: { cyber: v },
+					background_options: { continuation_id: v },
+					image: { context_compression: v },
+					storage_routing: { routing_key: v },
+					max_tool_calls: 3,
+				})),
+			],
+			[
+				"a reasoning deadline and a current time reminder",
+				items((v) => [
+					{ type: "reasoning_deadline", id: v, deadline: v, reason: "activated" },
+					{ type: "current_time_reminder", id: v, current_time: v },
+				]),
+			],
+			[
+				"a clock call and its output",
+				items((v) => [
+					{ type: "clock_call", id: v, call_id: v },
+					{ type: "clock_call_output", id: v, call_id: v, output: v },
+				]),
+			],
+			[
+				"a video metadata call, a video read call, and the media their outputs carry",
+				items((v) => [
+					{ type: "video_metadata_call", id: v, call_id: v, execution: "server", file_id: v },
+					{
+						type: "video_metadata_call_output",
+						call_id: v,
+						execution: "client",
+						output: { duration_seconds: 1, source: v },
+					},
+					{
+						type: "video_read_call",
+						id: v,
+						call_id: v,
+						execution: "client",
+						status: "completed",
+						modalities: ["frames"],
+						start_seconds: 0,
+						end_seconds: 1,
+						video_id: v,
+					},
+					{
+						type: "video_read_call_output",
+						call_id: v,
+						execution: "client",
+						status: "completed",
+						output: { frames: [{ timestamp_seconds: 0, image_url: v }] },
+					},
+				]),
+			],
+			[
+				"a configuration update",
+				item((v) => ({
+					type: "configuration_update",
+					id: v,
+					reasoning: { effort: v },
+					text: { verbosity: v },
+				})),
+			],
+			[
+				"an async function call and custom tool call",
+				items((v) => [
+					{ type: "function_call", call_id: v, name: v, arguments: "{}", async: true },
+					{ type: "custom_tool_call", call_id: v, name: v, input: "x", async: true },
+				]),
 			],
 		],
 	);

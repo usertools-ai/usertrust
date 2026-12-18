@@ -371,7 +371,16 @@ type ListedItem =
 	| "apply_patch_call_output"
 	| "program"
 	| "program_output"
-	| "tool_search_call";
+	| "tool_search_call"
+	| "reasoning_deadline"
+	| "current_time_reminder"
+	| "clock_call"
+	| "clock_call_output"
+	| "video_metadata_call"
+	| "video_metadata_call_output"
+	| "video_read_call"
+	| "video_read_call_output"
+	| "configuration_update";
 type ItemFieldsMatch<K extends ListedItem> = IsExact<Fields<ItemNode<K>>, AllKeys<ItemOf<K>>>;
 export type ResponsesItems = Assert<
 	IsExact<{ [K in ListedItem]: ItemFieldsMatch<K> }, { [K in ListedItem]: true }>
