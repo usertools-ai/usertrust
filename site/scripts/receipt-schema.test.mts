@@ -378,8 +378,9 @@ test("chargeFormula is a ROOT string: accepted by v1 and v2, and a non-string is
  * field's description requires; its cost is not recomputed, because recomputing it here would use the formula
  * under test). Each is first checked against its OWN release's schema, so none of them is a shape that release's
  * schema refuses.
- * They are examples, not every receipt a release wrote: the structural check covers the declared properties; a
- * property newly declared on an open object is outside it (a follow-up).
+ * They are examples, not every receipt a release wrote: the structural check covers the declared properties, and it
+ * names a property newly declared on an open object (the receipt root is one) unless FIRST_WRITTEN says the release
+ * that declares it is the first to write it.
  */
 const historyDir = join(SITE_ROOT, "scripts", "fixtures", "receipt-v2-history");
 /** `v6.0.0` as [6, 0, 0]: the order releases happened in. */
@@ -416,6 +417,43 @@ test("the fixtures folder holds every release the page's history names, in relea
 
 const RELEASED: Array<[string, Schema]> = [...HISTORY, ["current", v2]];
 
+/**
+ * The schema every negative control starts from: the bytes v6.0.0 published, a fixture that never changes. A control
+ * that started from the current file would fail the day that file gained a value or an example the control assumes is
+ * absent, and would then blame a change the page permits.
+ */
+const BASELINE_TAG = "v6.0.0";
+const baselineIndex = HISTORY_TAGS.indexOf(BASELINE_TAG);
+assert.ok(
+	baselineIndex >= 0,
+	`the fixtures folder lacks ${BASELINE_TAG}, which the negative controls start from`,
+);
+/** The releases up to and including the baseline, for the controls that replay a mutant after them. */
+const BASELINE_RELEASES = HISTORY.slice(0, baselineIndex + 1);
+const BASELINE = BASELINE_RELEASES[baselineIndex]?.[1] as Schema;
+
+/**
+ * -1, 0 or 1: whether release `a` came before, is, or came after release `b`. When either is not a tag (`current`, a
+ * mutant's label) the result is NaN, which is never greater than zero, so a name that is not a release is never "later".
+ */
+function compareTags(a: string, b: string): number {
+	const [x, y] = [versionOf(a), versionOf(b)];
+	for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return Math.sign((x[i] ?? 0) - (y[i] ?? 0));
+	return 0;
+}
+
+/**
+ * The release that FIRST WROTE each property this file lists, which for these is also the release that declared it.
+ * A property newly declared on an open object (the receipt root is one) can reject a receipt an earlier release
+ * already wrote, with that key in some other shape, so the history check flags every such declaration. It lets one
+ * through only when the release that declares the property is the first to write it, because then no earlier release
+ * can have written the key at all. List a property here only when that is true of it, and name the release.
+ */
+const FIRST_WRITTEN: Record<string, string> = {
+	cacheWrite1h: "v4.1.0",
+	chargeFormula: "v6.0.0",
+};
+
 /** The receipts one release's schema stands for. */
 function receiptsWrittenUnder(schema: Schema): Array<[string, Record<string, Json>]> {
 	const out: Array<[string, Record<string, Json>]> = [];
@@ -425,11 +463,12 @@ function receiptsWrittenUnder(schema: Schema): Array<[string, Record<string, Jso
 		const minimal: Record<string, Json> = {};
 		for (const key of schema.required ?? []) minimal[key] = full[key] as Json;
 		out.push([`example ${i}, required fields only`, minimal]);
-		if (schema.properties?.cacheWrite1h !== undefined) {
+		if (schema.properties?.cacheWrite1h !== undefined && full.usage !== undefined) {
 			// The 1-hour share is a SUBSET of usage.cacheWriteTokens (the field's own description), so the variant's
 			// cache writes are raised to hold it. The cost is left as the example's and is not recomputed (that would
-			// use the formula under test): the variant is a shape, not a priced call.
-			const usage = (full.usage ?? {}) as Record<string, number>;
+			// use the formula under test): the variant is a shape, not a priced call. An example with no usage has no
+			// cache writes to raise, and a usage object made up for it would be one its own schema refuses.
+			const usage = full.usage as Record<string, number>;
 			const cacheWriteTokens = Math.max(usage.cacheWriteTokens ?? 0, 8_000);
 			out.push([
 				`example ${i}, with 1-hour cache writes`,
@@ -490,11 +529,17 @@ function ownProperty(properties: Record<string, Schema> | undefined, key: string
  * Every release against every LATER one, not only its neighbour: a change can be harmless step by step and still
  * reject an old receipt overall (a release that opens a closed object, then one that declares a key inside it).
  */
-function historyProblems(released: Array<[string, Schema]>): string[] {
+function historyProblems(
+	released: Array<[string, Schema]>,
+	written: Record<string, string> = FIRST_WRITTEN,
+): string[] {
 	const out: string[] = [];
 	for (const [i, [earlier, was]] of released.entries()) {
+		// a property first written by a release AFTER `earlier` cannot be in any receipt `earlier` wrote
+		const notYetWritten = (field: string): boolean =>
+			Object.hasOwn(written, field) && compareTags(written[field] as string, earlier) > 0;
 		for (const [later, now] of released.slice(i + 1)) {
-			out.push(...tighterThan(was, now, `${later} after ${earlier}`));
+			out.push(...tighterThan(was, now, `${later} after ${earlier}`, notYetWritten));
 		}
 	}
 	return out;
@@ -522,13 +567,51 @@ function forwardProblems(released: Array<[string, Schema]>): string[] {
 
 /**
  * Why `later` could reject a receipt `was` accepts, one line per way, empty if it cannot: a new required
- * property, a closed object that was open, a dropped property, or any keyword that is tighter than it was.
- * Annotations (wording, examples) are free to change. A property the later schema adds must be optional.
+ * property, a closed object that was open, a dropped property, a property newly declared on an open object, or any
+ * keyword that is tighter than it was. Wording (title, description, examples) is free to change anywhere, inside a
+ * `oneOf` branch too; a `format` is not wording, because a validator that loads format checkers enforces it.
+ *
+ * A property the later schema adds must be optional, and on an open object it is still named: a receipt an earlier
+ * release wrote may carry that key already, in another shape. `introduced(field)` says the release that declares it is
+ * the first to write it (`field` is the dotted path from the root), and then it is let through.
  */
-function tighterThan(was: Schema, now: Schema, path: string): string[] {
+function tighterThan(
+	was: Schema,
+	now: Schema,
+	path: string,
+	introduced: (field: string) => boolean = () => false,
+): string[] {
 	assertKeywordsKnown(was, path);
 	assertKeywordsKnown(now, path);
-	return tighterBetween(was, now, path);
+	return tighterBetween(was, now, path, "", introduced);
+}
+
+const WORDING_KEYS = new Set(["$schema", "$id", "title", "description", "examples"]);
+
+/**
+ * A copy of a oneOf (or one of its branches) with its wording taken out, so two can be compared for what they
+ * accept. Wording is removed only where a schema sits: the keys of a `properties` map are property names, and the
+ * values of `const` and `enum` are data, so a property called "description" keeps its name and a const that holds
+ * an object with a "title" key is compared whole. Only `properties` and `oneOf` hold schemas among the supported
+ * keywords; assertKeywordsKnown refuses any other keyword before this runs.
+ */
+function withoutWording(fragment: Json): Json {
+	if (Array.isArray(fragment)) return fragment.map(withoutWording);
+	if (fragment === null || typeof fragment !== "object") return fragment;
+	const out: Record<string, Json> = {};
+	for (const [key, value] of Object.entries(fragment as Record<string, Json>)) {
+		if (WORDING_KEYS.has(key)) continue;
+		if (key === "oneOf") out[key] = withoutWording(value);
+		else if (key === "properties") {
+			out[key] = Object.fromEntries(
+				Object.entries(value as Record<string, Json>).map(([name, child]) => [
+					name,
+					withoutWording(child),
+				]),
+			);
+		} else out[key] = value;
+	}
+	return out;
 }
 
 /**
@@ -569,7 +652,13 @@ function assertKeywordsKnown(schema: Schema, path: string): void {
 	}
 }
 
-function tighterBetween(was: Schema, now: Schema, path: string): string[] {
+function tighterBetween(
+	was: Schema,
+	now: Schema,
+	path: string,
+	field: string,
+	introduced: (field: string) => boolean,
+): string[] {
 	const out: string[] = [];
 	const same = (a: Json, b: Json): boolean => JSON.stringify(a) === JSON.stringify(b);
 	if (!same(was.type, now.type))
@@ -581,7 +670,8 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 	if (now.format !== undefined && now.format !== was.format) {
 		out.push(`${path}: format ${String(was.format)} is now ${now.format}`);
 	}
-	if (!same(was.oneOf, now.oneOf)) out.push(`${path}: oneOf changed`);
+	if (!same(withoutWording(was.oneOf), withoutWording(now.oneOf)))
+		out.push(`${path}: oneOf changed`);
 	if (
 		now.enum !== undefined &&
 		(was.enum === undefined || was.enum.some((v) => !now.enum?.includes(v)))
@@ -607,10 +697,24 @@ function tighterBetween(was: Schema, now: Schema, path: string): string[] {
 			}
 		}
 	}
+	// An open object accepts any key, so declaring one later cannot make an earlier receipt invalid by itself; it can
+	// when an earlier release already wrote that key in a shape the declaration refuses.
+	if (was.additionalProperties !== false) {
+		for (const key of Object.keys(now.properties ?? {})) {
+			if (ownProperty(was.properties, key)) continue;
+			if (introduced(field === "" ? key : `${field}.${key}`)) continue;
+			out.push(
+				`${path}: "${key}" is newly declared on an open object (name the release that first wrote it in FIRST_WRITTEN, or leave it undeclared)`,
+			);
+		}
+	}
 	for (const [key, wasProp] of Object.entries(was.properties ?? {})) {
 		const nowProp = ownProperty(now.properties, key) ? now.properties?.[key] : undefined;
 		if (nowProp === undefined) out.push(`${path}: "${key}" was dropped`);
-		else out.push(...tighterBetween(wasProp, nowProp, `${path}.${key}`));
+		else {
+			const at = field === "" ? key : `${field}.${key}`;
+			out.push(...tighterBetween(wasProp, nowProp, `${path}.${key}`, at, introduced));
+		}
 	}
 	return out;
 }
@@ -624,7 +728,7 @@ test("every release's example receipts are accepted by every earlier release's s
 });
 
 test("negative control: a value added to an enum, used in an example, is refused by every earlier validator", () => {
-	const [, base] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const base = BASELINE;
 	const mutant = structuredClone(base);
 	const meterSchema = (mutant.properties as Record<string, Schema>).meter as Schema;
 	const rateSource = (meterSchema.properties as Record<string, Schema>).rateSource as Schema;
@@ -634,16 +738,16 @@ test("negative control: a value added to an enum, used in an example, is refused
 	// the mutant is itself a valid release by its own schema ...
 	assert.deepEqual(validate(example, mutant, "mutant"), []);
 	// ... and the forward replay names it against v1 and every earlier release
-	const problems = forwardProblems([...RELEASED, ["mutant", mutant]]);
+	const problems = forwardProblems([...BASELINE_RELEASES, ["mutant", mutant]]);
 	assert.match(
 		problems.join("\n"),
 		/receipt\.v1 reading mutant: example 0\.meter\.rateSource: new-source is not one of/,
 	);
-	assert.match(problems.join("\n"), /current reading mutant: example 0\.meter\.rateSource/);
+	assert.match(problems.join("\n"), /v6\.0\.0 reading mutant: example 0\.meter\.rateSource/);
 	// the structural check alone does not see an added enum value (the replay is what covers it)
 	assert.deepEqual(
 		historyProblems([
-			["current", base],
+			[BASELINE_TAG, base],
 			["mutant", mutant],
 		]),
 		[],
@@ -651,7 +755,7 @@ test("negative control: a value added to an enum, used in an example, is refused
 });
 
 test("negative control: a change that is harmless step by step is still caught against the release before the step", () => {
-	const [, base] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const base = BASELINE;
 	const opened = structuredClone(base);
 	(opened.properties?.usage as Schema).additionalProperties = true;
 	const declared = structuredClone(opened);
@@ -663,24 +767,33 @@ test("negative control: a change that is harmless step by step is still caught a
 	).foo = {
 		type: "string",
 	};
+	// the key is the first thing the third release writes, so declaring it on what is by then an open object is allowed
+	const writtenAtThree = { "usage.foo": "v3.0.0" };
+	const introducedAtThree = (field: string): boolean => field in writtenAtThree;
 	// each neighbouring step passes: opening a closed object, then declaring a key on what is now an open one
 	assert.deepEqual(tighterThan(base, opened, "a"), []);
-	assert.deepEqual(tighterThan(opened, declared, "b"), []);
+	assert.deepEqual(tighterThan(opened, declared, "b", introducedAtThree), []);
 	// but the first against the last does not: every validator of the first release refuses a receipt carrying usage.foo
 	assert.deepEqual(
-		historyProblems([
-			["one", base],
-			["two", opened],
-		]),
+		historyProblems(
+			[
+				["v1.0.0", base],
+				["v2.0.0", opened],
+			],
+			writtenAtThree,
+		),
 		[],
 	);
 	assert.match(
-		historyProblems([
-			["one", base],
-			["two", opened],
-			["three", declared],
-		]).join(),
-		/three after one.*usage: "foo" is newly declared on a closed object/,
+		historyProblems(
+			[
+				["v1.0.0", base],
+				["v2.0.0", opened],
+				["v3.0.0", declared],
+			],
+			writtenAtThree,
+		).join(),
+		/v3\.0\.0 after v1\.0\.0.*usage: "foo" is newly declared on a closed object/,
 	);
 });
 
@@ -694,7 +807,7 @@ test("negative control: a schema that newly requires a property rejects an earli
 });
 
 test("negative control: the structural check names each way a later schema could reject an earlier receipt", () => {
-	const [, was] = RELEASED[RELEASED.length - 1] as [string, Schema];
+	const was = BASELINE;
 	const edit = (change: (copy: Schema) => void): string[] => {
 		const copy = structuredClone(was);
 		change(copy);
@@ -829,7 +942,7 @@ test("negative control: the structural check names each way a later schema could
 		}),
 		[],
 	);
-	// a key newly declared inside an object that was closed is named; one added on the open root is not
+	// a key newly declared inside an object that was closed is named
 	assert.match(
 		edit((c) => {
 			(
@@ -870,12 +983,171 @@ test("negative control: the structural check names each way a later schema could
 	);
 	assert.throws(() => tighterThan(trace(true), traceObject, "x"), /is true, not an object/);
 	assert.deepEqual(tighterThan(traceObject, traceObject, "x"), []);
-	// a property added as optional, and reworded descriptions, are allowed
+	// reworded descriptions are allowed
 	assert.deepEqual(
 		edit((c) => {
-			(c.properties as Record<string, Schema>).extra = { type: "string" };
 			c.description = "reworded";
 		}),
 		[],
 	);
+	// a property declared as optional on an open object is named, even though nothing is newly required: a receipt an
+	// earlier release wrote may already carry that key in another shape (a number, where this declares a string)
+	const withExtra = structuredClone(was);
+	(withExtra.properties as Record<string, Schema>).extra = { type: "string" };
+	const named = tighterThan(was, withExtra, "x");
+	assert.match(named.join(), /x: "extra" is newly declared on an open object/);
+	assert.doesNotMatch(named.join(), /newly required/);
+	// ... unless the release that declares it is the first to write it, which only the caller can say
+	assert.deepEqual(
+		tighterThan(was, withExtra, "x", (field) => field === "extra"),
+		[],
+	);
+});
+
+test("negative control: a property that released receipts already carry cannot be declared later in another shape", () => {
+	// Receipts written under v6.0.0 can carry a numeric `postedCost` that no version of the schema declares. A schema
+	// that declared it as a string would reject them, and the old structural check passed it.
+	const mutant = structuredClone(BASELINE);
+	(mutant.properties as Record<string, Schema>).postedCost = { type: "string" };
+	const problems = historyProblems(
+		[
+			[BASELINE_TAG, BASELINE],
+			["mutant", mutant],
+		],
+		FIRST_WRITTEN,
+	);
+	assert.match(
+		problems.join(),
+		/mutant after v6\.0\.0: "postedCost" is newly declared on an open object/,
+	);
+	// declaring it as a number would be harmless, but the check cannot tell: the person who declares it names the
+	// release that first wrote it, or the declaration is refused
+	assert.equal(FIRST_WRITTEN.postedCost, undefined);
+});
+
+test("every property FIRST_WRITTEN lists is declared, and was first declared by the release it names", () => {
+	const declares = (schema: Schema, field: string): boolean => {
+		let at: Schema | undefined = schema;
+		for (const key of field.split(".")) {
+			if (!ownProperty(at?.properties, key)) return false;
+			at = at?.properties?.[key];
+		}
+		return true;
+	};
+	for (const [field, tag] of Object.entries(FIRST_WRITTEN)) {
+		assert.match(tag, /^v\d+\.\d+\.\d+$/, `${field}: name the release by its tag`);
+		assert.ok(declares(v2, field), `${field} is listed but the current schema does not declare it`);
+		const first = HISTORY.find(([, schema]) => declares(schema, field));
+		if (first !== undefined) {
+			assert.equal(first[0], tag, `${field} was first declared by ${first[0]}, not ${tag}`);
+		} else {
+			// declared only by the file as it stands now: the release that will carry it has no fixture yet
+			for (const known of HISTORY_TAGS) {
+				assert.ok(
+					compareTags(known, tag) < 0,
+					`${field}: ${tag} is not after ${known}, which is in the history`,
+				);
+			}
+		}
+	}
+});
+
+test("negative control: wording inside a oneOf branch is free to change, what the branch accepts is not", () => {
+	const amount = (
+		description: string,
+		branch: Schema = { type: "string" },
+		wording: Schema = { title: "text", examples: ["a"] },
+	): Schema => ({
+		properties: {
+			amount: {
+				oneOf: [
+					{ ...branch, ...wording, description },
+					{ type: "number", examples: [1] },
+				],
+			},
+		},
+	});
+	// reworded, retitled or re-exampled, inside the branch: nothing a validator checks has changed
+	assert.deepEqual(tighterThan(amount("a text"), amount("reworded"), "x"), []);
+	assert.deepEqual(
+		tighterThan(
+			amount("a text"),
+			amount("a text", { type: "string" }, { title: "words", examples: ["b"] }),
+			"x",
+		),
+		[],
+	);
+	// what the branch accepts, or whether a validator that loads format checkers enforces it, is a change
+	assert.match(
+		tighterThan(amount("a"), amount("a", { type: "integer" }), "x").join(),
+		/x\.amount: oneOf changed/,
+	);
+	assert.match(
+		tighterThan(amount("a"), amount("a", { type: "string", format: "date-time" }), "x").join(),
+		/x\.amount: oneOf changed/,
+	);
+});
+
+test("negative control: a property or a value that shares a name with a wording key is not wording", () => {
+	const branch = (prop: Schema, extra: Schema = {}): Schema => ({
+		properties: {
+			amount: {
+				oneOf: [
+					{ type: "object", properties: { description: prop }, ...extra },
+					{ type: "number" },
+				],
+			},
+		},
+	});
+	// a property called "description", "title" or "examples" is declared, so retyping it is a change
+	for (const name of ["description", "title", "examples", "$id"]) {
+		const named = (prop: Schema): Schema => ({
+			properties: { amount: { oneOf: [{ type: "object", properties: { [name]: prop } }] } },
+		});
+		assert.match(
+			tighterThan(named({ type: "string" }), named({ type: "number" }), "x").join(),
+			/x\.amount: oneOf changed/,
+			`a property called "${name}" retyped inside a oneOf branch`,
+		);
+		assert.deepEqual(
+			tighterThan(
+				named({ type: "string", description: "one wording" }),
+				named({ type: "string", description: "another wording" }),
+				"x",
+			),
+			[],
+			`wording inside a property called "${name}" is still free`,
+		);
+	}
+	// values are not schemas: an enum or const that happens to hold an object with a wording key is compared whole
+	const valued = (value: Json): Schema => ({
+		properties: { amount: { oneOf: [{ const: value }, { type: "number" }] } },
+	});
+	assert.match(
+		tighterThan(valued({ description: "a" }), valued({ description: "b" }), "x").join(),
+		/x\.amount: oneOf changed/,
+	);
+	assert.deepEqual(tighterThan(branch({ type: "string" }), branch({ type: "string" }), "x"), []);
+});
+
+test("an example receipt with no usage gets no 1-hour cache-write variant, which its own schema would refuse", () => {
+	const {
+		usage: _usage,
+		pricing: _pricing,
+		usageSource: _source,
+		...bare
+	} = (BASELINE.examples ?? [])[0] as Record<string, Json>;
+	const schema: Schema = { ...BASELINE, examples: [bare] };
+	assert.ok(
+		schema.properties?.cacheWrite1h !== undefined,
+		"the control needs a schema that declares cacheWrite1h",
+	);
+	const receipts = receiptsWrittenUnder(schema);
+	assert.ok(receipts.length >= 2, "the example and its required-fields cut are still replayed");
+	assert.deepEqual(
+		receipts.filter(([label]) => label.includes("1-hour")),
+		[],
+	);
+	for (const [label, receipt] of receipts)
+		assert.deepEqual(validate(receipt, schema, label), [], label);
 });
