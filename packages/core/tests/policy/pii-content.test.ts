@@ -835,6 +835,38 @@ describe("OpenAI responses", () => {
 				})),
 			],
 			[
+				"an audio part's data URL",
+				item((v) => ({
+					type: "message",
+					role: "user",
+					content: [{ type: "input_audio", audio_url: v, format: "audio/wav" }],
+				})),
+			],
+			[
+				"an audio part's file id",
+				item((v) => ({
+					type: "message",
+					role: "user",
+					content: [{ type: "input_audio", file_id: v, format: "audio/mp3" }],
+				})),
+			],
+			[
+				"a hosted video reference part",
+				item((v) => ({
+					type: "message",
+					role: "user",
+					content: [{ type: "input_video_reference", execution: "server", file_id: v }],
+				})),
+			],
+			[
+				"a client video reference part",
+				item((v) => ({
+					type: "message",
+					role: "user",
+					content: [{ type: "input_video_reference", execution: "client", video_id: v }],
+				})),
+			],
+			[
 				"a function call's call_id and name",
 				item((v) => ({ type: "function_call", call_id: v, name: v, arguments: "{}" })),
 			],

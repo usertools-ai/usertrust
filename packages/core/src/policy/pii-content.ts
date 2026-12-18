@@ -418,6 +418,8 @@ export const OPENAI_RESPONSES_PARTS = byType({
 	input_text: OPENAI_RESPONSES_INPUT_TEXT,
 	input_image: C,
 	input_file: C,
+	input_audio: C,
+	input_video_reference: C,
 	output_text: obj({ type: C, text: T, annotations: C, logprobs: C }),
 	refusal: obj({ type: C, refusal: T }),
 });

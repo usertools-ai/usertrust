@@ -355,7 +355,9 @@ export type ResponsesMessage = Assert<
 export type ResponsesParts = Assert<
 	IsExact<
 		Tags<typeof OPENAI_RESPONSES_PARTS>,
-		R.ResponseInputContent["type"] | R.ResponseOutputMessage["content"][number]["type"]
+		| R.ResponseInputContent["type"]
+		| R.ResponseUserInputContent["type"]
+		| R.ResponseOutputMessage["content"][number]["type"]
 	>
 >;
 type ListedItem =
