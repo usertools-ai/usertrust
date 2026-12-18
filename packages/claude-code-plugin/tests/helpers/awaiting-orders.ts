@@ -60,6 +60,18 @@
 // are under way never inherits a sibling's estimate mode (transcript.mjs `readsUnderWay`), so
 // no hold it made from its transcript is dropped by a switch.
 //
+// THE BUDGET. A hook claims no new transcript message once less than 60% of its 10 s budget is
+// left (transcript.mjs `claimFloor`), and at SubagentStop, which writes no gap of its own, the
+// message waits for the next settle point. So a SubagentStop that starts late, on a loaded
+// machine, leaves its call uncharged and ungapped until the Stop: right by design, and not what
+// these orders test. They run every hook but SessionEnd with `ORDERS_BUDGET_MS` instead.
+// SessionEnd keeps its own budget: session-end.mjs sets it (lib.mjs `sessionEndBudgetMs`, 9.7 s
+// from CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS here) when it loads, after the preload. And
+// `assertPerCall` fails a SubagentStop that deferred anyway, so a deferral can never pass as an
+// order. The deferral has its own row:
+// `defineAwaitingOrders(kind, sibling, shape, { starved: true })`, which also holds the starved
+// SubagentStop to writing no gap of its own.
+//
 // Every transcript here is SYNTHETIC, in the measured shape (transcript.mjs, "WHAT THE
 // TRANSCRIPT HOLDS"). No real transcript content is used.
 
@@ -71,6 +83,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runHook } from "./run-hook.js";
 
 const HOOKS = join(import.meta.dirname, "..", "..", "hooks");
+const WIDE_BUDGET = join(import.meta.dirname, "wide-budget.mjs");
+const LATE_START = join(import.meta.dirname, "late-start.mjs");
+/** What every hook of an order but SessionEnd may spend (SessionEnd sets its own): the 60% claim floor is then 36 s in, out of any loaded runner's reach. */
+const ORDERS_BUDGET_MS = 60_000;
+/** What a hook says when it did not claim a message for lack of time (transcript.mjs `selectOwn`). */
+const DEFERRED_SAY = "not claimed this time (out of time)";
+/** The hook's ordinary budget (lib.mjs `HOOK_BUDGET_MS`), and how late a starved SubagentStop starts: 5 s in, so less than the 60% (6 s) it needs to claim is left. */
+const HOOK_BUDGET_MS = 10_000;
+const STARVE_MS = 5_000;
+/** The order that failed in CI when a SubagentStop started late: a fork's, with the sibling's marker before the third hook. */
+const STARVED_ORDER: Event[] = ["Pre1", "W", "Pre2", "Post2", "B1", "B2", "Post1"];
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const SONNET = "claude-sonnet-4-6";
 const AGENT = "s1";
@@ -176,14 +199,28 @@ function startServer(): Promise<void> {
 	});
 }
 
-function run(name: string, input: Record<string, unknown>) {
-	return runHook(join(HOOKS, name), input, {
-		UT_CC_STATE_DIR: stateDir,
-		UT_SERVER_URL: `http://127.0.0.1:${port}`,
-		UT_SERVER_KEY: "k",
-		// SessionEnd's own budget, wide enough that a loaded runner never kills it mid-settle.
-		CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "10000",
-	});
+function run(
+	name: string,
+	input: Record<string, unknown>,
+	options: { lateStartMs?: number; budgetMs?: number } = {},
+) {
+	const budget = options.budgetMs ?? ORDERS_BUDGET_MS;
+	return runHook(
+		join(HOOKS, name),
+		input,
+		{
+			UT_CC_STATE_DIR: stateDir,
+			UT_SERVER_URL: `http://127.0.0.1:${port}`,
+			UT_SERVER_KEY: "k",
+			// SessionEnd's own budget, wide enough that a loaded runner never kills it mid-settle.
+			CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "10000",
+			UT_CC_TEST_BUDGET_MS: String(budget),
+			...(options.lateStartMs === undefined
+				? {}
+				: { UT_CC_TEST_LATE_START_MS: String(options.lateStartMs) }),
+		},
+		["--import", WIDE_BUDGET, "--import", LATE_START],
+	);
 }
 
 const parentInput = () => ({ session_id: SESSION, transcript_path: mainTranscript });
@@ -258,7 +295,8 @@ function postedIn(): { msg_r: number; msg_s: number } {
 
 /**
  * The invariant (the header) on the calls whose holds exist. `covered` names the calls that must
- * be charged by now, or carry their gap; `final`: every call must be charged.
+ * be charged by now, or carry their gap; `final`: every call must be charged; `deferred`: the
+ * hook just run said it ran out of time, so a call it had not charged may carry no gap yet.
  */
 async function assertPerCall(
 	holds: Map<Call, Hold>,
@@ -266,6 +304,7 @@ async function assertPerCall(
 	at: string,
 	shape: Shape,
 	final = false,
+	deferred = false,
 ) {
 	const posted = postedIn();
 	const gaps = (await watchRecords()).filter((r) => r.kind === "gap");
@@ -291,7 +330,9 @@ async function assertPerCall(
 		expect(named, `${say}: ${call} gapped twice`).toBeLessThanOrEqual(1);
 		if (charged === 1) expect(estimated, `${say}: ${call} estimated AND posted`).toBe(0);
 		if (final) expect(charged + estimated, `${say}: ${call} only gapped at the end`).toBe(1);
-		else if (covered.includes(call) && charged === 0 && estimated === 0) {
+		// A hook that ran out of time defers what it had not claimed to the next settle point: the one
+		// state an order may be in, and only after the hook says so (`DEFERRED_SAY`), and `final` still holds.
+		else if (!deferred && covered.includes(call) && charged === 0 && estimated === 0) {
 			expect(named, `${say}: ${call} uncharged`).toBe(1);
 		}
 	}
@@ -309,6 +350,7 @@ export function defineAwaitingOrders(
 	kind: AgentKind,
 	sibling: SiblingAt = "none",
 	shape: Shape = "one",
+	{ starved = false }: { starved?: boolean } = {},
 ) {
 	const { meta, hook } = KINDS[kind];
 	const own = { agent_id: AGENT, ...(hook === undefined ? {} : { agent_type: hook }) };
@@ -387,7 +429,7 @@ export function defineAwaitingOrders(
 			? ""
 			: `, the sibling's marker ${sibling === "end" ? "last" : `before hook ${sibling}`}`) +
 		(shape === "separate" ? ", each call in its own response" : "");
-	describe(`every order around an awaiting hold, for a ${kind} subagent${label}`, () => {
+	describe(`${starved ? "a starved SubagentStop around an awaiting hold" : "every order around an awaiting hold"}, for a ${kind} subagent${label}`, () => {
 		beforeEach(async () => {
 			stateDir = await mkdtemp(join(tmpdir(), "utcc-orders-state-"));
 			projectDir = await mkdtemp(join(tmpdir(), "utcc-orders-proj-"));
@@ -405,6 +447,41 @@ export function defineAwaitingOrders(
 			fake?.close();
 			fake = undefined;
 		});
+
+		if (starved) {
+			it("defers at SubagentStop, is charged once by the Stop, and is charged at SessionEnd", async () => {
+				const holds = new Map<Call, Hold>();
+				for (const event of withSibling(STARVED_ORDER, sibling)) await step(event, holds);
+				const both: Call[] = ["tu_1", "tu_2"];
+				const check = (covered: Call[], at: string, final = false, deferred = false) =>
+					assertPerCall(holds, covered, at, shape, final, deferred);
+				// The gaps written so far (PostToolUse's own stay legitimate): a deferral writes none.
+				const gaps = async () => (await watchRecords()).filter((r) => r.kind === "gap");
+				const gapsBefore = await gaps();
+				// The hook starts STARVE_MS late, at its ordinary 10 s budget: past the 60% claim floor.
+				const stop = await run(
+					"subagent-stop.mjs",
+					{ ...parentInput(), ...own },
+					{ lateStartMs: STARVE_MS, budgetMs: HOOK_BUDGET_MS },
+				);
+				expect(stop.stderr, "SubagentStop did not say it ran out of time").toContain(DEFERRED_SAY);
+				await check(both, "the starved SubagentStop", false, true);
+				expect(await gaps(), "the starved SubagentStop wrote a gap").toEqual(gapsBefore);
+				expect(postedIn().msg_r, "the starved SubagentStop posted the response").toBe(0);
+				const session = await run("stop.mjs", parentInput());
+				expect(session.stderr, "the Stop ran out of time").not.toContain(DEFERRED_SAY);
+				await check(both, "the session-wide Stop");
+				expect(postedIn().msg_r, "the Stop did not post the deferred response once").toBe(1);
+				await run("session-end.mjs", {
+					...parentInput(),
+					hook_event_name: "SessionEnd",
+					reason: "other",
+				});
+				await check(both, "SessionEnd", true);
+				expect(postedIn().msg_r, "the response was not posted exactly once").toBe(1);
+			});
+			return;
+		}
 
 		it("covers 120 orders", () => {
 			expect(ORDERS).toHaveLength(120);
@@ -424,7 +501,10 @@ export function defineAwaitingOrders(
 						assertPerCall(holds, covered, at, shape, final);
 					await check(awaiting, "the events");
 					if (end === "own") {
-						await run("subagent-stop.mjs", { ...parentInput(), ...own });
+						const stop = await run("subagent-stop.mjs", { ...parentInput(), ...own });
+						expect(stop.stderr, "SubagentStop ran out of time in an order").not.toContain(
+							DEFERRED_SAY,
+						);
 						await check(both, "SubagentStop");
 					}
 					await run("stop.mjs", parentInput());
