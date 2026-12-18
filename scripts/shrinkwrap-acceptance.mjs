@@ -81,7 +81,7 @@ function hashes(file, version, ...lockstep) {
 		const name = nameOf(place);
 		const url = `${REGISTRY}/${name}/-/${name.split("/").pop()}-${version}.tgz`;
 		if (entry.integrity !== undefined && entry.integrity !== "")
-			// Present but not a digest npm reads: no exemption, a lockstep entry carries none.
+			// Present but not a digest this release accepts: no exemption, a lockstep entry carries none.
 			bad.push(
 				`${place}: its integrity is not one sha256, sha384 or sha512 digest, or several, which this release requires`,
 			);
