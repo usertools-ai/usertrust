@@ -16,7 +16,23 @@ const [mode, dbPath, goFile, role, countArg, ledgerPath] = process.argv.slice(2)
 const count = Number(countArg);
 // A SHORT busy timeout, so BUSY genuinely surfaces between the two processes: it must be RETRIED (it is never a lost
 // claim) and it is counted, so the test can prove it happened.
-const journal = HoldJournal.open(dbPath as string, { busyTimeoutMs: 2, busyRetries: 0 });
+const journalOptions = { busyTimeoutMs: 2, busyRetries: 0 };
+// Opening takes the write lock for a moment (the mode switch, the schema check), and the rival is opening the same
+// file at the same time, so the OPEN can be refused as an operation can: it is retried the same way. A refused open
+// leaves a marker, so a test can tell that it happened.
+function openJournal(): HoldJournal {
+	let marked = false;
+	for (;;) {
+		try {
+			return HoldJournal.open(dbPath as string, journalOptions);
+		} catch (err) {
+			if (!(err instanceof JournalBusyError)) throw err;
+			if (!marked) writeFileSync(`${goFile}.${role}.${process.pid}.open-busy`, "");
+			marked = true;
+		}
+	}
+}
+const journal = openJournal();
 let busy = 0;
 async function untilNotBusy<T>(op: () => Promise<T>): Promise<T> {
 	for (;;) {

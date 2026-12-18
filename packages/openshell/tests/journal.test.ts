@@ -728,9 +728,16 @@ async function race(dir: string, a: string[], b: string[]): Promise<[RacerResult
 		racer([...a.slice(0, 2), go, ...a.slice(2)]),
 		racer([...b.slice(0, 2), go, ...b.slice(2)]),
 	]);
-	while (readdirSync(dir).filter((f) => f.endsWith(".ready")).length < 2) {
+	// A racer that exits before it is ready never writes its marker. The wait would then never end
+	// and the test would be reported as a timeout; the racer's own error is what to report.
+	let failed = false;
+	racing.catch(() => {
+		failed = true;
+	});
+	while (!failed && readdirSync(dir).filter((f) => f.endsWith(".ready")).length < 2) {
 		await new Promise((r) => setTimeout(r, 5));
 	}
+	if (failed) await racing;
 	writeFileSync(go, "");
 	const [ra, rb] = await racing;
 	// The two runs genuinely overlapped: each started before the other ended.
@@ -781,6 +788,46 @@ describe("hold journal: two OS processes racing on one file", { timeout: 120_000
 			}
 		});
 	}
+
+	it("a racer whose OPEN meets a busy write lock retries the open, and then runs its claims", async () => {
+		// Opening a journal takes the write lock for a moment (the mode switch and the schema check).
+		// The racers open the same file at the same time, with a 2 ms busy timeout and no retries, so
+		// one racer's open can meet the other's lock. The open is retried as every operation is.
+		const { j, path, dir } = fresh();
+		for (let i = 0; i < 3; i++) await open(j, `h${i}`);
+		const holder = new DatabaseSync(path);
+		holder.exec("BEGIN IMMEDIATE");
+		const go = join(dir, "go");
+		writeFileSync(go, "");
+		let exited = false;
+		const running = racer(["cas", path, go, "settle", "3"]);
+		running.then(
+			() => {
+				exited = true;
+			},
+			() => {
+				exited = true;
+			},
+		);
+		// Release the lock only once the racer has been refused it at open, so the open's retry is
+		// what is tested; if the racer exits instead, `running` rejects below with its error.
+		while (!exited && !readdirSync(dir).some((f) => f.endsWith(".open-busy"))) {
+			// timing: a 5 ms poll interval, not a bound on elapsed time; the loop ends on the marker or the racer's exit.
+			await new Promise((r) => setTimeout(r, 5));
+		}
+		holder.exec("ROLLBACK");
+		holder.close();
+		const r = await running;
+		expect(r.won, "the racer claimed every hold after its open succeeded").toEqual([0, 1, 2]);
+	});
+
+	it("a racer that cannot start is reported with its own error, not as a timeout", async () => {
+		const { dir } = fresh();
+		const missing = join(dir, "no-such-directory", "holds.db");
+		await expect(
+			race(dir, ["cas", missing, "settle", "3"], ["cas", missing, "sweep", "3"]),
+		).rejects.toThrow(/racer exited 1/);
+	});
 
 	it(`reservations: a budget whose debt-adjusted headroom fits ONE hold admits exactly one, ${N} budgets`, async () => {
 		const { j, path, dir } = fresh();
