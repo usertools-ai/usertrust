@@ -45,6 +45,7 @@
 
 import { createHash } from "node:crypto";
 import { types } from "node:util";
+import { type DatedLine, datedTimestamp } from "../audit/dead-letters.js";
 import type { PersistedAuditEvent } from "../audit/read.js";
 import { providerOfModel } from "../ledger/pricing.js";
 
@@ -141,7 +142,16 @@ export interface ReportOptions {
 }
 
 /** What the dead-letter queue says about capped posts. A plain file: corruption-detecting, not tamper-evident. */
-export type DeadLetters = { shortfalls: ReadonlyMap<string, number> } | { unreadable: true };
+export type DeadLetters =
+	| {
+			shortfalls: ReadonlyMap<string, number>;
+			/**
+			 * The chain events a dead letter names as having reached the chain after all, by event hash, with that line's number
+			 * and its own `timestamp`. The report dates such an event by that time (see `whenOf`), never by the chain's.
+			 */
+			datedAt?: ReadonlyMap<string, DatedLine>;
+	  }
+	| { unreadable: true };
 
 /**
  * What the report may use from the dead-letter queue the verifier just read. Shortfall amounts are usable only from a queue read
@@ -153,12 +163,13 @@ export function deadLettersForReport(d: {
 	shortfalls?: ReadonlyMap<string, number>;
 	shortfallsReliable?: boolean;
 	missingByKind?: Record<string, number>;
+	datedAt?: ReadonlyMap<string, DatedLine>;
 }): DeadLetters {
 	if (d.unreadable !== undefined || d.shortfalls === undefined) return { unreadable: true };
 	if (d.shortfallsReliable === false || (d.missingByKind?.["<unreadable>"] ?? 0) > 0) {
 		return { unreadable: true };
 	}
-	return { shortfalls: d.shortfalls };
+	return { shortfalls: d.shortfalls, ...(d.datedAt !== undefined ? { datedAt: d.datedAt } : {}) };
 }
 
 export interface IntegrityInfo {
@@ -785,6 +796,20 @@ function buildPlain(
 	const usable = events.filter(isUsableEvent);
 	const malformedEvents = events.length - usable.length;
 
+	// WHEN an event happened. An event the dead-letter queue names (its `eventHash`) was written to the chain after its
+	// append failed, so its chain `timestamp` is the replay's, not the call's. The dead-letter line is stamped when the
+	// call fails, as the call's receipt is, so the report dates the named events by that line (`datedTimestamp`); every
+	// other event keeps its own `timestamp`. The set is exact (a hash a dead letter names), so no other event moves. A
+	// named line whose timestamp is not a time stops the report and names the line: there is no fallback date. The
+	// dashboard (`datingOf` in the UI's state.ts) does NOT throw on the same line, on purpose: a throw at its startup
+	// load would end the server, so it names the line in its errors and reads the vault as not verified instead. The
+	// two differ by design; do not make one match the other.
+	const datedAt =
+		opts.deadLetters !== undefined && "shortfalls" in opts.deadLetters
+			? opts.deadLetters.datedAt
+			: undefined;
+	const whenOf = (e: PersistedAuditEvent): string => datedTimestamp(e, datedAt);
+
 	// EVIDENCE (the module comment): only a record the walk checked, on a chain whose own check passed, can prove.
 	// Every other record is still in every figure and may still withhold. The PROOF FIGURES need more: a vault that
 	// passes its check as a whole, completeness included.
@@ -1022,7 +1047,7 @@ function buildPlain(
 			else recordedSessionUncertain += amt.ut;
 			continue;
 		}
-		const ms = Date.parse(amt.event.timestamp);
+		const ms = Date.parse(whenOf(amt.event));
 		const inWindow = Number.isFinite(ms) && ms >= startMs && ms < endMs;
 		const nominal = denominationOf(amt.event) === "nominal";
 		// A standalone shortfall or ambiguity (the call record never landed) has an amount but usually no denomination:
@@ -1058,7 +1083,7 @@ function buildPlain(
 
 	for (const e of usable) {
 		const tid = str(e.data["transferId"]);
-		const ms = Date.parse(e.timestamp);
+		const ms = Date.parse(whenOf(e));
 		const inWindow = Number.isFinite(ms) && ms >= startMs && ms < endMs;
 
 		if (e.kind === "llm_call" && !isActionEvent(e)) {
@@ -1217,7 +1242,7 @@ function buildPlain(
 			// never a crash in the renderer or the tie-break sort.
 			tops.push({
 				id: typeof e.id === "string" ? e.id : "",
-				timestamp: e.timestamp,
+				timestamp: whenOf(e),
 				model,
 				agent,
 				transferId: tid ?? "",

@@ -867,6 +867,8 @@ describe("readChainDeadLetters", () => {
 			// shortfall amounts of dead-lettered chain events (read from the same lines; the weekly report uses them)
 			shortfalls: new Map(),
 			shortfallsReliable: true,
+			// the line that names the on-chain event (its 1-based number, and its own timestamp as read: this fixture has none)
+			datedAt: new Map([["on-chain", { line: 5, timestamp: undefined }]]),
 		});
 	});
 

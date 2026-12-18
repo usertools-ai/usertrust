@@ -30,6 +30,8 @@ export {
 	type CreateAuditWriterOptions,
 	createAuditWriter,
 } from "./audit/chain.js";
+// The dead-letter queue read against the chain: the events put back after a failed append
+export { deadLettersAgainst } from "./audit/complete.js";
 // Vault reading (shared by CLI + usertrust-ui)
 export { EFFECTIVE_BUDGET_FILE } from "./audit/effective-budget.js";
 export type {

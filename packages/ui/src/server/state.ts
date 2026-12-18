@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+	deadLettersAgainst,
 	deriveChainIntegrity,
 	describeBudgetSource,
 	isKnownBudget,
@@ -101,6 +102,12 @@ export interface LedgerState {
 	 * absent or no load read one unchanged file throughout.
 	 */
 	logTimes: LogTimes | undefined;
+	/**
+	 * The chain events the dead-letter queue names as put back after their append failed, with the line that dates each
+	 * (the line's own time, checked), as this load read the queue. An event appended after the load was not on the chain
+	 * for the queue to name, so it keeps its own stamp until the next full load (the periodic re-verify) reads the queue.
+	 */
+	datedAt: ReadonlyMap<string, string>;
 	/**
 	 * The last line this state verified, the one ending at `byteOffset` (`LineCheck`): set by every load, from the load's
 	 * descriptor, and moved by every verified append. A grow re-reads it before extending, so an earlier event rewritten
@@ -449,6 +456,9 @@ function loadPass(
 	// that does not parse, or parses to something other than a JSON object, is not walked: it is its own error.
 	const reading = verifyVaultReading(vaultPath);
 	const vault = reading.result;
+	const { datedAt, errors: datingErrors } = datingOf(
+		deadLettersAgainst(vaultPath, events.slice(0, vault.chainLength)),
+	);
 	loadSeam.afterReaders?.();
 	// The readers read by PATH. Only if the path still names the file the descriptor read, with the same size and mtime,
 	// do `lastHash`, `byteOffset` and `logId` all describe one file; otherwise (a rename, an append) the load is redone.
@@ -519,16 +529,19 @@ function loadPass(
 					...vault.errors,
 					`Audit directory could not be read (${listError ?? auditDir}): this vault was not verified`,
 				];
-	const errors = [...readErrors, ...deletionCauses.map((c) => DELETION_ERRORS[c])];
+	const errors = [...readErrors, ...deletionCauses.map((c) => DELETION_ERRORS[c]), ...datingErrors];
 	// The read's own verdict, before any deletion cause is added: what `verified` rests on.
 	const readValid = integrity.valid && (vault.valid || (noAuditDir && readErrors.length === 0));
 	const valid =
-		integrity.valid && !deletionDetected && (vault.valid || (noAuditDir && errors.length === 0));
+		integrity.valid &&
+		!deletionDetected &&
+		datingErrors.length === 0 &&
+		(vault.valid || (noAuditDir && errors.length === 0));
 	// The chain's tip by linkage (`tipHash`). A read whose events hold no single tip (a fork, or a crafted cycle of
 	// `previousHash`) never counts as verified, whatever the verifier said: no tip is ever picked from it.
 	const tip = tipHash(events);
 	const noUniqueTip = tip === undefined && events.some((e) => typeof e.hash === "string");
-	const verified = loadSucceeded && readValid && !noUniqueTip;
+	const verified = loadSucceeded && readValid && !noUniqueTip && datingErrors.length === 0;
 
 	// Kept before the slice's re-derivation below, which moves the index to the first row held.
 	const fullBreakIndex = integrity.breakIndex;
@@ -549,9 +562,9 @@ function loadPass(
 	const totals = new TotalsIndex();
 	for (const e of events) {
 		positions.add(e);
-		totals.add(spendFactsOf(e));
+		totals.add(spendFactsOf(e, datedAt));
 	}
-	const rows = toLedgerRows(visible, sliceIntegrity, transfers.verdictOf, offset);
+	const rows = toLedgerRows(visible, sliceIntegrity, transfers.verdictOf, offset, datedAt);
 
 	const state: LedgerState = {
 		rows,
@@ -593,6 +606,7 @@ function loadPass(
 		logId: snapshot?.id,
 		logTimes: snapshot?.times,
 		lastLine: snapshot?.lastLine,
+		datedAt,
 		anchorStamp: anchorBefore,
 		auditDirPresent: auditDir === "present",
 		auditDirReadable: auditDir === "present" && listError === undefined,
@@ -628,6 +642,33 @@ function loadPass(
 	};
 	loadSeam.afterPass?.({ consistent, readSucceeded, contained });
 	return { state, consistent, contained };
+}
+
+/**
+ * What the dead-letter queue says about WHEN events happened: the chain events it names, each with its line. A named
+ * line whose timestamp is not a time is not used and is an error naming the line: the vault then reads as not verified,
+ * and that event keeps the chain's stamp only as the shown value, never silently. A queue that could not be read names
+ * nothing (every event keeps its own stamp). This does NOT throw, on purpose: a throw in the load at startup would end
+ * the server. The weekly report throws on the same line (`datedTimestamp`); the two differ by design, and neither
+ * should be changed to match the other.
+ */
+export function datingOf(dead: ReturnType<typeof deadLettersAgainst>): {
+	datedAt: Map<string, string>;
+	errors: string[];
+} {
+	const datedAt = new Map<string, string>();
+	const errors: string[] = [];
+	if ("unreadable" in dead) return { datedAt, errors };
+	for (const [hash, named] of dead.datedAt) {
+		if (typeof named.timestamp === "string" && Number.isFinite(Date.parse(named.timestamp))) {
+			datedAt.set(hash, named.timestamp);
+		} else {
+			errors.push(
+				`dead-letter line ${named.line} names event ${hash.slice(0, 16)} as put back on the chain, but its timestamp is not a readable time, so that event cannot be dated. Fix or remove that line.`,
+			);
+		}
+	}
+	return { datedAt, errors };
 }
 
 /**

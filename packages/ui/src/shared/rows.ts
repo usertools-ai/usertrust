@@ -212,8 +212,18 @@ export type SpendFacts = Pick<
 	"ts" | "kind" | "actor" | "model" | "provider" | "providerRecorded" | "jobType" | "costUt"
 >;
 
-export function spendFactsOf(e: PersistedAuditEvent): SpendFacts {
-	const facts: SpendFacts = { ts: e.timestamp, kind: e.kind, actor: e.actor };
+export function spendFactsOf(
+	e: PersistedAuditEvent,
+	datedAt?: ReadonlyMap<string, string>,
+): SpendFacts {
+	// An event the dead-letter queue names was put back on the chain after its append failed: `datedAt` holds the time
+	// of the line that names it (already checked to be a time), and that is its time, not the chain's stamp, which is
+	// the replay's. Every other event is dated by its own stamp.
+	const facts: SpendFacts = {
+		ts: (typeof e.hash === "string" ? datedAt?.get(e.hash) : undefined) ?? e.timestamp,
+		kind: e.kind,
+		actor: e.actor,
+	};
 	const model = str(e.data.model);
 	if (model !== undefined) {
 		facts.model = model;
@@ -239,9 +249,10 @@ export function toLedgerRows(
 	integrity: ChainIntegrity,
 	verdictOf: ((e: PersistedAuditEvent) => TransferStatus | undefined) | undefined,
 	firstPos: number,
+	datedAt?: ReadonlyMap<string, string>,
 ): LedgerRow[] {
 	return events.map((e, i) => {
-		const facts = spendFactsOf(e);
+		const facts = spendFactsOf(e, datedAt);
 		const usageSource =
 			e.data.usageSource === "provider" || e.data.usageSource === "estimated"
 				? e.data.usageSource

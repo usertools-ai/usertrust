@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A call put back from the dead-letter queue is counted in the day it happened.** When a call's append to the chain fails, it is kept in the dead-letter queue, and if it is written to the chain later (for example by a replay), the chain's own timestamp is the later write's. `usertrust report` and the dashboard counted such a call in the day it was written, not the day it was made. Both now date an event that a dead-letter line names by its `eventHash` by that line's own timestamp, which is stamped when the call fails; every other event keeps its own timestamp. A named line whose timestamp is not a time stops `usertrust report` and names the line. The dashboard names the line in its errors and shows the vault as not verified, so a bad line can never end the server. The dashboard reads the queue at each full load, so an event written after the load is dated by its own timestamp until the next one.
+
 ## [6.0.1] - 2026-12-18
 
 ### Fixed
