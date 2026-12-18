@@ -55,6 +55,43 @@ export interface ChainDeadLetters {
 	shortfalls: Map<string, number>;
 	/** False when a dead-lettered shortfall could not be read as one (no string transferId, or `posted` not a count). */
 	shortfallsReliable: boolean;
+	/**
+	 * For each chain event that a dead letter's `eventHash` names (and that is the dead-lettered event, as `onChain` counts
+	 * it): the dead letter's file line (1-based) and its own `timestamp`, as the writer stamped it when the append failed.
+	 * An event that was written to the chain later than it happened (a dead letter put back) is dated by this time, not by
+	 * the chain's `timestamp`, which then holds the later write. `timestamp` is as read: the caller checks it is a time.
+	 * The first line naming a hash wins.
+	 */
+	datedAt: Map<string, DatedLine>;
+}
+
+/** A dead-letter line that names a chain event: its 1-based line in the file and its own `timestamp`, as read. */
+export interface DatedLine {
+	line: number;
+	timestamp: unknown;
+}
+
+/**
+ * When an event happened, for a reader that dates events. An event a dead letter names (`datedAt`, from
+ * `readChainDeadLetters`) was written to the chain after its append failed, so its own `timestamp` is the later write's;
+ * the dead-letter line is stamped when the call fails, as the call's receipt is, so the line's `timestamp` is when the
+ * call happened. Every other event is dated by its own `timestamp`. A named line whose timestamp is not a time throws,
+ * naming the line: dating the event some other way would hide a bad record. (The dashboard does not call this: it
+ * names the line in its errors and reads the vault as not verified, because a throw at its startup load would end the
+ * server. The report throws and the dashboard does not, on purpose.)
+ */
+export function datedTimestamp(
+	e: { hash?: unknown; timestamp: string },
+	datedAt: ReadonlyMap<string, DatedLine> | undefined,
+): string {
+	const named = typeof e.hash === "string" ? datedAt?.get(e.hash) : undefined;
+	if (named === undefined) return e.timestamp;
+	if (typeof named.timestamp !== "string" || !Number.isFinite(Date.parse(named.timestamp))) {
+		throw new Error(
+			`dead-letter line ${named.line} names event ${String(e.hash).slice(0, 16)} as put back on the chain, but its timestamp is not a readable time, so that event cannot be dated. Fix or remove that line.`,
+		);
+	}
+	return named.timestamp;
 }
 
 /** The dead-letter file under a vault directory (the `.usertrust` directory): the ONE place its path is spelled. */
@@ -122,6 +159,7 @@ export function readChainDeadLetters(
 				otherSources: 0,
 				shortfalls: new Map(),
 				shortfallsReliable: true,
+				datedAt: new Map(),
 			};
 		}
 		const code = (err as { code?: unknown })?.code;
@@ -138,6 +176,7 @@ export function readChainDeadLetters(
 		otherSources: 0,
 		shortfalls: new Map(),
 		shortfallsReliable: true,
+		datedAt: new Map(),
 	};
 	const countMissing = (kind: string, transferId: unknown) => {
 		result.missing++;
@@ -145,14 +184,21 @@ export function readChainDeadLetters(
 		if (typeof transferId === "string" && transferId !== "")
 			result.missingTransferIds.push(transferId);
 	};
-	for (const line of raw.split("\n")) {
+	const fileLines = raw.split("\n");
+	for (let index = 0; index < fileLines.length; index++) {
+		const line = fileLines[index] as string;
 		if (line.trim() === "") continue;
 		const parsed = parseDeadLetterLine(line);
 		if (parsed.unreadable === true) {
 			countMissing("<unreadable>", undefined);
 			continue;
 		}
-		const e = parsed.entry as { source?: unknown; eventHash?: unknown; payload?: unknown };
+		const e = parsed.entry as {
+			source?: unknown;
+			eventHash?: unknown;
+			payload?: unknown;
+			timestamp?: unknown;
+		};
 		if (e.source !== CHAIN_APPEND_DEAD_LETTER_SOURCE) {
 			if (typeof e.source === "string") {
 				result.otherSources++;
@@ -177,6 +223,9 @@ export function readChainDeadLetters(
 		}
 		if (typeof e.eventHash === "string" && isThisEvent(eventAt(e.eventHash), payload)) {
 			result.onChain++;
+			if (!result.datedAt.has(e.eventHash)) {
+				result.datedAt.set(e.eventHash, { line: index + 1, timestamp: e.timestamp });
+			}
 			continue;
 		}
 		const kind =

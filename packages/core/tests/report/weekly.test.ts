@@ -1907,3 +1907,109 @@ describe("evidence counts only the checked records: an unchecked one may withhol
 		}
 	});
 });
+
+describe("an event put back on the chain is dated by the dead letter that names it", () => {
+	// The window is 2026-10-05 to 2026-10-12 (END). A call whose append failed on the 8th and was written later has the
+	// later write as its chain timestamp; the dead letter holds when it happened.
+	const FAILED_AT = "2026-10-08T01:00:00.000Z";
+	const PUT_BACK_AT = "2026-10-13T09:00:00.000Z";
+
+	/** A dead-letter line the writer would have written, naming `hash` as the chain event the append became. */
+	const letterFor = (
+		event: PersistedAuditEvent,
+		over: { timestamp?: unknown; eventHash?: string | null } = {},
+	): string => {
+		const entry: Record<string, unknown> = {
+			source: "audit.chain.appendEvent",
+			payload: { kind: event.kind, actor: event.actor, data: event.data },
+			error: "Audit writer lock held",
+			timestamp: "timestamp" in over ? over.timestamp : FAILED_AT,
+			...(over.eventHash === null ? {} : { eventHash: over.eventHash ?? event.hash }),
+		};
+		const checksum = createHash("sha256").update(canonicalize(entry)).digest("hex");
+		return JSON.stringify({ ...entry, checksum, checksumAlg: "sha256" });
+	};
+	/** What the report uses from a queue holding `lines`, read against the chain `events` as the verifier reads it. */
+	const readAgainst = (lines: string[], events: PersistedAuditEvent[]) => {
+		const dir = mkdtempSync(join(tmpdir(), "dl-dating-"));
+		try {
+			mkdirSync(join(dir, "dlq"), { recursive: true });
+			writeFileSync(join(dir, "dlq", "dead-letters.jsonl"), `${lines.join("\n")}\n`);
+			const read = readChainDeadLetters(dir, (hash) => events.find((e) => e.hash === hash));
+			if ("unreadable" in read)
+				throw new Error(`the test queue was unreadable: ${read.unreadable}`);
+			return { read, deadLetters: deadLettersForReport(read) };
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	};
+
+	it("a put-back call is counted in the window its dead letter says, though the chain wrote it after the window", () => {
+		const putBack = call(PUT_BACK_AT, 70);
+		const { deadLetters } = readAgainst([letterFor(putBack)], [putBack]);
+		const dated = build([putBack], { deadLetters });
+		expect(dated.totals.confirmedCalls).toBe(1);
+		expect(dated.totals.confirmedUt).toBe(70);
+		expect(dated.topCosts[0]?.timestamp).toBe(FAILED_AT);
+		// Without the dead letter the same event is outside the window, as it always was.
+		const undated = build([putBack]);
+		expect(undated.totals.confirmedCalls).toBe(0);
+	});
+
+	it("a call written inside the window is moved OUT of it when its dead letter says it happened before the window", () => {
+		const early = call("2026-10-08T01:00:00.000Z", 40);
+		const { deadLetters } = readAgainst(
+			[letterFor(early, { timestamp: "2026-09-20T01:00:00.000Z" })],
+			[early],
+		);
+		expect(build([early], { deadLetters }).totals.confirmedCalls).toBe(0);
+		expect(build([early]).totals.confirmedCalls).toBe(1);
+	});
+
+	it("only the events a dead letter names are moved: another event, and a letter that names a different event, change nothing", () => {
+		const named = call(PUT_BACK_AT, 70);
+		const other = call("2026-10-09T00:00:00.000Z", 5);
+		const decoy = call(PUT_BACK_AT, 90);
+		// A letter whose payload is `named`'s but whose eventHash is `decoy`'s: decoy is not that event, so it is not dated by it.
+		const { read, deadLetters } = readAgainst(
+			[letterFor(named, { eventHash: decoy.hash })],
+			[named, other, decoy],
+		);
+		expect(read.datedAt.size).toBe(0);
+		const m = build([named, other, decoy], { deadLetters });
+		expect(m.totals.confirmedCalls).toBe(1);
+		expect(m.totals.confirmedUt).toBe(5);
+	});
+
+	it("the reader keeps the line number and the stamp of the first line naming an event, and nothing for a letter with no eventHash", () => {
+		const a = call(PUT_BACK_AT, 70);
+		const b = call(PUT_BACK_AT, 20);
+		const { read } = readAgainst(
+			[
+				letterFor(b, { eventHash: null }),
+				letterFor(a),
+				letterFor(a, { timestamp: "2026-10-09T00:00:00.000Z" }),
+			],
+			[a, b],
+		);
+		expect([...read.datedAt.entries()]).toEqual([[a.hash, { line: 2, timestamp: FAILED_AT }]]);
+	});
+
+	it("a named line whose timestamp is not a time stops the report and names the line", () => {
+		const a = call(PUT_BACK_AT, 70);
+		for (const bad of ["not a time", 42, null, ""]) {
+			const { deadLetters } = readAgainst(
+				[letterFor(call(PUT_BACK_AT, 1), { eventHash: null }), letterFor(a, { timestamp: bad })],
+				[a],
+			);
+			expect(() => build([a], { deadLetters }), String(bad)).toThrow(
+				/dead-letter line 2 names event/,
+			);
+		}
+	});
+
+	it("an unreadable queue dates nothing: every event keeps its own timestamp", () => {
+		const putBack = call(PUT_BACK_AT, 70);
+		expect(build([putBack], { deadLetters: { unreadable: true } }).totals.confirmedCalls).toBe(0);
+	});
+});
