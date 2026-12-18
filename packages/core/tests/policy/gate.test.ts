@@ -431,6 +431,16 @@ describe("scope glob matching", () => {
 		expect(matchesScope(["src/*.ts"], ["src/routes/index.ts"])).toBe(false);
 	});
 
+	// minimatch 11.0.12 and 11.0.13 differ here: the braces are expanded first, as a shell does, so the
+	// pattern is `src/*x[` or `src/y]*`. 11.0.12 gave the opposite answers for the first two paths.
+	it("expands a brace group before it reads a [ inside it (minimatch 11.0.13 and later)", () => {
+		const pattern = ["src/{*x[,y]*}"];
+		expect(matchesScope(pattern, ["src/qx["])).toBe(true);
+		expect(matchesScope(pattern, ["src/qxy"])).toBe(false);
+		expect(matchesScope(pattern, ["src/y]z"])).toBe(true);
+		expect(matchesScope(pattern, ["src/qx"])).toBe(false);
+	});
+
 	it("integrates with rule evaluation", () => {
 		const r = rule({
 			conditions: [{ field: "action", operator: "eq", value: "file.write" }],
