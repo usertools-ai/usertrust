@@ -711,12 +711,7 @@ type KeySet = ReadonlySet<string>;
 
 /** Which §7 step reports a violation of the declared format. */
 export type FormatOwner =
-	| "schema"
-	| "event"
-	| "signature"
-	| "inclusion"
-	| "checkpoint"
-	| "semantics";
+	"schema" | "event" | "signature" | "inclusion" | "checkpoint" | "semantics";
 
 /**
  * The declared formats, each traceable to spec text:
@@ -1533,8 +1528,7 @@ export interface ReadRefusal {
 }
 
 export type ReadOutcome<T> =
-	| { readonly ok: true; readonly value: T }
-	| { readonly ok: false; readonly refusal: ReadRefusal };
+	{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: ReadRefusal };
 
 function unparseable(detail: string): ReadOutcome<never> {
 	return { ok: false, refusal: { kind: "unparseable", detail } };

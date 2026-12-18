@@ -44,9 +44,7 @@
 export type Ut1ReceiptId = string;
 
 export type LadderStatus =
-	| "verified_checkpoint"
-	| "verified_checkpoint_history"
-	| "verified_anchored";
+	"verified_checkpoint" | "verified_checkpoint_history" | "verified_anchored";
 
 export type NonReceiptStatus =
 	| "reserved"
@@ -103,10 +101,7 @@ export type StepName =
 
 /** The four named online checks (§7's table). */
 export type CheckName =
-	| "registryBinding"
-	| "predecessorLinkage"
-	| "checkpointHistory"
-	| "anchorEvidence";
+	"registryBinding" | "predecessorLinkage" | "checkpointHistory" | "anchorEvidence";
 
 export interface Verification {
 	/** The §8 trust-document snapshot this verification ran under (R9). */
@@ -131,8 +126,7 @@ export interface CommitWork {
 }
 
 export type ContentBinding =
-	| { kind: "publicSha256"; sha256: string }
-	| { kind: "privateHmacSha256V1"; commitment: string };
+	{ kind: "publicSha256"; sha256: string } | { kind: "privateHmacSha256V1"; commitment: string };
 
 export interface PrIssueWork {
 	kind: "pr" | "issue";
@@ -193,10 +187,7 @@ export interface TransferPair {
  * total" applies to every instance of it.
  */
 export type DelegationPosture =
-	| "selfDebitsOnly"
-	| "includesSomeDelegated"
-	| "includesAllDelegated"
-	| "indeterminate";
+	"selfDebitsOnly" | "includesSomeDelegated" | "includesAllDelegated" | "indeterminate";
 
 const DELEGATION_POSTURES: readonly string[] = [
 	"selfDebitsOnly",
@@ -578,10 +569,7 @@ export type ProtocolErrorReason =
 
 /** The four R3 equalities the `billedUnfinalized` bundle must satisfy. */
 export type BundleEquality =
-	| "routeBodyId"
-	| "linkedReceiptId"
-	| "sourceReservationId"
-	| "transferSetRoot";
+	"routeBodyId" | "linkedReceiptId" | "sourceReservationId" | "transferSetRoot";
 
 /** R4's five stages, plus the JSON syntax check that mechanically precedes 3 and 4. */
 export type R4Stage = "base64" | "utf8" | "syntax" | "duplicateKey" | "numeric" | "comparison";
@@ -911,12 +899,7 @@ function base64DecodeCanonical(
 // ===========================================================================
 
 export type JsonValue =
-	| null
-	| boolean
-	| number
-	| string
-	| JsonValue[]
-	| { [key: string]: JsonValue };
+	null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export type StrictJsonResult =
 	| { ok: true; value: JsonValue }
@@ -1208,8 +1191,7 @@ export function structurallyEqual(a: unknown, b: unknown): boolean {
 // ===========================================================================
 
 export type DecodedReceiptBytes =
-	| { ok: true; bytes: Uint8Array; text: string }
-	| { ok: false; stage: R4Stage; reason: string };
+	{ ok: true; bytes: Uint8Array; text: string } | { ok: false; stage: R4Stage; reason: string };
 
 /**
  * Stages 1+2: canonical base64 decode, then FATAL UTF-8 decode (no
@@ -1238,8 +1220,7 @@ export function decodeReceiptBytes(receiptBytes: string): DecodedReceiptBytes {
 }
 
 export type ReceiptBytesAgreement =
-	| { ok: true; text: string; parsed: JsonValue }
-	| { ok: false; stage: R4Stage; reason: string };
+	{ ok: true; text: string; parsed: JsonValue } | { ok: false; stage: R4Stage; reason: string };
 
 /**
  * R4 in full: canonical base64 -> fatal UTF-8 -> pre-parse duplicate-key
@@ -1627,8 +1608,7 @@ const LADDER_STATUSES: ReadonlySet<string> = new Set<LadderStatus>([
 
 /** Either a `Headers` instance (the SSR fetch) or a plain bag (fixtures/tests). */
 export type ResolverHeaders =
-	| { get(name: string): string | null }
-	| Record<string, string | string[] | undefined>;
+	{ get(name: string): string | null } | Record<string, string | string[] | undefined>;
 
 function headerValue(headers: ResolverHeaders | undefined, name: string): string | undefined {
 	if (!headers) return undefined;
