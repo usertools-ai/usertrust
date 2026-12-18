@@ -6,16 +6,23 @@
 # serves usertrust-server and usertrust-ui with the dependency tree the release claims they ship
 # (docs/releasing.md, "The shipped dependency tree"). The publish workflow runs it in its
 # `shipped-tree` job, after `publish`; run it by hand with a version and its tag (v<version>).
-# For each of the two, all three of these must hold:
+# Before anything is read, the registry must serve ALL SIX packages at this version: the tarball of
+# each is fetched (`npm pack <name>@<version>`, checked against the registry's integrity), and a
+# package the registry answers "not found" for is tried again every $SHRINKWRAP_WAIT_S seconds, for
+# $SHRINKWRAP_LIST_BUDGET_S seconds in all (a wall-clock deadline: each fetch gets the time that
+# remains, at most $SHRINKWRAP_PACK_S seconds, and is killed at its limit, so a registry that hangs
+# is named as one inside the bound). Any other failure (integrity, authentication) is reported at
+# once and not waited out. A fresh publish's metadata can show a version before its tarball is
+# served (the v6.0.0 run read the tarball at once and got a 404 for a package that was published).
+# Then, for each of usertrust-server and usertrust-ui, all three of these must hold:
 #  1. the registry reports `_hasShrinkwrap: true` for <name>@<version>. npm honours a dependency's
 #     npm-shrinkwrap.json only when that flag is set. A fresh publish can take a while to appear,
 #     so the flag is polled ($SHRINKWRAP_TRIES times, $SHRINKWRAP_WAIT_S apart);
-#  2. the registry's tarball (`npm pack <name>@<version>`, which npm checks against the registry's
-#     integrity) carries an npm-shrinkwrap.json byte-identical to `release.sh shrinkwrap <commit>`;
+#  2. the registry's tarball (the one fetched above) carries an npm-shrinkwrap.json byte-identical to `release.sh shrinkwrap <commit>`;
 #  3. a clean install by name, into an empty directory with its own cache and --ignore-scripts,
 #     places the tree exactly as that shrinkwrap writes it, place by place and both ways
 #     (`shrinkwrap-acceptance.mjs placed`).
-# Both packages are always checked. Any failure prints ::error:: lines, writes the job summary,
+# Both packages are always checked, unless the six are not all served. Any failure prints ::error:: lines, writes the job summary,
 # and exits 1: the release's CHANGELOG claim is then wrong and gets a correction the same day.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -24,6 +31,8 @@ COMMIT=${2:?usage: shrinkwrap-published.sh <version> <commit>}
 NPM=${SHRINKWRAP_NPM:-npm}
 TRIES=${SHRINKWRAP_TRIES:-30}
 WAIT_S=${SHRINKWRAP_WAIT_S:-10}
+LIST_BUDGET_S=${SHRINKWRAP_LIST_BUDGET_S:-600}
+PACK_S=${SHRINKWRAP_PACK_S:-60}
 HELP="node scripts/shrinkwrap-acceptance.mjs"
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/shrinkwrap-published.XXXXXX")
 bad=()
@@ -41,6 +50,37 @@ attempt() { # attempt <n> <command...>: the command, up to n times, 5 s apart (a
 		[ "$i" -lt "$n" ] && sleep "$((WAIT_S < 5 ? WAIT_S : 5))"
 	done
 	return 1
+}
+
+# fetch_one <npm name>: its tarball from the registry, into $work/pack/<name>, within the time that
+# remains of $deadline and at most $PACK_S seconds, with no retry of npm's own. It writes the outcome
+# to $work/pack/<name>/kind: served; notfound (a 404, or ETARGET, which is how npm reports a version
+# the registry's metadata does not list yet: not served yet); hang (killed at its limit); error
+# (anything else: an integrity or authentication failure is not waited out); late (no time was left,
+# and nothing was tried before; a kind already written is kept).
+fetch_one() {
+	local dir=$work/pack/$1 left lim rc
+	mkdir -p "$dir"
+	left=$((deadline - SECONDS))
+	if [ "$left" -le 0 ]; then
+		[ -f "$dir/kind" ] || echo late >"$dir/kind"
+		return 1
+	fi
+	lim=$((left < PACK_S ? left : PACK_S))
+	(cd "$dir" && npm_config_fetch_retries=0 npm_config_fetch_timeout=$((lim * 1000)) \
+		perl -e 'alarm shift; exec @ARGV or exit 127' "$lim" "$NPM" pack "$1@$VERSION" >/dev/null 2>"$dir/pack.err")
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		echo served >"$dir/kind"
+	elif [ "$rc" -eq 142 ]; then
+		echo "no answer within ${lim} s" >"$dir/pack.err"
+		echo hang >"$dir/kind"
+	elif /usr/bin/grep -q -E 'E404|404 Not Found|code 404|ETARGET|No matching version found' "$dir/pack.err"; then
+		echo notfound >"$dir/kind"
+	else
+		echo error >"$dir/kind"
+	fi
+	[ "$rc" -eq 0 ]
 }
 
 check() { # check <dir under packages/>
@@ -65,12 +105,7 @@ check() { # check <dir under packages/>
 		broken "$pkg" "release.sh shrinkwrap $COMMIT $d $VERSION failed"
 		return
 	fi
-	mkdir -p "$work/$d.pack"
-	if ! attempt 3 bash -c 'cd "$1" && "$2" pack "$3" >/dev/null 2>"$1/pack.err"' _ "$work/$d.pack" "$NPM" "$pkg@$VERSION"; then
-		broken "$pkg" "npm pack from the registry failed: $(tail -c 600 "$work/$d.pack/pack.err" | tr '\n' ' ')"
-		return
-	fi
-	if ! tar -xOzf "$work/$d.pack/$pkg-$VERSION.tgz" package/npm-shrinkwrap.json >"$work/$d.shipped.json" 2>/dev/null; then
+	if ! tar -xOzf "$work/pack/$pkg/$pkg-$VERSION.tgz" package/npm-shrinkwrap.json >"$work/$d.shipped.json" 2>/dev/null; then
 		broken "$pkg" "the registry's tarball carries no npm-shrinkwrap.json"
 		return
 	fi
@@ -96,7 +131,56 @@ check() { # check <dir under packages/>
 	fi
 }
 
-for d in server ui; do check "$d"; done
+# 0. All six are served before any is read.
+names=$(bash scripts/release.sh names) || {
+	echo "::error::release.sh names failed"
+	exit 2
+}
+missing=$names
+started=$SECONDS
+deadline=$((started + LIST_BUDGET_S))
+stoppedby=""
+while :; do
+	still=""
+	for pkg in $missing; do
+		still="$still $pkg"
+		if [ -n "$stoppedby" ]; then # a failure that is not waited out: the rest of the round is not tried
+			mkdir -p "$work/pack/$pkg"
+			[ -f "$work/pack/$pkg/kind" ] || echo skipped >"$work/pack/$pkg/kind"
+			continue
+		fi
+		if fetch_one "$pkg"; then
+			still=${still% $pkg}
+		elif [ "$(cat "$work/pack/$pkg/kind")" = error ]; then
+			stoppedby=$pkg
+		fi
+	done
+	missing=${still# }
+	[ -z "$missing" ] || [ -n "$stoppedby" ] && break
+	left=$((deadline - SECONDS))
+	[ "$left" -gt 0 ] || break
+	sleep "$((WAIT_S < left ? WAIT_S : left))"
+done
+if [ -n "$missing" ]; then
+	waited=$((SECONDS - started))
+	for pkg in $missing; do
+		err=$(tail -c 300 "$work/pack/$pkg/pack.err" 2>/dev/null | tr '\n' ' ')
+		if [ -n "$stoppedby" ]; then
+			cut="the wait stopped after ${waited} s, on the failure of $stoppedby"
+		else
+			cut="the ${LIST_BUDGET_S} s wait ran out"
+		fi
+		case $(cat "$work/pack/$pkg/kind") in
+		error) broken "$pkg" "npm pack failed with an error that is not 'not found yet', so it was not waited out: $err" ;;
+		hang) broken "$pkg" "the registry did not answer a request for its tarball within the limit ($err); $cut" ;;
+		skipped | late) broken "$pkg" "was not tried: $cut" ;;
+		*) broken "$pkg" "the registry did not serve its tarball: $err ($cut)" ;;
+		esac
+	done
+else
+	echo "all six packages are served at $VERSION"
+	for d in server ui; do check "$d"; done
+fi
 
 if [ "${#bad[@]}" -gt 0 ]; then
 	summary "### The shipped dependency tree check FAILED for v$VERSION"

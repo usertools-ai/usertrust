@@ -663,6 +663,14 @@ describe("publish.yml", () => {
 		}
 	});
 
+	it("the build's Test step stops at the first failing test, so a failed leg reports at once", () => {
+		// Without --bail, vitest runs the whole suite after a failure: two failed legs of the 6.0.0
+		// release took 49 min each to report a failure that was already known in the first minutes.
+		const test = step("build", "Test");
+		expect(test.run?.trim()).toBe("npx vitest run --bail=1");
+		expect(test.run).toMatch(/--bail=1\b/);
+	});
+
 	it("the release commit is made with a DCO sign-off", () => {
 		const run = step("build", "Commit and tag (local)").run ?? "";
 		const commits = run.split("\n").filter((l) => /\bgit commit\b/.test(l));
