@@ -121,7 +121,7 @@ check() { # check <dir under packages/>
 		printf '%s\n' "$hashed"
 	else
 		printf '%s\n' "$hashed"
-		broken "$pkg" "its npm-shrinkwrap.json has an entry that names no bytes (no integrity, and not a lockstep package)"
+		broken "$pkg" "its npm-shrinkwrap.json has an entry this release does not accept (no integrity and not a lockstep package, or an integrity that is not one sha256, sha384 or sha512 digest, or several: see the lines above)"
 		return
 	fi
 	echo "$pkg@$VERSION: the registry's npm-shrinkwrap.json is the one $COMMIT gives ($(wc -c <"$work/$d.shipped.json" | tr -d ' ') bytes)"

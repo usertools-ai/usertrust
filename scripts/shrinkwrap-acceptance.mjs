@@ -61,9 +61,11 @@ function placed(dir, pkg, file) {
 
 const REGISTRY = "https://registry.npmjs.org";
 /**
- * An `integrity` npm checks bytes against: one or more whitespace-separated digests, each `sha256-`, `sha384-` or
- * `sha512-` and base64. npm's `ssri.parse` reads any other string (`x`, a run of spaces) as no hash at all, and pacote
- * then checks nothing, so such an entry would install unverified.
+ * The `integrity` this check accepts: one or more whitespace-separated digests, each `sha256-`, `sha384-` or `sha512-`
+ * and base64. Some strings npm's `ssri.parse` reads as no hash at all (`x`, a run of spaces, `sha512-`), and pacote
+ * then checks nothing, so such an entry would install unverified. This pattern is stricter than npm: it also refuses
+ * strings npm reads (`sha1-` and `md5-` digests, a stray token beside a good one). Every integrity in the shipped
+ * shrinkwraps of 6.0.0 is sha512, so any other algorithm or a stray token is a change worth stopping on.
  */
 const DIGEST = /^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
 const isDigest = (s) => {
@@ -81,7 +83,7 @@ function hashes(file, version, ...lockstep) {
 		if (entry.integrity !== undefined && entry.integrity !== "")
 			// Present but not a digest npm reads: no exemption, a lockstep entry carries none.
 			bad.push(
-				`${place}: its integrity is not a sha256, sha384 or sha512 digest, so npm would not check it`,
+				`${place}: its integrity is not one sha256, sha384 or sha512 digest, or several, which this release requires`,
 			);
 		else if (lockstep.includes(name) && entry.version === version && entry.resolved === url)
 			exempt++;
@@ -96,7 +98,9 @@ function hashes(file, version, ...lockstep) {
 		);
 		return 0;
 	}
-	console.log(`UNHASHED: ${bad.length} of ${entries.length} entries name no bytes`);
+	console.log(
+		`UNHASHED: ${bad.length} of ${entries.length} entries do not carry the digest this release requires`,
+	);
 	for (const b of bad.slice(0, 40)) console.log(`  ${b}`);
 	return 1;
 }
