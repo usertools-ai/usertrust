@@ -239,9 +239,7 @@ export function parseReportArgs(argv: readonly string[], jsonFlag: boolean): Rep
 
 /** What a small side file (the vault config, the spend counter) holds. Opened only if it is a regular file. */
 type SideFile =
-	| { state: "absent" }
-	| { state: "file"; text: string }
-	| { state: "unreadable"; code: string };
+	{ state: "absent" } | { state: "file"; text: string } | { state: "unreadable"; code: string };
 
 /**
  * Read a side file the chain verdict does not depend on. Classified by stat before it is opened (a FIFO read would hang);

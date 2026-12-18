@@ -18,13 +18,7 @@ import {
 } from "./receipt.js";
 
 export type TransferStatus =
-	| "SETTLED"
-	| "AMBIGUOUS"
-	| "FAILED"
-	| "DENIED"
-	| "RELEASED"
-	| "UNRECOVERABLE"
-	| "PENDING";
+	"SETTLED" | "AMBIGUOUS" | "FAILED" | "DENIED" | "RELEASED" | "UNRECOVERABLE" | "PENDING";
 
 export interface TransferVerdict {
 	status: TransferStatus;

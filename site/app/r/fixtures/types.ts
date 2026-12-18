@@ -57,8 +57,7 @@ export interface CommitWork {
 
 /** The resolver's discriminated content-binding union — exactly one variant. */
 export type ContentBinding =
-	| { kind: "publicSha256"; sha256: string }
-	| { kind: "privateHmacSha256V1"; commitment: string };
+	{ kind: "publicSha256"; sha256: string } | { kind: "privateHmacSha256V1"; commitment: string };
 
 export interface PrIssueWork {
 	kind: "pr" | "issue";
@@ -129,10 +128,7 @@ export interface TransferPair {
  * "reports a failure, not a total" applies to every instance of it.
  */
 export type DelegationPosture =
-	| "selfDebitsOnly"
-	| "includesSomeDelegated"
-	| "includesAllDelegated"
-	| "indeterminate";
+	"selfDebitsOnly" | "includesSomeDelegated" | "includesAllDelegated" | "indeterminate";
 
 /** The mint event's `data` field — receipt-spec §2. */
 export interface Projection {
@@ -458,9 +454,7 @@ export interface Display {
 // ---------------------------------------------------------------------------
 
 export type LadderStatus =
-	| "verified_checkpoint"
-	| "verified_checkpoint_history"
-	| "verified_anchored";
+	"verified_checkpoint" | "verified_checkpoint_history" | "verified_anchored";
 
 /** 200 — all three ladder statuses share this shape. */
 export interface SuccessEnvelope {

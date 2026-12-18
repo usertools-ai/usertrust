@@ -116,11 +116,7 @@ export function materializeRefused(raw: unknown): { [K in UsageTier]?: number } 
 
 /** The tiers a plausibility check can name. */
 export type UsageTier =
-	| "inputTokens"
-	| "outputTokens"
-	| "cacheReadTokens"
-	| "cacheWriteTokens"
-	| "cacheWrite1hTokens";
+	"inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "cacheWrite1hTokens";
 
 export interface NormalizedUsage {
 	/** Fresh (non-cached) prompt tokens. */

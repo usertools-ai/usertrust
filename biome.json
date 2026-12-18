@@ -3,6 +3,16 @@
 		"indentStyle": "tab",
 		"lineWidth": 100
 	},
+	"markdown": {
+		"formatter": {
+			"enabled": false
+		}
+	},
+	"yaml": {
+		"formatter": {
+			"enabled": false
+		}
+	},
 	"linter": {
 		"enabled": true,
 		"rules": {
@@ -64,6 +74,16 @@
 				"rules": {
 					"a11y": {
 						"noNoninteractiveTabindex": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": ["**/packages/ui/tests/**"],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noComponentHookFactories": "off"
 					}
 				}
 			}
