@@ -28,11 +28,20 @@ updates:
       # 1.x line the peer range also allows is tested by the `sdk-1x` job from its own pin
       # (SDK_1X_VERSION in ci.yml), which moves by hand, together with the classification of that
       # version's methods and request fields. A major bump of the lock file would silently turn the
-      # floor jobs into 1.x jobs. update-types keeps minor and patch updates open, and security
-      # updates too (see the note above): a security fix that ships only in a 1.x release still opens
-      # its PR, and merging it needs the classification described above.
+      # floor jobs into 1.x jobs, and a 0.x minor can break the floor too (a Dependabot attempt at
+      # 0.137 failed the type checks of the PII content schema). So update-types ignores minors and
+      # majors, and keeps patches open, and security updates too (see the note above): a security fix
+      # that ships only in a later 0.x minor or in 1.x still opens its PR, and merging it needs the
+      # classification described above. Moving the floor is a hand change, with that classification.
       - dependency-name: "@anthropic-ai/sdk"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # tigerbeetle-node stays on the 0.17 client on purpose: a 0.18 client needs a 0.18.1 or newer
+      # server, and the docs tell customers to run a 0.17 server, so raising the client would stop
+      # them from connecting. A 0.x client changes its minor for a breaking release, so update-types
+      # ignores minors and majors, and keeps patches and security updates open. Moving it is a hand
+      # change, in a major release, with the server requirement in its notes.
+      - dependency-name: tigerbeetle-node
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       # vitest and @vitest/* are held out of every version update, patch and minor included.
       # Dependabot's npm 10.9.2 crashes in arborist's peer loader on this tree whenever a vitest-family
       # candidate is resolved ("Cannot read properties of null (reading 'edgesOut')"), and that fails
