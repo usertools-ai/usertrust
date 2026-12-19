@@ -1277,6 +1277,58 @@ describe("fields the schema does not name", () => {
 		]);
 	});
 
+	it("a web search call's action of an unlisted type, with an unlisted key or no type, or holding a query of the wrong shape, is reported by path, never by value", () => {
+		const unlisted = (action: unknown): string[] =>
+			[
+				...scan("openai", {
+					model: "gpt-4o",
+					input: [
+						{ role: "user", content: "hi" },
+						{ type: "web_search_call", id: "ws1", status: "completed", action },
+					],
+				}).unlisted,
+			].sort();
+		const AT = "input[][type=web_search_call].action";
+		expect(
+			unlisted({
+				type: "search",
+				queries: ["a"],
+				query: "a",
+				sources: [{ type: "url", url: "u" }],
+			}),
+		).toEqual([]);
+		expect(unlisted({ type: "open_page", url: null })).toEqual([]);
+		expect(unlisted({ type: "find_in_page", pattern: "p", url: "u" })).toEqual([]);
+		expect(unlisted(null)).toEqual([]);
+		expect(unlisted({ type: "future_action", target: EMAIL })).toEqual([
+			`${AT}[type=future_action]`,
+		]);
+		expect(unlisted({ type: "search", queries: ["a"], future_key: EMAIL })).toEqual([
+			`${AT}[type=search].future_key`,
+		]);
+		expect(unlisted({ queries: ["a"] })).toEqual([`${AT}[type=]`]);
+		expect(unlisted({ type: "search", queries: [1, "a"] })).toEqual([
+			`${AT}[type=search].queries[] (number)`,
+		]);
+		expect(unlisted({ type: "search", queries: [{ text: EMAIL }] })).toEqual([
+			`${AT}[type=search].queries[] (object)`,
+		]);
+		expect(unlisted({ type: "search", queries: [[EMAIL]] })).toEqual([
+			`${AT}[type=search].queries[] (array)`,
+		]);
+		expect(unlisted({ type: "search", queries: "a" })).toEqual([
+			`${AT}[type=search].queries (string)`,
+		]);
+		expect(
+			unlisted({
+				type: "search",
+				queries: ["a"],
+				sources: [{ type: "url", url: "u", favicon: EMAIL }],
+			}),
+		).toEqual([`${AT}[type=search].sources[].favicon`]);
+		expect(JSON.stringify(unlisted({ type: "future_action", target: EMAIL }))).not.toContain(EMAIL);
+	});
+
 	it("an unknown tag or key is named only when it is a plain identifier holding no PII", () => {
 		const s = scan("openai", {
 			model: "gpt-4o",

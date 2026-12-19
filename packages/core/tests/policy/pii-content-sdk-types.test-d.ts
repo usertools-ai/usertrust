@@ -420,6 +420,11 @@ export type ResponsesWebSearchActions = Assert<
 		{ [K in WebSearchAction["type"]]: true }
 	>
 >;
+type WebSearchSourceNode = Of<Field<Branch<WebSearchActionNode, "search">, "sources">>;
+type WebSearchSource = Element<NonNullable<Typed<WebSearchAction, "search">["sources"]>>;
+export type ResponsesWebSearchSources = Assert<
+	IsExact<Fields<WebSearchSourceNode>, AllKeys<WebSearchSource>>
+>;
 export type ResponsesShellOutput = Assert<
 	IsExact<
 		Fields<Of<Field<ItemNode<"shell_call_output">, "output">>>,

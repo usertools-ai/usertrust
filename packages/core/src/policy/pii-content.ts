@@ -558,8 +558,10 @@ export const OPENAI_RESPONSES_ITEMS = byType(
 		item_reference: C,
 		file_search_call: C,
 		// A web search call replays what the search returned, and the model reads it: a text result's
-		// snippet and title, and an image result's caption, are text. The urls, sizes, ids and the
-		// action (what was searched or opened) are sent as written.
+		// snippet and title, and an image result's caption, are text, and so is what the model wrote
+		// into the action: a search's queries (and its deprecated query) and a find-in-page pattern.
+		// The urls (a result's, a search source's, an opened or searched page's), sizes, ids and types
+		// are sent as written: an address that is rewritten is a different address.
 		web_search_call: obj({
 			type: C,
 			id: C,
