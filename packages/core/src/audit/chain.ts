@@ -1816,6 +1816,24 @@ function getLastEvent(logPath: string, cache: Map<string, CachedTail>): CachedTa
 
 // ── DLQ Writer ──
 
+/**
+ * Whether the next dead letter must start with a newline: the queue is not empty and its last byte
+ * is not one. A short write, or a process that died between two bytes of a line, leaves the queue
+ * ending inside a line, and appending onto it would merge the two records into one unparseable line
+ * that loses the new record as well. A tail that cannot be read is answered "yes": a blank line costs
+ * a reader nothing, and a merged record costs it two.
+ */
+function deadLetterNeedsNewline(fd: number): boolean {
+	try {
+		const size = fstatSync(fd).size;
+		if (size === 0) return false;
+		const last = Buffer.alloc(1);
+		return readAt(fd, last, size - 1) < 1 || last[0] !== 0x0a;
+	} catch {
+		return true;
+	}
+}
+
 function writeDeadLetter(
 	dlqDir: string,
 	entry: {
@@ -1874,11 +1892,14 @@ function writeDeadLetter(
 				: JSON.stringify({ ...entry, checksum, checksumAlg: "sha256" });
 
 		const dlqPath = join(dlqDir, "dead-letters.jsonl");
-		const fd = openSync(dlqPath, "a", 0o600);
+		// "a+": appends still go to the end, and the last byte can be read first.
+		const fd = openSync(dlqPath, "a+", 0o600);
 		try {
 			// Every byte, as for the log (#194): this line is now the only record of an event the
-			// chain lacks, and `usertrust verify` counts the vault's missing events from it.
-			writeFully(fd, `${line}\n`);
+			// chain lacks, and `usertrust verify` counts the vault's missing events from it. The
+			// separating newline, when the queue does not end in one, is part of the SAME write as the
+			// record: no other append can fall between them, and nothing depends on a catch having run.
+			writeFully(fd, `${deadLetterNeedsNewline(fd) ? "\n" : ""}${line}\n`);
 			fsyncSync(fd);
 		} finally {
 			closeSync(fd);
