@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,10 +15,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * holds the vault's lock (the parent PID stands in for it), so the append is refused and the event
  * is dead-lettered with NO lock held.
  */
-const mode: { cut: "before-newline" | "mid-record" | null; cutDone: boolean; failRead: boolean } = {
+const mode: {
+	cut: "before-newline" | "mid-record" | null;
+	cutDone: boolean;
+	failRead: boolean;
+	openFail: string | null;
+} = {
 	cut: null,
 	cutDone: false,
 	failRead: false,
+	openFail: null,
 };
 vi.mock("node:fs", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs")>();
@@ -40,7 +46,20 @@ vi.mock("node:fs", async (importOriginal) => {
 		if (mode.failRead) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
 		return (fs.readSync as (...b: unknown[]) => number)(...a);
 	}) as typeof fs.readSync;
-	return { ...fs, writeSync, readSync, default: { ...fs, writeSync, readSync } };
+	// An "a+" open of the queue that fails with the given code (EPERM cannot be provoked without root).
+	const openSync = ((path: unknown, flags: unknown, ...rest: unknown[]) => {
+		if (mode.openFail && flags === "a+" && String(path).endsWith("dead-letters.jsonl")) {
+			throw Object.assign(new Error(`${mode.openFail}: open failed`), { code: mode.openFail });
+		}
+		return (fs.openSync as (...a: unknown[]) => number)(path, flags, ...rest);
+	}) as typeof fs.openSync;
+	return {
+		...fs,
+		writeSync,
+		readSync,
+		openSync,
+		default: { ...fs, writeSync, readSync, openSync },
+	};
 });
 
 const { AuditWriterLockHeldError, createAuditWriter } = await import("../../src/audit/chain.js");
@@ -52,6 +71,7 @@ afterEach(() => {
 	mode.cut = null;
 	mode.cutDone = false;
 	mode.failRead = false;
+	mode.openFail = null;
 	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 	vi.restoreAllMocks();
 });
@@ -190,5 +210,89 @@ describe("a dead letter that does not end in a newline does not swallow the next
 		const read = readChainDeadLetters(join(v, VAULT_DIR), () => undefined);
 		if ("unreadable" in read) throw new Error(read.unreadable);
 		expect(read.missing).toBe(2);
+	});
+	// A queue the writer may append to but not read (mode 0200): "a+" is refused with EACCES, which must not lose the record.
+	// Root reads anything, so the rows below cannot hold as root.
+	const writeOnly = process.getuid?.() === 0 ? it.skip : it;
+
+	writeOnly(
+		"a write-only queue with a terminated tail still gets the record, after a blank line readers skip",
+		async () => {
+			const { v, writer, queue } = lockedVault();
+			mkdirSync(join(v, VAULT_DIR, "dlq"), { recursive: true });
+			writeFileSync(queue, '{"source":"before","payload":{"kind":"x"}}\n');
+			chmodSync(queue, 0o200);
+			await deadLetter(writer, "tx_wo1");
+			writer.release();
+			chmodSync(queue, 0o600);
+			const text = readFileSync(queue, "utf-8");
+			expect(text.startsWith('{"source":"before","payload":{"kind":"x"}}\n\n{')).toBe(true);
+			const rows = lines(text).filter((r) => r !== "");
+			expect(rows).toHaveLength(2);
+			expect(JSON.parse(rows[1] as string)).toMatchObject({
+				payload: { data: { transferId: "tx_wo1" } },
+			});
+		},
+	);
+
+	writeOnly(
+		"a write-only queue with an unterminated tail is separated from the record",
+		async () => {
+			const { v, writer, queue } = lockedVault();
+			mkdirSync(join(v, VAULT_DIR, "dlq"), { recursive: true });
+			writeFileSync(queue, '{"source":"left.by.a.crash","payload":{"kind":"x"}');
+			chmodSync(queue, 0o200);
+			await deadLetter(writer, "tx_wo2");
+			writer.release();
+			chmodSync(queue, 0o600);
+			const rows = lines(readFileSync(queue, "utf-8")).filter((r) => r !== "");
+			expect(rows).toHaveLength(2);
+			expect(rows[0]).toBe('{"source":"left.by.a.crash","payload":{"kind":"x"}');
+			expect(JSON.parse(rows[1] as string)).toMatchObject({
+				payload: { data: { transferId: "tx_wo2" } },
+			});
+		},
+	);
+
+	it("any other open error is as it was: the failure is logged, nothing throws, and nothing is written", async () => {
+		const { writer, queue } = lockedVault();
+		mkdirSync(queue, { recursive: true }); // the queue path is a directory: EISDIR, not a permission error
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const err = await writer
+			.appendEvent({ kind: "llm_call", actor: "local", data: { transferId: "tx_dir" } })
+			.catch((e: unknown) => e);
+		writer.release();
+		expect(err).toBeInstanceOf(AuditWriterLockHeldError);
+		expect(errors.mock.calls.some((c) => String(c[0]).includes("Dead-letter write failed"))).toBe(
+			true,
+		);
+	});
+	it("an EPERM on the read-write open falls back the same way: the record is written, after a separating newline", async () => {
+		const { writer, queue } = lockedVault();
+		await deadLetter(writer, "tx_p1");
+		mode.openFail = "EPERM";
+		await deadLetter(writer, "tx_p2");
+		mode.openFail = null;
+		writer.release();
+		const text = readFileSync(queue, "utf-8");
+		expect(text).toContain("\n\n");
+		const rows = lines(text).filter((r) => r !== "");
+		expect(rows.map((r) => JSON.parse(r).payload.data.transferId)).toEqual(["tx_p1", "tx_p2"]);
+	});
+
+	it("any other error on the read-write open does not fall back: it is logged and nothing is written", async () => {
+		const { writer, queue } = lockedVault();
+		await deadLetter(writer, "tx_e1");
+		const before = readFileSync(queue, "utf-8");
+		mode.openFail = "EIO";
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		await deadLetter(writer, "tx_e2");
+		mode.openFail = null;
+		writer.release();
+		expect(readFileSync(queue, "utf-8")).toBe(before);
+		expect(errors.mock.calls.some((c) => String(c[0]).includes("Dead-letter write failed"))).toBe(
+			true,
+		);
 	});
 });

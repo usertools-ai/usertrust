@@ -1892,8 +1892,19 @@ function writeDeadLetter(
 				: JSON.stringify({ ...entry, checksum, checksumAlg: "sha256" });
 
 		const dlqPath = join(dlqDir, "dead-letters.jsonl");
-		// "a+": appends still go to the end, and the last byte can be read first.
-		const fd = openSync(dlqPath, "a+", 0o600);
+		// "a+": appends still go to the end, and the last byte can be read first. A queue the writer
+		// may append to but not read (mode 0200) refuses "a+" with EACCES/EPERM: open it as before with
+		// "a". That descriptor cannot be read, so deadLetterNeedsNewline answers "yes" for it (its
+		// unreadable-tail answer) and the record is still written, after a separating newline. Any
+		// other open error is as it always was: the catch below.
+		let fd: number;
+		try {
+			fd = openSync(dlqPath, "a+", 0o600);
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code !== "EACCES" && code !== "EPERM") throw err;
+			fd = openSync(dlqPath, "a", 0o600);
+		}
 		try {
 			// Every byte, as for the log (#194): this line is now the only record of an event the
 			// chain lacks, and `usertrust verify` counts the vault's missing events from it. The
