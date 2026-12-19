@@ -1894,7 +1894,7 @@ function writeDeadLetter(
 		const dlqPath = join(dlqDir, "dead-letters.jsonl");
 		// "a+": appends still go to the end, and the last byte can be read first. When it fails for ANY
 		// reason (a queue the writer may append to but not read, mode 0200, refuses it with EACCES or
-		// EPERM; Node's permission model refuses it with ERR_ACCESS_DENIED), open the queue as before,
+		// EPERM), open the queue as before,
 		// with "a": the writer is then never worse off than the plain open was, whatever the code.
 		// That descriptor cannot be read, so deadLetterNeedsNewline answers "yes" for it (its
 		// unreadable-tail answer) and the record is still written, after a separating newline. If "a"

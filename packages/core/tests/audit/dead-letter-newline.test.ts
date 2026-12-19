@@ -48,8 +48,8 @@ vi.mock("node:fs", async (importOriginal) => {
 		if (mode.failRead) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
 		return (fs.readSync as (...b: unknown[]) => number)(...a);
 	}) as typeof fs.readSync;
-	// An "a+" open of the queue that fails with the given code (EPERM and ERR_ACCESS_DENIED, the code Node's
-	// permission model throws, cannot be provoked here), and optionally the plain "a" open as well.
+	// An "a+" open of the queue that fails with the given code (only EACCES, from a mode 0200 file, can be provoked for
+	// real here; the other codes are mocked), and optionally the plain "a" open as well.
 	const openSync = ((path: unknown, flags: unknown, ...rest: unknown[]) => {
 		const queueOpen = String(path).endsWith("dead-letters.jsonl");
 		if (mode.openFail && flags === "a+" && queueOpen) {
@@ -283,7 +283,7 @@ describe("a dead letter that does not end in a newline does not swallow the next
 	it.each([
 		["EPERM"],
 		["EIO"],
-		["ERR_ACCESS_DENIED"], // Node's permission model: write granted on the queue, read not
+		["ERR_ACCESS_DENIED"], // pins the any-error fallback for a code a list would miss; not a reachable path on Node 22 (its permission model refuses the directory check first, before this open)
 		["E_SOME_CODE_NOBODY_LISTED"],
 	])(
 		"a %s on the read-write open falls back to the plain open: the record is written, after a separating newline",
