@@ -212,8 +212,8 @@ describe("a dead letter that does not end in a newline does not swallow the next
 		expect(read.missing).toBe(2);
 	});
 	// A queue the writer may append to but not read (mode 0200): "a+" is refused with EACCES, which must not lose the record.
-	// Root reads anything, so the rows below cannot hold as root.
-	const writeOnly = process.getuid?.() === 0 ? it.skip : it;
+	// Root reads anything, and chmod 0200 cannot remove read access on win32, so the rows below cannot hold there.
+	const writeOnly = process.platform === "win32" || process.getuid?.() === 0 ? it.skip : it;
 
 	writeOnly(
 		"a write-only queue with a terminated tail still gets the record, after a blank line readers skip",
