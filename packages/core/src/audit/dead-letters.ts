@@ -112,12 +112,15 @@ export function readChainDeadLetters(
 	eventAt: (hash: string) => ChainEventView | undefined,
 ): ChainDeadLetters | ChainDeadLettersUnreadable {
 	const path = deadLetterPath(vaultDir);
-	let raw: string;
-	let fd: number | undefined;
+	const codeOf = (err: unknown, fallback: string) => {
+		const code = (err as { code?: unknown })?.code;
+		return typeof code === "string" ? code : fallback;
+	};
+	// Only the OPEN's own error can say "no queue": an ENOENT from the fstat or the read is a queue that
+	// went wrong after it was opened, and reads as unreadable, never as nothing dead-lettered.
+	let fd: number;
 	try {
 		fd = openSync(path, DLQ_OPEN_READ);
-		if (!fstatSync(fd).isFile()) return { path, unreadable: "not a regular file" };
-		raw = readFileSync(fd, "utf-8");
 	} catch (err) {
 		if ((err as { code?: unknown })?.code === "ENOENT") {
 			return {
@@ -131,11 +134,24 @@ export function readChainDeadLetters(
 				shortfallsReliable: true,
 			};
 		}
-		const code = (err as { code?: unknown })?.code;
-		return { path, unreadable: typeof code === "string" ? code : "read failed" };
-	} finally {
-		if (fd !== undefined) closeSync(fd);
+		return { path, unreadable: codeOf(err, "read failed") };
 	}
+	let raw: string;
+	let closeFailed: string | undefined;
+	try {
+		if (!fstatSync(fd).isFile()) return { path, unreadable: "not a regular file" };
+		raw = readFileSync(fd, "utf-8");
+	} catch (err) {
+		return { path, unreadable: codeOf(err, "read failed") };
+	} finally {
+		// A close that fails must not throw past the result: the reader's contract is a value.
+		try {
+			closeSync(fd);
+		} catch (err) {
+			closeFailed = codeOf(err, "close failed");
+		}
+	}
+	if (closeFailed !== undefined) return { path, unreadable: closeFailed };
 	const result: ChainDeadLetters = {
 		path,
 		missing: 0,
