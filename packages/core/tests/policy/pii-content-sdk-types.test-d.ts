@@ -404,6 +404,22 @@ export type ResponsesWebSearchResults = Assert<
 		{ [K in WebSearchResult["type"]]: true }
 	>
 >;
+type WebSearchActionNode = Field<ItemNode<"web_search_call">, "action">;
+type WebSearchAction = ItemOf<"web_search_call">["action"];
+export type ResponsesWebSearchActionTypes = Assert<
+	IsExact<Tags<WebSearchActionNode>, WebSearchAction["type"]>
+>;
+export type ResponsesWebSearchActions = Assert<
+	IsExact<
+		{
+			[K in WebSearchAction["type"]]: IsExact<
+				Fields<Branch<WebSearchActionNode, K>>,
+				AllKeys<Typed<WebSearchAction, K>>
+			>;
+		},
+		{ [K in WebSearchAction["type"]]: true }
+	>
+>;
 export type ResponsesShellOutput = Assert<
 	IsExact<
 		Fields<Of<Field<ItemNode<"shell_call_output">, "output">>>,

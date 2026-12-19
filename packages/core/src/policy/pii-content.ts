@@ -564,7 +564,11 @@ export const OPENAI_RESPONSES_ITEMS = byType(
 			type: C,
 			id: C,
 			status: C,
-			action: C,
+			action: byType({
+				search: obj({ type: C, queries: arr(T), query: T, sources: arr(obj({ type: C, url: C })) }),
+				open_page: obj({ type: C, url: C }),
+				find_in_page: obj({ type: C, pattern: T, url: C }),
+			}),
 			results: arr(
 				byType({
 					text_result: obj({ type: C, snippet: T, title: T, url: C }),

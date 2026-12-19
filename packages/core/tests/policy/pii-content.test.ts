@@ -813,6 +813,42 @@ describe("OpenAI responses", () => {
 					],
 				})),
 			],
+			[
+				"a web search call's search queries",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "search", queries: [v, "weather"] },
+				})),
+			],
+			[
+				"a web search call's second search query",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "search", queries: ["weather", v] },
+				})),
+			],
+			[
+				"a web search call's deprecated search query",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "search", query: v },
+				})),
+			],
+			[
+				"a find in page action's pattern",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "find_in_page", pattern: v, url: "https://example.org/" },
+				})),
+			],
 		],
 		[
 			[
@@ -1038,6 +1074,24 @@ describe("OpenAI responses", () => {
 							thumbnail_width: 1,
 						},
 					],
+				})),
+			],
+			[
+				"a web search call's search sources (their type and urls)",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "search", queries: ["weather"], sources: [{ type: v, url: v }] },
+				})),
+			],
+			[
+				"a find in page action's url",
+				item((v) => ({
+					type: "web_search_call",
+					id: "ws1",
+					status: "completed",
+					action: { type: "find_in_page", pattern: "weather", url: v },
 				})),
 			],
 			[
