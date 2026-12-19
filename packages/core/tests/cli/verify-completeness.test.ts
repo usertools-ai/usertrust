@@ -970,12 +970,20 @@ describe("readChainDeadLetters", () => {
 			"rmSync",
 			"rm(",
 			"truncate",
-			"openSync",
 			"copyFile",
 			"symlink",
 			"chmod",
 		]) {
 			expect(src.includes(call), call).toBe(false);
+		}
+		// The one open it makes is read-only: the queue is opened the way the writer opens it (no link followed, no
+		// blocking), with no flag that could create, truncate or write.
+		expect(src.match(/openSync\([^)]*\)/g)).toEqual(["openSync(path, DLQ_OPEN_READ)"]);
+		expect(src).toMatch(
+			/const DLQ_OPEN_READ =\s*fsConstants\.O_RDONLY \| \(fsConstants\.O_NOFOLLOW \?\? 0\) \| \(fsConstants\.O_NONBLOCK \?\? 0\);/,
+		);
+		for (const flag of ["O_WRONLY", "O_RDWR", "O_APPEND", "O_CREAT", "O_TRUNC", "O_EXCL"]) {
+			expect(src.includes(flag), flag).toBe(false);
 		}
 	});
 

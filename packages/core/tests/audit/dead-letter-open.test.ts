@@ -1,17 +1,25 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+	closeSync,
 	existsSync,
+	constants as fsConstants,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readFileSync,
+	readSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuditWriterLockHeldError, createAuditWriter } from "../../src/audit/chain.js";
+import { incompletenessErrors } from "../../src/audit/complete.js";
+import { readChainDeadLetters } from "../../src/audit/dead-letters.js";
 import { VAULT_DIR } from "../../src/shared/constants.js";
 
 /**
@@ -26,14 +34,24 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function lockedVault() {
+const CHILD = join(import.meta.dirname, "fixtures", "dlq-fifo-child.mts");
+const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+/** Well past a child's own time, well short of a hang. */
+const BOUND_MS = 30_000;
+
+/** The queue's reading, as `usertrust verify` words it for the vault. */
+function verifyWording(v: string) {
+	return incompletenessErrors(readChainDeadLetters(join(v, VAULT_DIR), () => undefined));
+}
+
+function lockedVault(holderPid = process.ppid) {
 	const v = mkdtempSync(join(tmpdir(), "trust-dlq-open-"));
 	dirs.push(v);
 	mkdirSync(join(v, VAULT_DIR, "audit"), { recursive: true });
 	mkdirSync(join(v, VAULT_DIR, "dlq"), { recursive: true });
 	writeFileSync(
 		join(v, VAULT_DIR, "audit", ".audit-writer.lock"),
-		JSON.stringify({ pid: process.ppid, startedAt: "2020-01-01T00:00:00Z" }),
+		JSON.stringify({ pid: holderPid, startedAt: "2020-01-01T00:00:00Z" }),
 	);
 	return {
 		v,
@@ -77,6 +95,11 @@ describe("the dead-letter queue is opened without following a symlink and withou
 			expect(await deadLetter(writer, "tx_symlink")).toBe(true);
 			writer.release();
 			expect(readFileSync(outside, "utf-8")).toBe("untouched\n");
+			// the reader must not follow the link either: a refused write is not "nothing was dead-lettered"
+			expect(readChainDeadLetters(join(v, VAULT_DIR), () => undefined)).toMatchObject({
+				unreadable: "ELOOP",
+			});
+			expect(verifyWording(v)[0]).toContain("INCOMPLETE?");
 		},
 	);
 
@@ -87,17 +110,64 @@ describe("the dead-letter queue is opened without following a symlink and withou
 		expect(await deadLetter(writer, "tx_dangling")).toBe(true);
 		writer.release();
 		expect(existsSync(target)).toBe(false);
+		// a dangling link is unreadable, not an absent queue (which would read as "nothing missing")
+		expect(verifyWording(v)[0]).toContain("INCOMPLETE?");
 	});
 
 	posix(
-		"a FIFO at the queue's path does not block the writer, and nothing is written into it",
+		"a FIFO at the queue's path takes no record, and nothing reaches a reader that holds it open",
 		async () => {
 			const { writer, queue } = lockedVault();
 			execFileSync("mkfifo", [queue]);
-			// A plain open of a FIFO with no reader blocks the whole process for good, so this ends the run
-			// (not just the test) if the open ever blocks again; the run's own timeout is the net.
+			// a reader that holds the pipe open without blocking: before the fix the writer put the record into it
+			const reader = openSync(queue, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
 			expect(await deadLetter(writer, "tx_fifo")).toBe(true);
 			writer.release();
+			let got = 0;
+			try {
+				got = readSync(reader, Buffer.alloc(4096), 0, 4096, null);
+			} catch (err) {
+				if ((err as { code?: string }).code !== "EAGAIN") throw err;
+			} finally {
+				closeSync(reader);
+			}
+			expect(got).toBe(0);
 		},
+	);
+
+	posix(
+		"a write-only FIFO with no reader does not block the writer (the case O_NONBLOCK exists for)",
+		() => {
+			// The read-write open is refused (mode 0200), so the writer takes its write-only open, and a plain
+			// write-only open of a FIFO with no reader blocks for good. A blocked open cannot be interrupted from
+			// inside the process, so the write runs in a child with a deadline: a regression fails, it never hangs.
+			const { v, writer, queue } = lockedVault(process.pid);
+			writer.release();
+			execFileSync("mkfifo", ["-m", "200", queue]);
+			const run = spawnSync(process.execPath, ["--import", TSX, CHILD, "write", v], {
+				encoding: "utf-8",
+				timeout: BOUND_MS,
+			});
+			expect(run.signal).toBeNull();
+			expect(run.stdout).toContain("done");
+		},
+		BOUND_MS + 10_000,
+	);
+
+	posix(
+		"the reader does not block on a FIFO at the queue's path, and reports it unreadable",
+		() => {
+			const { v, writer, queue } = lockedVault();
+			writer.release();
+			execFileSync("mkfifo", [queue]);
+			const run = spawnSync(
+				process.execPath,
+				["--import", TSX, CHILD, "read", v, join(v, VAULT_DIR)],
+				{ encoding: "utf-8", timeout: BOUND_MS },
+			);
+			expect(run.signal).toBeNull();
+			expect(run.stdout).toContain("unreadable:not a regular file");
+		},
+		BOUND_MS + 10_000,
 	);
 });

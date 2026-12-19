@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "./canonical.js";
 
@@ -96,11 +96,16 @@ export interface ChainDeadLettersUnreadable {
 	unreadable: string;
 }
 
+// The queue is opened for reading the way the writer opens it (`writeDeadLetter`): never through a link (a
+// refused write must not read as "nothing was dead-lettered"), and without blocking on a FIFO with no writer.
+const DLQ_OPEN_READ =
+	fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+
 /**
  * Read `<vaultDir>/dlq/dead-letters.jsonl` (`vaultDir` is the `.usertrust` directory, as
  * `verifyVault` takes it). `eventAt` returns the vault's chain event with a hash, if there is one.
  * No file: nothing was ever dead-lettered, and nothing is missing. A file that exists but cannot be
- * read is reported as such, never as empty.
+ * read is reported as such, never as empty: that includes a link or a non-regular file at the path.
  */
 export function readChainDeadLetters(
 	vaultDir: string,
@@ -108,8 +113,11 @@ export function readChainDeadLetters(
 ): ChainDeadLetters | ChainDeadLettersUnreadable {
 	const path = deadLetterPath(vaultDir);
 	let raw: string;
+	let fd: number | undefined;
 	try {
-		raw = readFileSync(path, "utf-8");
+		fd = openSync(path, DLQ_OPEN_READ);
+		if (!fstatSync(fd).isFile()) return { path, unreadable: "not a regular file" };
+		raw = readFileSync(fd, "utf-8");
 	} catch (err) {
 		if ((err as { code?: unknown })?.code === "ENOENT") {
 			return {
@@ -125,6 +133,8 @@ export function readChainDeadLetters(
 		}
 		const code = (err as { code?: unknown })?.code;
 		return { path, unreadable: typeof code === "string" ? code : "read failed" };
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
 	const result: ChainDeadLetters = {
 		path,
