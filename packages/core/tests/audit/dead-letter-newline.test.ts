@@ -20,11 +20,13 @@ const mode: {
 	cutDone: boolean;
 	failRead: boolean;
 	openFail: string | null;
+	openFailPlain: string | null;
 } = {
 	cut: null,
 	cutDone: false,
 	failRead: false,
 	openFail: null,
+	openFailPlain: null,
 };
 vi.mock("node:fs", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs")>();
@@ -46,10 +48,17 @@ vi.mock("node:fs", async (importOriginal) => {
 		if (mode.failRead) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
 		return (fs.readSync as (...b: unknown[]) => number)(...a);
 	}) as typeof fs.readSync;
-	// An "a+" open of the queue that fails with the given code (EPERM cannot be provoked without root).
+	// An "a+" open of the queue that fails with the given code (EPERM and ERR_ACCESS_DENIED, the code Node's
+	// permission model throws, cannot be provoked here), and optionally the plain "a" open as well.
 	const openSync = ((path: unknown, flags: unknown, ...rest: unknown[]) => {
-		if (mode.openFail && flags === "a+" && String(path).endsWith("dead-letters.jsonl")) {
+		const queueOpen = String(path).endsWith("dead-letters.jsonl");
+		if (mode.openFail && flags === "a+" && queueOpen) {
 			throw Object.assign(new Error(`${mode.openFail}: open failed`), { code: mode.openFail });
+		}
+		if (mode.openFailPlain && flags === "a" && queueOpen) {
+			throw Object.assign(new Error(`${mode.openFailPlain}: open failed`), {
+				code: mode.openFailPlain,
+			});
 		}
 		return (fs.openSync as (...a: unknown[]) => number)(path, flags, ...rest);
 	}) as typeof fs.openSync;
@@ -72,6 +81,7 @@ afterEach(() => {
 	mode.cutDone = false;
 	mode.failRead = false;
 	mode.openFail = null;
+	mode.openFailPlain = null;
 	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 	vi.restoreAllMocks();
 });
@@ -268,27 +278,39 @@ describe("a dead letter that does not end in a newline does not swallow the next
 			true,
 		);
 	});
-	it("an EPERM on the read-write open falls back the same way: the record is written, after a separating newline", async () => {
-		const { writer, queue } = lockedVault();
-		await deadLetter(writer, "tx_p1");
-		mode.openFail = "EPERM";
-		await deadLetter(writer, "tx_p2");
-		mode.openFail = null;
-		writer.release();
-		const text = readFileSync(queue, "utf-8");
-		expect(text).toContain("\n\n");
-		const rows = lines(text).filter((r) => r !== "");
-		expect(rows.map((r) => JSON.parse(r).payload.data.transferId)).toEqual(["tx_p1", "tx_p2"]);
-	});
+	// Whatever the read-write open fails with, the record is still written the way master's plain "a" open
+	// writes it (never worse than master's open): the tail is unreadable, so a newline goes first.
+	it.each([
+		["EPERM"],
+		["EIO"],
+		["ERR_ACCESS_DENIED"], // Node's permission model: write granted on the queue, read not
+		["E_SOME_CODE_NOBODY_LISTED"],
+	])(
+		"a %s on the read-write open falls back to the plain open: the record is written, after a separating newline",
+		async (code) => {
+			const { writer, queue } = lockedVault();
+			await deadLetter(writer, "tx_p1");
+			mode.openFail = code;
+			await deadLetter(writer, "tx_p2");
+			mode.openFail = null;
+			writer.release();
+			const text = readFileSync(queue, "utf-8");
+			expect(text).toContain("\n\n");
+			const rows = lines(text).filter((r) => r !== "");
+			expect(rows.map((r) => JSON.parse(r).payload.data.transferId)).toEqual(["tx_p1", "tx_p2"]);
+		},
+	);
 
-	it("any other error on the read-write open does not fall back: it is logged and nothing is written", async () => {
+	it("when the plain open fails too, the failure is logged, nothing throws and nothing is written, as on master", async () => {
 		const { writer, queue } = lockedVault();
 		await deadLetter(writer, "tx_e1");
 		const before = readFileSync(queue, "utf-8");
-		mode.openFail = "EIO";
+		mode.openFail = "ERR_ACCESS_DENIED";
+		mode.openFailPlain = "EIO";
 		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 		await deadLetter(writer, "tx_e2");
 		mode.openFail = null;
+		mode.openFailPlain = null;
 		writer.release();
 		expect(readFileSync(queue, "utf-8")).toBe(before);
 		expect(errors.mock.calls.some((c) => String(c[0]).includes("Dead-letter write failed"))).toBe(

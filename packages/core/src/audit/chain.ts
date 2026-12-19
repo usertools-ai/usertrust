@@ -1892,17 +1892,17 @@ function writeDeadLetter(
 				: JSON.stringify({ ...entry, checksum, checksumAlg: "sha256" });
 
 		const dlqPath = join(dlqDir, "dead-letters.jsonl");
-		// "a+": appends still go to the end, and the last byte can be read first. A queue the writer
-		// may append to but not read (mode 0200) refuses "a+" with EACCES/EPERM: open it as before with
-		// "a". That descriptor cannot be read, so deadLetterNeedsNewline answers "yes" for it (its
-		// unreadable-tail answer) and the record is still written, after a separating newline. Any
-		// other open error is as it always was: the catch below.
+		// "a+": appends still go to the end, and the last byte can be read first. When it fails for ANY
+		// reason (a queue the writer may append to but not read, mode 0200, refuses it with EACCES or
+		// EPERM; Node's permission model refuses it with ERR_ACCESS_DENIED), open the queue as before,
+		// with "a": the writer is then never worse off than the plain open was, whatever the code.
+		// That descriptor cannot be read, so deadLetterNeedsNewline answers "yes" for it (its
+		// unreadable-tail answer) and the record is still written, after a separating newline. If "a"
+		// fails too, that error goes to the catch below, exactly as it always did.
 		let fd: number;
 		try {
 			fd = openSync(dlqPath, "a+", 0o600);
-		} catch (err) {
-			const code = (err as NodeJS.ErrnoException).code;
-			if (code !== "EACCES" && code !== "EPERM") throw err;
+		} catch {
 			fd = openSync(dlqPath, "a", 0o600);
 		}
 		try {
