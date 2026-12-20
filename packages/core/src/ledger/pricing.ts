@@ -332,18 +332,20 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// Base was 5.5/22 before the 2026-08-08 audit — exactly half the published
 	// standard rate. Corrected upward; understatement is the dangerous direction.
 	"o4-mini": { inputPer1k: 11, outputPer1k: 44, cacheReadPer1k: 2.75 },
-	// Retrieved 2026-10-28 from OpenAI's published model page
-	// (developers.openai.com/api/docs/models/gpt-5.6-sol) and the Standard table at
-	// developers.openai.com/api/docs/pricing: $4 input, $20 output, $0.40 cached
-	// input per MTok, and — the reason the comment above demands it — an explicit
-	// cache-WRITE rate at 1.25x uncached input ($5.00/MTok, the table's "30m write"
-	// column). The page calls this promotional pricing, "available at least through
-	// November 21, 2026"; re-check the row then. (Until 2026-10-28 this row held the
-	// earlier $5 / $30 / $0.50 / $6.25 price, overstating every call by 25% on input
-	// and 50% on output.) Rates are the standard short-context tier; the >272k
-	// long-context uplift (2x in / 1.5x out) is a documented approximation this
-	// per-token model does not carry, and so is the 12-hour write tier (2.5x input).
-	"gpt-5.6-sol": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 4, cacheWritePer1k: 50 },
+	// Retrieved 2026-12-20 from OpenAI's published model page
+	// (developers.openai.com/api/docs/models/gpt-5.6-sol), which lists per 1M tokens
+	// input $5.00, cached input $0.50, cache writes $6.25 and output $30.00, and from
+	// the Standard table at developers.openai.com/api/docs/pricing (the same four
+	// figures); the explicit cache-WRITE rate is the reason the comment above demands
+	// one (1.25x uncached input, the 30-minute lifetime). Neither page carries
+	// promotional wording for this model now. From 2026-10-28 to 2026-12-20 this row
+	// held the promotional $4 / $20 / $0.40 / $5.00 price, whose page said "available
+	// at least through November 21, 2026"; with the promotion over, those figures
+	// metered a call 20% low on input and 33% low on output. Before 2026-10-28 the row
+	// held this same $5 / $30 / $0.50 / $6.25 price. Rates are the standard short-context tier;
+	// the >272k long-context uplift (2x in / 1.5x out) is a documented approximation
+	// this per-token model does not carry, and so is the 12-hour write tier (2.5x input).
+	"gpt-5.6-sol": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5, cacheWritePer1k: 62.5 },
 
 	// ── Moonshot AI ──
 	// Retrieved 2026-08-09 from Moonshot's published price list
@@ -568,7 +570,7 @@ Object.freeze(PRICING_TABLE);
  * Bump on every entry change; recorded on receipts so a metered cost can be
  * reproduced against the exact table that priced it.
  */
-export const PRICING_TABLE_VERSION = "2026-11-10";
+export const PRICING_TABLE_VERSION = "2026-12-20";
 
 /**
  * Reduce a model id to its base table key. Strips EXACTLY ONE trailing date

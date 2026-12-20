@@ -12,7 +12,7 @@ A budget of `100_000` UT equals $10.00. A budget of `1_000_000` UT equals $100.0
 ## Pricing Table
 
 The SDK includes a 58-model pricing table in `ledger/pricing.ts`, current as of
-`PRICING_TABLE_VERSION = "2026-11-10"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
+`PRICING_TABLE_VERSION = "2026-12-20"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
 Rates are in usertokens per 1,000 LLM tokens, across **four tiers**: input (fresh prompt tokens),
 output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation prompt tokens). A
 `—` means the provider publishes no rate for that tier — it is **not** free; see
@@ -142,7 +142,7 @@ cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 | `gpt-5.4` | 25 | 150 | 2.5 | — |
 | `o3` | 20 | 80 | 5 | — |
 | `o4-mini` | 11 | 44 | 2.75 | — |
-| `gpt-5.6-sol` (promotional price, "at least through November 21, 2026") | 40 | 200 | 4 | 50 |
+| `gpt-5.6-sol` | 50 | 300 | 5 | 62.5 |
 
 The cached-input discount varies **within** the OpenAI family — `gpt-5.4` reads at 0.1x, `o3`/
 `o4-mini` at 0.25x — so there is no single family-level multiplier. OpenAI publishes no separate
@@ -444,7 +444,7 @@ interface LongPromptTier {
 ### PRICING_TABLE_VERSION
 
 ```typescript
-const PRICING_TABLE_VERSION: string  // e.g. "2026-11-10"
+const PRICING_TABLE_VERSION: string  // e.g. "2026-12-20"
 ```
 
 Date-stamped version of the built-in `PRICING_TABLE`, bumped whenever any entry's rates change.
