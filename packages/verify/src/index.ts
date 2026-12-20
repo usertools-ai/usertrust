@@ -22,6 +22,7 @@ import {
 	type WitnessStatus,
 } from "./anchor-verify.js";
 import { canonicalize } from "./canonical.js";
+import { checkCharge, UNKNOWN_CHARGE_FORMULA } from "./charge-check.js";
 import { GENESIS_HASH } from "./constants.js";
 import {
 	eventStatus,
@@ -1010,6 +1011,18 @@ export function verifyTransaction(
 		.find((e) => e.kind === "anomaly_detected");
 	const detectionReason = detection !== undefined ? detection.data.message : undefined;
 
+	// The charge, re-added from the event's own counts and rates. Only the event the verdict rests on, and only a
+	// settled `llm_call` carrying everything its charge was computed from; any other reports "not checked".
+	const chargeCheck = checkCharge(targetEvent);
+	const chargeErrors =
+		chargeCheck.result === "mismatch"
+			? [
+					`charge does not match its counts and rates (recorded ${chargeCheck.actual}, formula ${chargeCheck.formula}, computed ${chargeCheck.expected})`,
+				]
+			: chargeCheck.result === "unknown-formula"
+				? [`${UNKNOWN_CHARGE_FORMULA}: this verifier does not know the receipt's charge formula`]
+				: [];
+
 	const receiptData: ReceiptData = {
 		event: targetEvent,
 		...(detectionReason !== undefined ? { detectionReason } : {}),
@@ -1020,13 +1033,14 @@ export function verifyTransaction(
 		verifiedAt: new Date(),
 		merkleLabel,
 		...(outsideCheckedChain ? { outsideCheckedChain: true as const } : {}),
+		chargeCheck,
 	};
 
-	const allErrors = [...vaultErrors, ...anchorErrors].map(scrubForError);
+	const allErrors = [...vaultErrors, ...anchorErrors, ...chargeErrors].map(scrubForError);
 
 	return {
 		found: true,
-		valid: chainVerified && merkleVerified && anchorsValid,
+		valid: chainVerified && merkleVerified && anchorsValid && chargeErrors.length === 0,
 		receipt: renderReceipt(receiptData),
 		status: eventStatus(targetEvent),
 		errors: allErrors,

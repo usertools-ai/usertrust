@@ -8,6 +8,7 @@
  * ZERO DEPENDENCIES — Node built-ins only.
  */
 
+import type { ChargeCheck } from "./charge-check.js";
 import type { TransferStatus } from "./verdict.js";
 
 // ── Types ──
@@ -76,6 +77,11 @@ export interface ReceiptData {
 	 * of printing a position, which would name a place in the chain the event does not hold.
 	 */
 	readonly outsideCheckedChain?: true | undefined;
+	/**
+	 * What re-adding the event's own counts and rates says about its `cost` (`checkCharge`). Absent for a caller that did
+	 * not run the check, which prints no Charge check row.
+	 */
+	readonly chargeCheck?: ChargeCheck | undefined;
 }
 
 // ── Formatting helpers ──
@@ -427,6 +433,38 @@ function meterRows(data: object): Array<[string, string]> {
 	return out;
 }
 
+/**
+ * The Charge check rows: whether the event's `cost` is what its own counts and rates add up to. Every string here is
+ * fixed text or a number the check computed: nothing the event under audit wrote is echoed. (A mismatch's formula is
+ * one of the two this verifier knows by name; any other value is `unknown-formula` and is not printed.)
+ */
+function chargeCheckRows(check: ChargeCheck | undefined): string[] {
+	if (check === undefined) return [];
+	switch (check.result) {
+		case "match":
+			return [dotted("  Charge check", "VERIFIED", WIDTH - 1)];
+		case "mismatch":
+			// The figure gets a row of its own: a long one beside its sentence ran past the row and was cut.
+			return [
+				dotted("  Charge check", "MISMATCH", WIDTH - 1),
+				// Under the older formula this is the fold's charge, which can be one usertoken above the exact sum.
+				`  The charge under ${check.formula} is:`,
+				`    ${check.expected} UT`,
+			];
+		case "unknown-formula":
+			return [
+				dotted("  Charge check", "UNKNOWN FORMULA", WIDTH - 1),
+				"  This verifier cannot recompute the charge.",
+			];
+		case "unchecked":
+			// Wrapped, not cut: the longest reasons are wider than a row.
+			return [
+				dotted("  Charge check", "NOT CHECKED", WIDTH - 1),
+				...wordWrap(check.reason, WIDTH - 4).map((text) => `  ${text}`),
+			];
+	}
+}
+
 // ── Receipt renderer ──
 
 export function renderReceipt(data: ReceiptData): string {
@@ -464,7 +502,12 @@ export function renderReceipt(data: ReceiptData): string {
 			: isReleased || isUnrecoverable
 				? event.data.reason
 				: undefined);
-	const allVerified = chainVerified && merkleVerified;
+	// A charge that does not follow from the event's own counts and rates, or that this verifier cannot recompute, is a
+	// failure of the receipt, whatever the chain and the Merkle row say about it. "Not checked" is not one: the event
+	// did not carry what the check needs, and that is said on its own row.
+	const chargeFailed =
+		data.chargeCheck?.result === "mismatch" || data.chargeCheck?.result === "unknown-formula";
+	const allVerified = chainVerified && merkleVerified && !chargeFailed;
 
 	const lines: string[] = [];
 
@@ -507,6 +550,7 @@ export function renderReceipt(data: ReceiptData): string {
 			lines.push(row(pad("  No token counts in this receipt: Spend")));
 			lines.push(row(pad("  cannot be rebuilt from counts.")));
 		}
+		for (const text of chargeCheckRows(data.chargeCheck)) lines.push(row(pad(text)));
 	}
 
 	lines.push(row(`${dotted("  Status", status, WIDTH - 1)} `));
@@ -617,6 +661,7 @@ export function renderReceipt(data: ReceiptData): string {
 		const reasons: string[] = [];
 		if (!chainVerified) reasons.push("chain");
 		if (!merkleVerified) reasons.push("merkle");
+		if (chargeFailed) reasons.push("charge");
 		lines.push(row(center(`FAILED (${reasons.join(", ")})`)));
 	}
 
