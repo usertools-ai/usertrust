@@ -50,12 +50,19 @@ vi.mock("node:fs", async (importOriginal) => {
 	}) as typeof fs.readSync;
 	// An "a+" open of the queue that fails with the given code (only EACCES, from a mode 0200 file, can be provoked for
 	// real here; the other codes are mocked), and optionally the plain "a" open as well.
+	// The queue is opened with numeric flags (O_NOFOLLOW and O_NONBLOCK cannot be spelled as a string): read-write is the "a+"
+	// open, write-only the plain "a" one.
+	const accessMode = (flags: unknown) => (typeof flags === "number" ? flags & 3 : null);
+	const isReadAppend = (flags: unknown) =>
+		flags === "a+" || accessMode(flags) === fs.constants.O_RDWR;
+	const isAppendOnly = (flags: unknown) =>
+		flags === "a" || accessMode(flags) === fs.constants.O_WRONLY;
 	const openSync = ((path: unknown, flags: unknown, ...rest: unknown[]) => {
 		const queueOpen = String(path).endsWith("dead-letters.jsonl");
-		if (mode.openFail && flags === "a+" && queueOpen) {
+		if (mode.openFail && isReadAppend(flags) && queueOpen) {
 			throw Object.assign(new Error(`${mode.openFail}: open failed`), { code: mode.openFail });
 		}
-		if (mode.openFailPlain && flags === "a" && queueOpen) {
+		if (mode.openFailPlain && isAppendOnly(flags) && queueOpen) {
 			throw Object.assign(new Error(`${mode.openFailPlain}: open failed`), {
 				code: mode.openFailPlain,
 			});

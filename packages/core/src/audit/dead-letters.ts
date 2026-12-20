@@ -27,7 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize } from "./canonical.js";
 
@@ -96,20 +96,31 @@ export interface ChainDeadLettersUnreadable {
 	unreadable: string;
 }
 
+// The queue is opened for reading the way the writer opens it (`writeDeadLetter`): never through a link (a
+// refused write must not read as "nothing was dead-lettered"), and without blocking on a FIFO with no writer.
+const DLQ_OPEN_READ =
+	fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+
 /**
  * Read `<vaultDir>/dlq/dead-letters.jsonl` (`vaultDir` is the `.usertrust` directory, as
  * `verifyVault` takes it). `eventAt` returns the vault's chain event with a hash, if there is one.
  * No file: nothing was ever dead-lettered, and nothing is missing. A file that exists but cannot be
- * read is reported as such, never as empty.
+ * read is reported as such, never as empty: that includes a link or a non-regular file at the path.
  */
 export function readChainDeadLetters(
 	vaultDir: string,
 	eventAt: (hash: string) => ChainEventView | undefined,
 ): ChainDeadLetters | ChainDeadLettersUnreadable {
 	const path = deadLetterPath(vaultDir);
-	let raw: string;
+	const codeOf = (err: unknown, fallback: string) => {
+		const code = (err as { code?: unknown })?.code;
+		return typeof code === "string" ? code : fallback;
+	};
+	// Only the OPEN's own error can say "no queue": an ENOENT from the fstat or the read is a queue that
+	// went wrong after it was opened, and reads as unreadable, never as nothing dead-lettered.
+	let fd: number;
 	try {
-		raw = readFileSync(path, "utf-8");
+		fd = openSync(path, DLQ_OPEN_READ);
 	} catch (err) {
 		if ((err as { code?: unknown })?.code === "ENOENT") {
 			return {
@@ -123,9 +134,24 @@ export function readChainDeadLetters(
 				shortfallsReliable: true,
 			};
 		}
-		const code = (err as { code?: unknown })?.code;
-		return { path, unreadable: typeof code === "string" ? code : "read failed" };
+		return { path, unreadable: codeOf(err, "read failed") };
 	}
+	let raw: string;
+	let closeFailed: string | undefined;
+	try {
+		if (!fstatSync(fd).isFile()) return { path, unreadable: "not a regular file" };
+		raw = readFileSync(fd, "utf-8");
+	} catch (err) {
+		return { path, unreadable: codeOf(err, "read failed") };
+	} finally {
+		// A close that fails must not throw past the result: the reader's contract is a value.
+		try {
+			closeSync(fd);
+		} catch (err) {
+			closeFailed = codeOf(err, "close failed");
+		}
+	}
+	if (closeFailed !== undefined) return { path, unreadable: closeFailed };
 	const result: ChainDeadLetters = {
 		path,
 		missing: 0,

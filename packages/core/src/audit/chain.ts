@@ -549,6 +549,16 @@ interface LockFileView {
 
 /** `O_NOFOLLOW` where the platform has it (not Windows, which has no such flag). */
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+/** `O_NONBLOCK` where the platform has it (not Windows). */
+const O_NONBLOCK = fsConstants.O_NONBLOCK ?? 0;
+/**
+ * How the dead-letter queue is opened (see `writeDeadLetter`): an append that may also read the last
+ * byte, then an append-only fallback; never through a symlink, never blocking on a FIFO.
+ */
+const DLQ_OPEN_READ_APPEND =
+	fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_CREAT | O_NOFOLLOW | O_NONBLOCK;
+const DLQ_OPEN_APPEND_ONLY =
+	fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | O_NOFOLLOW | O_NONBLOCK;
 
 /**
  * Read the lock file at `lockPath` — identity and content through the SAME fd, so they are one
@@ -1892,20 +1902,32 @@ function writeDeadLetter(
 				: JSON.stringify({ ...entry, checksum, checksumAlg: "sha256" });
 
 		const dlqPath = join(dlqDir, "dead-letters.jsonl");
-		// "a+": appends still go to the end, and the last byte can be read first. When it fails for ANY
-		// reason (a queue the writer may append to but not read, mode 0200, refuses it with EACCES or
-		// EPERM), open the queue as before,
-		// with "a": the writer is then never worse off than the plain open was, whatever the code.
-		// That descriptor cannot be read, so deadLetterNeedsNewline answers "yes" for it (its
-		// unreadable-tail answer) and the record is still written, after a separating newline. If "a"
-		// fails too, that error goes to the catch below, exactly as it always did.
+		// Read-write append first, so the last byte can be read before the record is written. When that
+		// fails for ANY reason (a queue the writer may append to but not read, mode 0200, refuses it with
+		// EACCES or EPERM), open the queue write-only: the writer is then never worse off than the plain
+		// open was, whatever the code. That descriptor cannot be read, so deadLetterNeedsNewline answers
+		// "yes" for it (its unreadable-tail answer) and the record is still written, after a separating
+		// newline. If that fails too, the error goes to the catch below, exactly as it always did.
+		//
+		// Both opens carry O_NOFOLLOW, as the log's own append does: a symlink planted at the queue's path
+		// is refused (ELOOP), never written through into a file outside the vault. Both carry O_NONBLOCK
+		// too: a FIFO at that path with no reader would block a plain open for good, inside appendEvent's
+		// failure handling; with it the open returns (or fails ENXIO) at once. Neither flag changes how a
+		// regular file is opened or written.
 		let fd: number;
 		try {
-			fd = openSync(dlqPath, "a+", 0o600);
+			fd = openSync(dlqPath, DLQ_OPEN_READ_APPEND, PRIVATE_FILE_MODE);
 		} catch {
-			fd = openSync(dlqPath, "a", 0o600);
+			fd = openSync(dlqPath, DLQ_OPEN_APPEND_ONLY, PRIVATE_FILE_MODE);
 		}
 		try {
+			// Only a regular file is a queue: a FIFO that opened (read-write needs no reader), a device or a
+			// socket would take the record into a pipe nobody reads, and `usertrust verify` would count the
+			// event as lost without any trace of it. Refused here, it falls to the catch below, which prints
+			// the entry, so the event is still recorded where an operator looks.
+			if (!fstatSync(fd).isFile()) {
+				throw new Error("the dead-letter queue path is not a regular file");
+			}
 			// Every byte, as for the log (#194): this line is now the only record of an event the
 			// chain lacks, and `usertrust verify` counts the vault's missing events from it. The
 			// separating newline, when the queue does not end in one, is part of the SAME write as the
