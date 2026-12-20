@@ -22,7 +22,11 @@ export default defineConfig({
 		passWithNoTests: false,
 		// Before each test file: none of the claude-code-plugin's variables (UT_CC_CONFIG and every
 		// setting) survives from the host, so no test reads or writes a live plugin state dir.
-		setupFiles: ["packages/claude-code-plugin/tests/helpers/isolate-env.ts"],
+		setupFiles: [
+			"packages/claude-code-plugin/tests/helpers/isolate-env.ts",
+			// A temporary HOME for every test file: no test writes into the real ~/.usertrust.
+			"packages/core/tests/helpers/isolate-home.ts",
+		],
 		coverage: {
 			provider: "v8",
 			include: ["packages/*/src/**/*.ts"],
