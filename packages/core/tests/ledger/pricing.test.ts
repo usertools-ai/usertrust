@@ -413,7 +413,9 @@ describe("PRICING_TABLE_VERSION", () => {
 		// the six other retired slugs on xAI's May 15, 2026 retirement notice repriced to grok-4.3's; the xAI tier starts at 200,000 tokens (threshold 199_999).
 		// 2026-11-10: claude-fable-5-2 and claude-mythos-5-2 added at their published $8 / $40 /
 		// $0.20 hit / $10 and $16 writes; until then both ids were priced at the fallback rate.
-		expect(PRICING_TABLE_VERSION).toBe("2026-11-10");
+		// 2026-12-20: gpt-5.6-sol back to its published $5 / $30 / $0.50 / $6.25 write, the promotional
+		// $4 / $20 price having ended.
+		expect(PRICING_TABLE_VERSION).toBe("2026-12-20");
 	});
 });
 
@@ -719,9 +721,10 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"o4-mini": { inputPer1k: 11, outputPer1k: 44, cacheReadPer1k: 2.75 },
 	// gpt-5.6+ DOES publish a cache-write rate (1.25x uncached input), so this
 	// entry carries one where every older OpenAI row above omits it.
-	// $4 in / $20 out / $0.40 cached input / $5.00 cache write per MTok (promotional
-	// pricing, "at least through November 21, 2026"; retrieved 2026-10-28).
-	"gpt-5.6-sol": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 4, cacheWritePer1k: 50 },
+	// $5 in / $30 out / $0.50 cached input / $6.25 cache write per MTok (OpenAI's model
+	// page and Standard pricing table, retrieved 2026-12-20; the earlier promotional
+	// $4 / $20 price has ended).
+	"gpt-5.6-sol": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5, cacheWritePer1k: 62.5 },
 
 	// Moonshot AI — $3 cache-miss input / $0.30 cache hit / $15 out per MTok.
 	// No cache-CREATION rate is published (the price list has two input columns,
