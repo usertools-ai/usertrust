@@ -64,6 +64,8 @@ claude plugin marketplace update usertrust
 claude plugin update usertrust@usertrust
 ```
 
+On Claude Code before v2.1.281, add `--scope project` or `--scope local` if you installed the plugin at that scope; without it the update looks only at user scope.
+
 Run them one at a time and restart Claude Code afterwards: the new version loads in the next session.
 Refreshing the marketplace first is a precaution: an older Claude Code may not refresh it inside `plugin update`.
 When nothing newer has been released, the update reports that the plugin is already at the latest version.
