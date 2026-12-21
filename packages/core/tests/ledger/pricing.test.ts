@@ -741,13 +741,14 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gemini-2.5-pro": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
-	// No published cache pricing for these models — both cache fields omitted.
 	// Mistral Large 4's input and output, no cache rate: the page lists `mistral-large` as an alias, not a model id,
 	// so cached tokens meter at the input rate (the dear side).
 	"mistral-large": { inputPer1k: 7, outputPer1k: 21 },
 	// Mistral Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved 2026-12-21):
 	// $0.7 in / $0.07 cached input / $2.1 out per MTok; no cache-write price published.
 	"mistral-large-latest": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
+
+	// No published cache pricing for these models — both cache fields omitted.
 	"deepseek-chat": { inputPer1k: 2.8, outputPer1k: 4.2 },
 	"deepseek-reasoner": { inputPer1k: 2.8, outputPer1k: 4.2 },
 	// Retired xAI slugs billed at grok-4.3 pricing (xAI retirement notice, May 15, 2026).
