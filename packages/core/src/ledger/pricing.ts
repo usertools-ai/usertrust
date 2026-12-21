@@ -376,7 +376,7 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// The published alias `mistral-large-latest` now resolves to Mistral Large 4.
 	// Retrieved 2026-12-21 from Mistral's own model page
 	// (docs.mistral.ai/models/mistral-large-4-0), which lists input $0.7, cached input
-	// $0.07 and output $2.1 per MTok (= 7 / 0.7 / 21 per 1k usertokens) and names
+	// $0.07 and output $2.1 per MTok (= 7 / 0.7 / 21 usertokens per 1,000 LLM tokens: input / cached input / output) and names
 	// `mistral-large-latest` among the model's API names. Until 2026-12-21 this row held
 	// Large 3's $0.50 / $1.50, which metered a call 28.6% low on input and output.
 	// No cache-WRITE price is published (cacheWritePer1k omitted: writes price at input).
