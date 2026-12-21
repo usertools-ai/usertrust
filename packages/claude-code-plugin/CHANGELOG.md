@@ -7,6 +7,10 @@ npm, and its version is its own: the `usertrust` packages and their
 
 ## [Unreleased]
 
+### Fixed
+
+- **The README now says how to update the plugin.** Under its new "Updating" heading: `claude plugin marketplace update usertrust`, then `claude plugin update usertrust@usertrust`, then restart Claude Code. It also says that `claude plugin update usertools@usertrust` (or the `usertrust-claude-code` name) does not work after the rename, and points an install still on an old name to the rename note. Before, the README gave only the install and the rename steps, so a user had to guess the update command.
+
 ## [3.2.1] - 2026-11-19
 
 ### Changed

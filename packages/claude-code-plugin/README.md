@@ -53,6 +53,28 @@ file. Your configuration file, state directory (`~/.claude/usertrust-cc`, or `UT
 server settings are unchanged by the rename: none of them is keyed by the plugin's name, so pending
 holds and cursors stay where they are.
 
+Already on `usertrust`? See [Updating](#updating) below.
+
+## Updating
+
+If `claude plugin list` shows `usertrust`, update it by that name. From a shell:
+
+```
+claude plugin marketplace update usertrust
+claude plugin update usertrust@usertrust
+```
+
+On Claude Code before v2.1.281, add `--scope project` or `--scope local` if you installed the plugin at that scope; without it the update looks only at user scope.
+
+Run them one at a time and restart Claude Code afterwards: the new version loads in the next session.
+Refreshing the marketplace first is a precaution: an older Claude Code may not refresh it inside `plugin update`.
+When nothing newer has been released, the update reports that the plugin is already at the latest version.
+
+After the rename, updating by an old name (`claude plugin update usertools@usertrust`, or
+`usertrust-claude-code@usertrust`) does not work. If `claude plugin list` still shows one of those,
+follow the rename note under [Install](#install) instead. Your configuration file and state directory stay
+where they are across an update.
+
 ## Quickstart (against usertrust-server)
 
 1. Generate a tenant key (high-entropy secret — this is an API-key model, not a password):
