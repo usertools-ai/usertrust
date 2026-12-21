@@ -369,15 +369,25 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
 	// ── Mistral ──
-	// `mistral-large-latest` resolves to Mistral Large 3, listed at $0.50 in /
-	// $1.50 out per MTok on Mistral's own /pricing/api. (The $2/$6 figure still
-	// quoted in the marketing FAQ is the retired Large 2 rate — do not use it.)
-	// No caching discount published.
-	"mistral-large": { inputPer1k: 5, outputPer1k: 15 },
-	// The published alias that resolves to Mistral Large 3. Exact, not a prefix: an
-	// alias the row above documents pricing must not fall to the fail-dearest
-	// dearest-known fallback now that prefix matching is gone.
-	"mistral-large-latest": { inputPer1k: 5, outputPer1k: 15 },
+	// Mistral's model page for Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved
+	// 2026-12-21) lists `mistral-large` as an alias of Large 4, so `mistral-large` is priced
+	// at that published rate: $0.7 in / $0.07 cached input / $2.1 out per MTok (= 7 / 0.7 / 21
+	// usertokens per 1,000 LLM tokens: input / cached input / output). No cache-WRITE price is
+	// published (cacheWritePer1k omitted: writes price at input). Until 2026-12-21 this row held
+	// Mistral Large 3's $0.50 / $1.50 (5 / 15), which metered a call 28.6% low on input and
+	// output. (The $2/$6 figure still quoted in the marketing FAQ is the retired Large 2 rate
+	// — do not use it.)
+	"mistral-large": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
+	// The published alias `mistral-large-latest` now resolves to Mistral Large 4.
+	// Retrieved 2026-12-21 from Mistral's own model page
+	// (docs.mistral.ai/models/mistral-large-4-0), which lists input $0.7, cached input
+	// $0.07 and output $2.1 per MTok (= 7 / 0.7 / 21 usertokens per 1,000 LLM tokens: input / cached input / output) and names
+	// `mistral-large-latest` among the model's `modelIds` (its API names). Until 2026-12-21 this row held
+	// Large 3's $0.50 / $1.50, which metered a call 28.6% low on input and output.
+	// No cache-WRITE price is published (cacheWritePer1k omitted: writes price at input).
+	// Exact, not a prefix: an alias this table documents pricing for must not fall to the
+	// fail-dearest fallback now that prefix matching is gone.
+	"mistral-large-latest": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 
 	// ── DeepSeek ──
 	// No cache pricing resolvable for these alias keys (see task report).
@@ -570,7 +580,7 @@ Object.freeze(PRICING_TABLE);
  * Bump on every entry change; recorded on receipts so a metered cost can be
  * reproduced against the exact table that priced it.
  */
-export const PRICING_TABLE_VERSION = "2026-12-20";
+export const PRICING_TABLE_VERSION = "2026-12-21";
 
 /**
  * Reduce a model id to its base table key. Strips EXACTLY ONE trailing date

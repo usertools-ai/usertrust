@@ -12,7 +12,7 @@ A budget of `100_000` UT equals $10.00. A budget of `1_000_000` UT equals $100.0
 ## Pricing Table
 
 The SDK includes a 58-model pricing table in `ledger/pricing.ts`, current as of
-`PRICING_TABLE_VERSION = "2026-12-20"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
+`PRICING_TABLE_VERSION = "2026-12-21"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
 Rates are in usertokens per 1,000 LLM tokens, across **four tiers**: input (fresh prompt tokens),
 output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation prompt tokens). A
 `—` means the provider publishes no rate for that tier — it is **not** free; see
@@ -210,13 +210,16 @@ metered. `grok-3-mini` and bare `grok-4` are not on that notice and have no row.
 
 ### Other Providers
 
-No cache-tier pricing is currently published for these models; both cache columns fall back to
-the input rate.
+No cache-tier pricing is currently published for these models, except the Mistral Large 4 rows:
+`mistral-large-latest` and `mistral-large` (which Mistral's page lists as an alias of Large 4) carry its
+cached-input (cache-read) rate of 0.7 usertokens per 1,000 LLM tokens, which is metered when a call reports
+cached tokens (no cache-write price is published for it). Where no cache rate is published, both cache columns
+fall back to the input rate.
 
 | Model | Provider | Input | Output |
 |-------|----------|------:|-------:|
-| `mistral-large` | Mistral | 5 | 15 |
-| `mistral-large-latest` (alias) | Mistral | 5 | 15 |
+| `mistral-large` (alias) | Mistral | 7 | 21 |
+| `mistral-large-latest` (alias) | Mistral | 7 | 21 |
 | `deepseek-chat` | DeepSeek | 2.8 | 4.2 |
 | `deepseek-reasoner` | DeepSeek | 2.8 | 4.2 |
 | `llama-4-maverick` | Meta (Bedrock) | 2.4 | 9.7 |
@@ -444,7 +447,7 @@ interface LongPromptTier {
 ### PRICING_TABLE_VERSION
 
 ```typescript
-const PRICING_TABLE_VERSION: string  // e.g. "2026-12-20"
+const PRICING_TABLE_VERSION: string  // e.g. "2026-12-21"
 ```
 
 Date-stamped version of the built-in `PRICING_TABLE`, bumped whenever any entry's rates change.

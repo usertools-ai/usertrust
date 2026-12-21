@@ -200,7 +200,7 @@ describe("effectiveCacheWriteRate", () => {
 	});
 
 	it("falls back to inputPer1k when cacheWritePer1k is absent", () => {
-		const rates = getModelRates("mistral-large");
+		const rates = getModelRates("deepseek-chat");
 		expect(rates.cacheWritePer1k).toBeUndefined();
 		expect(effectiveCacheWriteRate(rates)).toBe(rates.inputPer1k);
 	});
@@ -230,12 +230,12 @@ describe("headless authorize() hold sizing (spec D3)", () => {
 
 	it("regression pin: a model with no cache rates holds exactly as before", async () => {
 		const governor = await createGovernor({ budget: 1_000_000, vaultBase: tmpVault, dryRun: true });
-		const rates = getModelRates("mistral-large");
+		const rates = getModelRates("deepseek-chat");
 		expect(rates.cacheReadPer1k).toBeUndefined();
 		expect(rates.cacheWritePer1k).toBeUndefined();
 
 		const auth = await governor.authorize({
-			model: "mistral-large",
+			model: "deepseek-chat",
 			estimatedInputTokens: 1000,
 			maxOutputTokens: 500,
 		});
@@ -299,12 +299,12 @@ describe("govern trust() hold sizing (spec D3)", () => {
 		});
 
 		await governed.messages.create({
-			model: "mistral-large",
+			model: "deepseek-chat",
 			max_tokens: 64,
 			messages: [{ role: "user", content: "hello" }],
 		});
 
-		const rates = getModelRates("mistral-large");
+		const rates = getModelRates("deepseek-chat");
 		const promptParts = [{ role: "user", content: "hello" }];
 		const estInput = estimateInputTokens(promptParts);
 		const expectedHold = costFromRates(rates, estInput, 64);

@@ -207,7 +207,7 @@ describe("usertrust pricing", () => {
 	});
 
 	it("resolves an absent cache tier to the input rate (D1), not zero, in --json output", async () => {
-		// mistral-large is two-tier in PRICING_TABLE: no published cache rates.
+		// deepseek-chat is two-tier in PRICING_TABLE: it carries no cache rates.
 		const vaultPath = join(tempDir, ".usertrust");
 		mkdirSync(vaultPath, { recursive: true });
 		writeFileSync(
@@ -215,7 +215,7 @@ describe("usertrust pricing", () => {
 			JSON.stringify({
 				budget: 50_000,
 				pricing: "recommended",
-				providers: [{ name: "mistral", models: ["mistral-large"] }],
+				providers: [{ name: "deepseek", models: ["deepseek-chat"] }],
 			}),
 			"utf-8",
 		);
@@ -232,9 +232,9 @@ describe("usertrust pricing", () => {
 			}
 		});
 		const parsed = JSON.parse(jsonCall?.[0] as string);
-		const mistral = parsed.rates["mistral-large"];
-		expect(mistral.cacheReadPerM).toBe(mistral.inputPerM);
-		expect(mistral.cacheWritePerM).toBe(mistral.inputPerM);
-		expect(mistral.cacheReadPerM).toBeGreaterThan(0);
+		const deepseek = parsed.rates["deepseek-chat"];
+		expect(deepseek.cacheReadPerM).toBe(deepseek.inputPerM);
+		expect(deepseek.cacheWritePerM).toBe(deepseek.inputPerM);
+		expect(deepseek.cacheReadPerM).toBeGreaterThan(0);
 	});
 });
