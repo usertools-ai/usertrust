@@ -415,9 +415,9 @@ describe("PRICING_TABLE_VERSION", () => {
 		// $0.20 hit / $10 and $16 writes; until then both ids were priced at the fallback rate.
 		// 2026-12-20: gpt-5.6-sol back to its published $5 / $30 / $0.50 / $6.25 write, the promotional
 		// $4 / $20 price having ended.
-		// 2026-12-21: mistral-large-latest, an API name of Mistral Large 4, at its published $0.7 / $2.1 and
-		// $0.07 cached input (7 / 21 / 0.7), and mistral-large, which the page lists as an alias, at 7 / 21 with no
-		// cache rate, where both held Large 3's $0.50 / $1.50.
+		// 2026-12-21: mistral-large-latest, an API name of Mistral Large 4, and mistral-large, which the page lists
+		// as an alias of it, both at its published $0.7 / $2.1 and $0.07 cached input (7 / 21 / 0.7), where both held
+		// Large 3's $0.50 / $1.50.
 		expect(PRICING_TABLE_VERSION).toBe("2026-12-21");
 	});
 });
@@ -741,9 +741,10 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gemini-2.5-pro": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
-	// Mistral Large 4's input and output, no cache rate: the page lists `mistral-large` as an alias, not a model id,
-	// so cached tokens meter at the input rate (the dear side).
-	"mistral-large": { inputPer1k: 7, outputPer1k: 21 },
+	// Mistral Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved 2026-12-21): the page lists
+	// `mistral-large` as an alias of Large 4, so it takes the published $0.7 in / $0.07 cached input / $2.1 out
+	// per MTok; no cache-write price published.
+	"mistral-large": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 	// Mistral Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved 2026-12-21):
 	// $0.7 in / $0.07 cached input / $2.1 out per MTok; no cache-write price published.
 	"mistral-large-latest": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
@@ -1028,12 +1029,16 @@ describe("PRICING_TABLE rates audit (D1)", () => {
 		//                   audit briefly wrote is the retired Mistral Large 2 rate,
 		//                   still quoted in a stale FAQ line on the marketing pricing
 		//                   page. On 2026-12-21 the row moved to Mistral Large 4's
-		//                   7 / 21 (Mistral's page lists `mistral-large` as an alias of
-		//                   Large 4), with no cache-read rate.
+		//                   7 / 21 / 0.7 (Mistral's page lists `mistral-large` as an alias
+		//                   of Large 4).
 		//
 		// Both table values were correct when the audit's bad values were caught; nova-pro still is.
 		expect(PRICING_TABLE["nova-pro"]).toStrictEqual({ inputPer1k: 8, outputPer1k: 32 });
-		expect(PRICING_TABLE["mistral-large"]).toStrictEqual({ inputPer1k: 7, outputPer1k: 21 });
+		expect(PRICING_TABLE["mistral-large"]).toStrictEqual({
+			inputPer1k: 7,
+			outputPer1k: 21,
+			cacheReadPer1k: 0.7,
+		});
 	});
 
 	it("keeps FALLBACK_RATE cache-READ absent so unknown models read at the input rate", () => {
@@ -1288,9 +1293,9 @@ describe("warnCacheRateMigration (D8 migration warning)", () => {
 	});
 
 	it("does not warn when the table entry itself has no cache fields", () => {
-		// mistral-large is two-tier in PRICING_TABLE — nothing to migrate away from.
-		expect(PRICING_TABLE["mistral-large"]?.cacheReadPer1k).toBeUndefined();
-		warnCacheRateMigration({ "mistral-large": { inputPer1k: 6, outputPer1k: 16 } });
+		// deepseek-chat is two-tier in PRICING_TABLE — nothing to migrate away from.
+		expect(PRICING_TABLE["deepseek-chat"]?.cacheReadPer1k).toBeUndefined();
+		warnCacheRateMigration({ "deepseek-chat": { inputPer1k: 6, outputPer1k: 16 } });
 		expect(stderrSpy).not.toHaveBeenCalled();
 	});
 

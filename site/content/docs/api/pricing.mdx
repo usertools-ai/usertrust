@@ -210,12 +210,11 @@ metered. `grok-3-mini` and bare `grok-4` are not on that notice and have no row.
 
 ### Other Providers
 
-No cache-tier pricing is currently published for these models, except `mistral-large-latest`'s
-cached-input (cache-read) rate of 0.7 usertokens per 1,000 LLM tokens, which Mistral lists for Large 4 and which
-is metered when a call reports cached tokens (no cache-write price is published for it). Mistral's page
-lists `mistral-large` as an alias of Large 4 rather than as a model id, so `mistral-large` carries Large 4's
-input and output rates and no cache rate: its cached tokens meter at the input rate. Where no cache rate is
-published, both cache columns fall back to the input rate.
+No cache-tier pricing is currently published for these models, except the Mistral Large 4 rows:
+`mistral-large-latest` and `mistral-large` (which Mistral's page lists as an alias of Large 4) carry its
+cached-input (cache-read) rate of 0.7 usertokens per 1,000 LLM tokens, which is metered when a call reports
+cached tokens (no cache-write price is published for it). Where no cache rate is published, both cache columns
+fall back to the input rate.
 
 | Model | Provider | Input | Output |
 |-------|----------|------:|-------:|

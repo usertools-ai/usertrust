@@ -275,7 +275,7 @@ describe("trust() non-stream record surfaces (spec D5)", () => {
 
 	it("recompute pin holds for the D1 fallback tiers (absent cache rates price at inputPer1k)", async () => {
 		const audit = makeMockAudit();
-		// mistral-large carries no cache rates in the table; D1 resolves BOTH tiers to
+		// deepseek-chat carries no cache rates in the table; D1 resolves BOTH tiers to
 		// inputPer1k. The record must publish that resolution, not `undefined`.
 		const client = makeAnthropicMock({
 			input_tokens: 1000,
@@ -291,12 +291,12 @@ describe("trust() non-stream record surfaces (spec D5)", () => {
 		});
 
 		const { receipt } = await governed.messages.create({
-			model: "mistral-large",
+			model: "deepseek-chat",
 			max_tokens: 64,
 			messages: MESSAGES,
 		});
 
-		const rates = getModelRates("mistral-large");
+		const rates = getModelRates("deepseek-chat");
 		expect(rates.cacheReadPer1k).toBeUndefined();
 		expect(rates.cacheWritePer1k).toBeUndefined();
 		expect(receipt.pricing?.appliedRates?.cacheReadPer1k).toBe(rates.inputPer1k);
