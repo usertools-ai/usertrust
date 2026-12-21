@@ -369,15 +369,23 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
 	// ── Mistral ──
-	// `mistral-large` is Mistral Large 3, listed at $0.50 in / $1.50 out per MTok on
-	// Mistral's own /pricing/api. (The $2/$6 figure still quoted in the marketing
-	// FAQ is the retired Large 2 rate — do not use it.) No caching discount published.
-	"mistral-large": { inputPer1k: 5, outputPer1k: 15 },
+	// `mistral-large` is priced at Mistral Large 4's published $0.7 in / $2.1 out per MTok
+	// (= 7 / 21 usertokens per 1,000 LLM tokens). Mistral's model page for Large 4
+	// (docs.mistral.ai/models/mistral-large-4-0, retrieved 2026-12-21) lists
+	// `mistral-large` under its "aliases", not among its "modelIds" (those are
+	// `mistral-large-4`, `mistral-large-4-0` and `mistral-large-latest`), so what the bare
+	// name resolves to as an API model name is not proven by that page. An uncertain price
+	// fails dear: the row carries Large 4's input and output rates and NO cache-read
+	// rate, so cached tokens meter at the input rate (7), not at the page's 0.7. Until
+	// 2026-12-21 this row held Mistral Large 3's $0.50 / $1.50 (5 / 15), which metered a
+	// call 28.6% low on input and output if the name means Large 4. (The $2/$6 figure
+	// still quoted in the marketing FAQ is the retired Large 2 rate — do not use it.)
+	"mistral-large": { inputPer1k: 7, outputPer1k: 21 },
 	// The published alias `mistral-large-latest` now resolves to Mistral Large 4.
 	// Retrieved 2026-12-21 from Mistral's own model page
 	// (docs.mistral.ai/models/mistral-large-4-0), which lists input $0.7, cached input
 	// $0.07 and output $2.1 per MTok (= 7 / 0.7 / 21 usertokens per 1,000 LLM tokens: input / cached input / output) and names
-	// `mistral-large-latest` among the model's API names. Until 2026-12-21 this row held
+	// `mistral-large-latest` among the model's `modelIds` (its API names). Until 2026-12-21 this row held
 	// Large 3's $0.50 / $1.50, which metered a call 28.6% low on input and output.
 	// No cache-WRITE price is published (cacheWritePer1k omitted: writes price at input).
 	// Exact, not a prefix: an alias this table documents pricing for must not fall to the

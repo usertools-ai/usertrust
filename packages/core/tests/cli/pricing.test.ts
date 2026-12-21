@@ -207,7 +207,7 @@ describe("usertrust pricing", () => {
 	});
 
 	it("resolves an absent cache tier to the input rate (D1), not zero, in --json output", async () => {
-		// mistral-large is two-tier in PRICING_TABLE: no published cache rates.
+		// mistral-large is two-tier in PRICING_TABLE: it carries no cache rates (see its comment in pricing.ts).
 		const vaultPath = join(tempDir, ".usertrust");
 		mkdirSync(vaultPath, { recursive: true });
 		writeFileSync(

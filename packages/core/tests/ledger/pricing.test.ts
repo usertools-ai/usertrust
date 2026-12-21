@@ -415,8 +415,9 @@ describe("PRICING_TABLE_VERSION", () => {
 		// $0.20 hit / $10 and $16 writes; until then both ids were priced at the fallback rate.
 		// 2026-12-20: gpt-5.6-sol back to its published $5 / $30 / $0.50 / $6.25 write, the promotional
 		// $4 / $20 price having ended.
-		// 2026-12-21: mistral-large-latest, the alias of Mistral Large 4, at its published $0.7 / $2.1 and
-		// $0.07 cached input (7 / 21 / 0.7), where it held Large 3's $0.50 / $1.50.
+		// 2026-12-21: mistral-large-latest, an API name of Mistral Large 4, at its published $0.7 / $2.1 and
+		// $0.07 cached input (7 / 21 / 0.7), and mistral-large, which the page lists as an alias, at 7 / 21 with no
+		// cache rate, where both held Large 3's $0.50 / $1.50.
 		expect(PRICING_TABLE_VERSION).toBe("2026-12-21");
 	});
 });
@@ -741,7 +742,9 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
 	// No published cache pricing for these models — both cache fields omitted.
-	"mistral-large": { inputPer1k: 5, outputPer1k: 15 },
+	// Mistral Large 4's input and output, no cache rate: the page lists `mistral-large` as an alias, not a model id,
+	// so cached tokens meter at the input rate (the dear side).
+	"mistral-large": { inputPer1k: 7, outputPer1k: 21 },
 	// Mistral Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved 2026-12-21):
 	// $0.7 in / $0.07 cached input / $2.1 out per MTok; no cache-write price published.
 	"mistral-large-latest": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
@@ -1019,16 +1022,17 @@ describe("PRICING_TABLE rates audit (D1)", () => {
 		//
 		//   nova-pro      — Amazon Bedrock on-demand is $0.80 in / $3.20 out per MTok
 		//                   (= 8 / 32), NOT $4.00 out. The audit briefly wrote 40.
-		//   mistral-large — Mistral Large 3, which Mistral's own /pricing/api lists at
-		//                   $0.50 in / $1.50 out (= 5 / 15). The $2/$6 figure the audit
-		//                   briefly wrote is the retired Mistral Large 2 rate, still
-		//                   quoted in a stale FAQ line on the marketing pricing page.
-		//                   (The `mistral-large-latest` alias moved to Mistral Large 4,
-		//                   at 7 / 21, on 2026-12-21; it is pinned in the table above.)
+		//   mistral-large — then Mistral Large 3, which Mistral's own /pricing/api listed
+		//                   at $0.50 in / $1.50 out (= 5 / 15). The $2/$6 figure the
+		//                   audit briefly wrote is the retired Mistral Large 2 rate,
+		//                   still quoted in a stale FAQ line on the marketing pricing
+		//                   page. On 2026-12-21 the row moved to Mistral Large 4's
+		//                   7 / 21 (Mistral's page lists `mistral-large` as an alias of
+		//                   Large 4), with no cache-read rate.
 		//
-		// In both cases the pre-existing table value was already correct.
+		// Both table values were correct when the audit's bad values were caught; nova-pro still is.
 		expect(PRICING_TABLE["nova-pro"]).toStrictEqual({ inputPer1k: 8, outputPer1k: 32 });
-		expect(PRICING_TABLE["mistral-large"]).toStrictEqual({ inputPer1k: 5, outputPer1k: 15 });
+		expect(PRICING_TABLE["mistral-large"]).toStrictEqual({ inputPer1k: 7, outputPer1k: 21 });
 	});
 
 	it("keeps FALLBACK_RATE cache-READ absent so unknown models read at the input rate", () => {

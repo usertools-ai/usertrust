@@ -275,7 +275,7 @@ describe("trust() non-stream record surfaces (spec D5)", () => {
 
 	it("recompute pin holds for the D1 fallback tiers (absent cache rates price at inputPer1k)", async () => {
 		const audit = makeMockAudit();
-		// mistral-large publishes no cache rates; D1 resolves BOTH tiers to
+		// mistral-large carries no cache rates in the table; D1 resolves BOTH tiers to
 		// inputPer1k. The record must publish that resolution, not `undefined`.
 		const client = makeAnthropicMock({
 			input_tokens: 1000,
