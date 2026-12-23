@@ -346,6 +346,62 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// the >272k long-context uplift (2x in / 1.5x out) is a documented approximation
 	// this per-token model does not carry, and so is the 12-hour write tier (2.5x input).
 	"gpt-5.6-sol": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5, cacheWritePer1k: 62.5 },
+	// OpenAI, read 2026-10-28 from the Standard table of OpenAI's pricing page
+	// (developers.openai.com/api/docs/pricing, its `.md` form). Rates are usertokens per 1,000 LLM
+	// tokens (published $ per 1M tokens x 10); the cached-input rate is the
+	// table's cached-input column. gpt-5.1 and gpt-5.2 are the Standard rates, not the Batch rates (half).
+	"gpt-4.1": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 },
+	"gpt-4.1-mini": { inputPer1k: 4, outputPer1k: 16, cacheReadPer1k: 1 },
+	"gpt-5.1": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
+	"gpt-5.2": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
+	// OpenAI model page (developers.openai.com/api/docs/models/gpt-5.5), read 2026-08-22: $5 in / $0.50 cached / $30 out per 1M
+	// tokens. The page also publishes a long-context (>272K input) surcharge, which this per-token table does not carry.
+	"gpt-5.5": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 },
+	// The other three gpt-5.6 models (gpt-5.6-sol is above): OpenAI's pricing page, Standard tier, short
+	// context (developers.openai.com/api/docs/pricing, read 2026-08-21). The cache-write rate is the table's
+	// 30-minute cache-write column, read 2026-11-01 (1.25x the uncached input rate). Not modeled: the long-context
+	// (>272K input) rates and the 12-hour cache write.
+	"gpt-5.6-terra": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2, cacheWritePer1k: 25 },
+	"gpt-5.6-luna": { inputPer1k: 2, outputPer1k: 12, cacheReadPer1k: 0.2, cacheWritePer1k: 2.5 },
+	"gpt-5.6-cyber": {
+		inputPer1k: 125,
+		outputPer1k: 750,
+		cacheReadPer1k: 12.5,
+		cacheWritePer1k: 156.25,
+	},
+	// More OpenAI ids. Each rate was read on 2026-11-04 from OpenAI's own pages: the pricing page's Standard
+	// tables, short-context columns (developers.openai.com/api/docs/pricing), or the model's own page
+	// (developers.openai.com/api/docs/models/<id>); the comment on each row says which. A `-` in the cached-input
+	// column means none is published: the field is omitted, and cached tokens price at the input rate. Not
+	// modeled: the long-context (>272K input) columns, Batch / Flex / Fast tiers, audio and image tokens, and the
+	// 12-hour cache write.
+	"chat-latest": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 }, // model page
+	"gpt-5.3-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 }, // model page
+	"gpt-5.4-mini": { inputPer1k: 7.5, outputPer1k: 45, cacheReadPer1k: 0.75 }, // pricing page
+	"gpt-5.4-nano": { inputPer1k: 2, outputPer1k: 12.5, cacheReadPer1k: 0.2 }, // pricing page
+	"gpt-6-astra": { inputPer1k: 100, outputPer1k: 500, cacheReadPer1k: 10, cacheWritePer1k: 125 }, // pricing page
+	"gpt-6-luna": { inputPer1k: 1, outputPer1k: 5, cacheReadPer1k: 0.1, cacheWritePer1k: 1.25 }, // pricing page
+	"gpt-6-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 2, cacheWritePer1k: 25 }, // pricing page
+	"gpt-6.1-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 }, // pricing page
+	"gpt-6.1-terra": { inputPer1k: 10, outputPer1k: 50, cacheReadPer1k: 0.5, cacheWritePer1k: 12.5 }, // pricing page
+	// gpt-6.2-astra: the pricing page's Standard table, short-context columns, read 2026-11-25; the model page
+	// (developers.openai.com/api/docs/models/gpt-6.2-astra) agrees: input $8, cached input $0.4, cache writes $10,
+	// output $40. Requests over 272K input tokens cost double on input and cache and 1.5x on output; this table has
+	// no per-request tier, so they price at these rates.
+	"gpt-6.2-astra": { inputPer1k: 80, outputPer1k: 400, cacheReadPer1k: 4, cacheWritePer1k: 100 },
+	// gpt-6.3-astra: the pricing page's Standard table, short-context columns, read 2026-12-15: per 1M tokens, input $8,
+	// output $40, cached input $0.40, 30-minute cache write $10; the model page agrees. Not modeled: the long-context columns,
+	// the 12-hour write, Batch / Fast.
+	"gpt-6.3-astra": { inputPer1k: 80, outputPer1k: 400, cacheReadPer1k: 4, cacheWritePer1k: 100 },
+	// gpt-6.2-sol: the pricing page's Standard table, short-context columns, read 2026-11-30: per 1M tokens, input $2,
+	// output $10, cached input $0.10, 30-minute cache write $2.50. Not modeled: the long-context columns, the 12-hour write, Batch / Flex / Fast.
+	"gpt-6.2-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
+	// The cyber rows of the specialized-models Standard table on OpenAI's pricing page, short-context arm, read 2026-11-30
+	// (no model page was read, so the pricing page is the only source). gpt-6-cyber: $20 in / $100 out / $2 cached /
+	// $25 30-minute write. gpt-5.5-cyber-preview: $12.50 / $75 / $1.25, no write rate published (writes price at input).
+	// Not modeled: gpt-6-cyber's long-context row, the 12-hour write.
+	"gpt-6-cyber": { inputPer1k: 200, outputPer1k: 1000, cacheReadPer1k: 20, cacheWritePer1k: 250 },
+	"gpt-5.5-cyber-preview": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 },
 
 	// ── Moonshot AI ──
 	// Retrieved 2026-08-09 from Moonshot's published price list
@@ -367,6 +423,16 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// 2026-10-28 the key was `gemini-3.1-pro`, an id no request carries, so a real call
 	// matched no row and was metered at FALLBACK_RATE.
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
+	// Google's Gemini Developer API pricing page, raw `.md` form (ai.google.dev/gemini-api/docs/pricing.md.txt), read
+	// 2026-11-15, Standard tab, paid tier, dollars per 1M tokens. Where the page gives a text rate and an audio rate,
+	// the text rate is used (an audio token prices at the text rate). Not modeled: cache storage per hour,
+	// Batch / Flex / Priority, grounding fees. gemini-3.1-pro-preview-customtools shares gemini-3.1-pro-preview's price
+	// table on the page, so it takes that row's rates (the prompts <= 200k arm only; the > 200k arm is not modeled).
+	// The page as read on 2026-12-19 gives the same input, output and cached-input rates for all four.
+	"gemini-2.5-flash-lite": { inputPer1k: 1, outputPer1k: 4, cacheReadPer1k: 0.1 },
+	"gemini-3.5-flash-lite": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
+	"gemini-3.1-flash-lite": { inputPer1k: 2.5, outputPer1k: 15, cacheReadPer1k: 0.25 },
+	"gemini-3.1-pro-preview-customtools": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
 	// ── Mistral ──
 	// Mistral's model page for Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved
@@ -388,6 +454,12 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// Exact, not a prefix: an alias this table documents pricing for must not fall to the
 	// fail-dearest fallback now that prefix matching is gone.
 	"mistral-large-latest": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
+	// Mistral Large 4's other two API names, `mistral-large-4` and `mistral-large-4-0`: Mistral's own model page
+	// (docs.mistral.ai/models/mistral-large-4-0, read 2026-11-30) gives `mistral-large-4`, `mistral-large-4-0`
+	// and `mistral-large-latest` as API names at one price: input $0.7, cached input $0.07, output $2.1 per 1M tokens, the same as
+	// `mistral-large-latest` above. No cache-write price is published (cacheWritePer1k omitted: writes price at input).
+	"mistral-large-4": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
+	"mistral-large-4-0": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 
 	// ── DeepSeek ──
 	// No cache pricing resolvable for these alias keys (see task report).
@@ -580,7 +652,7 @@ Object.freeze(PRICING_TABLE);
  * Bump on every entry change; recorded on receipts so a metered cost can be
  * reproduced against the exact table that priced it.
  */
-export const PRICING_TABLE_VERSION = "2026-12-21";
+export const PRICING_TABLE_VERSION = "2026-12-23";
 
 /**
  * Reduce a model id to its base table key. Strips EXACTLY ONE trailing date
@@ -642,7 +714,7 @@ export const FALLBACK_RATE: ModelRates = Object.freeze({
 /** Maps provider names to their model key prefixes in PRICING_TABLE. */
 const PROVIDER_MODEL_MAP: Record<string, string[]> = {
 	anthropic: ["claude-"],
-	openai: ["gpt-", "o3", "o4-"],
+	openai: ["gpt-", "o3", "o4-", "chat-latest"],
 	google: ["gemini-"],
 	mistral: ["mistral-"],
 	deepseek: ["deepseek-"],
