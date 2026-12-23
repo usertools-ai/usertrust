@@ -384,8 +384,6 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"gpt-6-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 2, cacheWritePer1k: 25 }, // pricing page
 	"gpt-6.1-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 }, // pricing page
 	"gpt-6.1-terra": { inputPer1k: 10, outputPer1k: 50, cacheReadPer1k: 0.5, cacheWritePer1k: 12.5 }, // pricing page
-	"o3-pro": { inputPer1k: 200, outputPer1k: 800 }, // pricing page
-	"gpt-5.5-cyber": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 }, // pricing page
 	// gpt-6.2-astra: the pricing page's Standard table, short-context columns, read 2026-11-25; the model page
 	// (developers.openai.com/api/docs/models/gpt-6.2-astra) agrees: input $8, cached input $0.4, cache writes $10,
 	// output $40. Requests over 272K input tokens cost double on input and cache and 1.5x on output; this table has
@@ -430,15 +428,11 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// the text rate is used (an audio token prices at the text rate). Not modeled: cache storage per hour,
 	// Batch / Flex / Priority, grounding fees. gemini-3.1-pro-preview-customtools shares gemini-3.1-pro-preview's price
 	// table on the page, so it takes that row's rates (the prompts <= 200k arm only; the > 200k arm is not modeled).
+	// The page as read on 2026-12-19 gives the same input, output and cached-input rates for all four.
 	"gemini-2.5-flash-lite": { inputPer1k: 1, outputPer1k: 4, cacheReadPer1k: 0.1 },
 	"gemini-3.5-flash-lite": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
 	"gemini-3.1-flash-lite": { inputPer1k: 2.5, outputPer1k: 15, cacheReadPer1k: 0.25 },
 	"gemini-3.1-pro-preview-customtools": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
-	// gemini-4-argon: the same page, read 2026-11-30, Standard tab. The page gives two sets of rates per 1M tokens:
-	// through November 30, 2026 (input $2, output including thinking tokens $10, context caching $0.10) and from
-	// December 1, 2026 (input $4, output $20, caching $0.20); caching is implicit only. The row holds the December 1
-	// rates. Not modeled: Batch / Flex / Priority, grounding fees, cache storage.
-	"gemini-4-argon": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2 },
 
 	// ── Mistral ──
 	// Mistral's model page for Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved
@@ -466,11 +460,6 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// `mistral-large-latest` above. No cache-write price is published (cacheWritePer1k omitted: writes price at input).
 	"mistral-large-4": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 	"mistral-large-4-0": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
-	// Read 2026-10-28 from each model's page on docs.mistral.ai (its `.md` form: the API-name and pricing lines).
-	// No cached-input rate is published for any of these three.
-	"mistral-small-latest": { inputPer1k: 1.5, outputPer1k: 6 },
-	"codestral-latest": { inputPer1k: 3, outputPer1k: 9 },
-	"ministral-8b-latest": { inputPer1k: 1.5, outputPer1k: 1.5 },
 
 	// ── DeepSeek ──
 	// No cache pricing resolvable for these alias keys (see task report).
@@ -727,7 +716,7 @@ const PROVIDER_MODEL_MAP: Record<string, string[]> = {
 	anthropic: ["claude-"],
 	openai: ["gpt-", "o3", "o4-", "chat-latest"],
 	google: ["gemini-"],
-	mistral: ["mistral-", "codestral-", "ministral-"],
+	mistral: ["mistral-"],
 	deepseek: ["deepseek-"],
 	xai: ["grok-"],
 	meta: ["llama-"],
@@ -795,7 +784,7 @@ export function getModelRates(model: string, customRates?: Record<string, ModelR
  * a guess). Stricter than {@link getModelRates} on purpose: that lookup reduces a
  * dated snapshot (`-YYYYMMDD`) to its base row for METERING, whereas this CHECK fails
  * closed for enforcement. A variant would otherwise be billed at its base's row —
- * `gpt-5.4-pro` at `gpt-5.4`, a `-fast` tier at standard speed, a dated snapshot at whatever
+ * `o3-pro` at `o3`, a `-fast` tier at standard speed, a dated snapshot at whatever
  * its base costs today — which can UNDER-charge. Such a variant is unpriced here
  * until the table or the operator names it.
  */

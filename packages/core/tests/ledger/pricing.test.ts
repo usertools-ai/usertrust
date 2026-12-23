@@ -26,8 +26,8 @@ function makeCloudConfig(): TrustConfig {
 }
 
 describe("PRICING_TABLE", () => {
-	it("contains 92 models", () => {
-		expect(Object.keys(PRICING_TABLE)).toHaveLength(92);
+	it("contains 86 models", () => {
+		expect(Object.keys(PRICING_TABLE)).toHaveLength(86);
 	});
 
 	it("all rates are positive", () => {
@@ -98,7 +98,7 @@ describe("getModelRates", () => {
 		// dearest-known fallback instead of a base row.
 		expect(getModelRates("gpt-4o-mini-2025")).toBe(FALLBACK_RATE);
 		expect(getModelRates("gpt-4o-2025-01")).toBe(FALLBACK_RATE);
-		expect(getModelRates("o3-pro-2025")).toBe(FALLBACK_RATE);
+		expect(getModelRates("o3-pro")).toBe(FALLBACK_RATE);
 		expect(getModelRates("gemini-2.5-pro-preview-06-05")).toBe(FALLBACK_RATE);
 	});
 
@@ -418,7 +418,7 @@ describe("PRICING_TABLE_VERSION", () => {
 		// 2026-12-21: mistral-large-latest, an API name of Mistral Large 4, and mistral-large, which the page lists
 		// as an alias of it, both at its published $0.7 / $2.1 and $0.07 cached input (7 / 21 / 0.7), where both held
 		// Large 3's $0.50 / $1.50.
-		// 2026-12-23: 34 more rows (24 OpenAI, 5 Google Gemini, 5 Mistral) at the rates each provider publishes on its own pricing or model page;
+		// 2026-12-23: 28 more rows (22 OpenAI, 4 Google Gemini, 2 Mistral) at the rates each provider publishes on its own pricing or model page;
 		// until then each was priced at the fallback rate.
 		expect(PRICING_TABLE_VERSION).toBe("2026-12-23");
 	});
@@ -920,8 +920,6 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gpt-6-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 2, cacheWritePer1k: 25 },
 	"gpt-6.1-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
 	"gpt-6.1-terra": { inputPer1k: 10, outputPer1k: 50, cacheReadPer1k: 0.5, cacheWritePer1k: 12.5 },
-	"o3-pro": { inputPer1k: 200, outputPer1k: 800 },
-	"gpt-5.5-cyber": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 },
 	"gpt-6.2-astra": { inputPer1k: 80, outputPer1k: 400, cacheReadPer1k: 4, cacheWritePer1k: 100 },
 	"gpt-6.3-astra": { inputPer1k: 80, outputPer1k: 400, cacheReadPer1k: 4, cacheWritePer1k: 100 },
 	"gpt-6.2-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
@@ -931,12 +929,8 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gemini-3.5-flash-lite": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
 	"gemini-3.1-flash-lite": { inputPer1k: 2.5, outputPer1k: 15, cacheReadPer1k: 0.25 },
 	"gemini-3.1-pro-preview-customtools": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
-	"gemini-4-argon": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2 },
 	"mistral-large-4": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 	"mistral-large-4-0": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
-	"mistral-small-latest": { inputPer1k: 1.5, outputPer1k: 6 },
-	"codestral-latest": { inputPer1k: 3, outputPer1k: 9 },
-	"ministral-8b-latest": { inputPer1k: 1.5, outputPer1k: 1.5 },
 };
 
 describe("PRICING_TABLE rates audit (D1)", () => {

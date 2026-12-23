@@ -11,7 +11,7 @@ A budget of `100_000` UT equals $10.00. A budget of `1_000_000` UT equals $100.0
 
 ## Pricing Table
 
-The SDK includes a 92-model pricing table in `ledger/pricing.ts`, current as of
+The SDK includes a 86-model pricing table in `ledger/pricing.ts`, current as of
 `PRICING_TABLE_VERSION = "2026-12-23"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
 Rates are in usertokens per 1,000 LLM tokens, across **four tiers**: input (fresh prompt tokens),
 output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation prompt tokens). A
@@ -160,8 +160,6 @@ cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 | `gpt-6-sol` | 20 | 100 | 2 | 25 |
 | `gpt-6.1-sol` | 20 | 100 | 1 | 25 |
 | `gpt-6.1-terra` | 10 | 50 | 0.5 | 12.5 |
-| `o3-pro` | 200 | 800 | — | — |
-| `gpt-5.5-cyber` | 125 | 750 | 12.5 | — |
 | `gpt-6.2-astra` | 80 | 400 | 4 | 100 |
 | `gpt-6.3-astra` | 80 | 400 | 4 | 100 |
 | `gpt-6.2-sol` | 20 | 100 | 1 | 25 |
@@ -197,7 +195,6 @@ client — that is the client SHAPE, and it does not change which rates apply.
 | `gemini-3.5-flash-lite` | 3 | 25 | 0.3 | — |
 | `gemini-3.1-flash-lite` | 2.5 | 15 | 0.25 | — |
 | `gemini-3.1-pro-preview-customtools` | 20 | 120 | 2 | — |
-| `gemini-4-argon` | 40 | 200 | 2 | — |
 
 Context-cache reads are 0.1x base input for the `gemini-2.5-*` and `gemini-3.1-pro-preview` rows; each later row carries the cached-input rate its page publishes. Cache *creation* bills as ordinary input plus an hourly
 storage charge this per-token model doesn't carry, so `cacheWritePer1k` is omitted rather than
@@ -251,9 +248,6 @@ fall back to the input rate.
 | `mistral-large-latest` (alias) | Mistral | 7 | 21 |
 | `mistral-large-4` | Mistral | 7 | 21 |
 | `mistral-large-4-0` | Mistral | 7 | 21 |
-| `mistral-small-latest` | Mistral | 1.5 | 6 |
-| `codestral-latest` | Mistral | 3 | 9 |
-| `ministral-8b-latest` | Mistral | 1.5 | 1.5 |
 | `deepseek-chat` | DeepSeek | 2.8 | 4.2 |
 | `deepseek-reasoner` | DeepSeek | 2.8 | 4.2 |
 | `llama-4-maverick` | Meta (Bedrock) | 2.4 | 9.7 |

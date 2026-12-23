@@ -793,19 +793,12 @@ describe("#166 P2-2: a request with tools carries the provider's tool system pro
 	});
 });
 
-// o3-pro is no longer the example: it has its own exact row since 2026-12-23, so the gate prices it;
-// its dated snapshot has none and stays unpriced here.
 // gpt-4o-2024-05-13 is no longer the example: it has its OWN exact row now (priced above
 // its alias), so the gate rightly prices it. -08-06 has none, meters at gpt-4o's row
 // in the governor, and stays unpriced here because isModelPriced is exact by design.
 describe("#166 P1-1: a model priced only by PREFIX is unpriced at the gate", () => {
-	it("a dated o3-pro snapshot, a dated gpt-4o snapshot, a -pro tier and a -fast variant are denied model_unpriced", () => {
-		for (const model of [
-			"o3-pro-2025-06-10",
-			"gpt-4o-2024-08-06",
-			"gpt-5.4-pro",
-			"claude-opus-4-6-fast",
-		]) {
+	it("o3-pro, a dated gpt-4o snapshot, a -pro tier and a -fast variant are denied model_unpriced", () => {
+		for (const model of ["o3-pro", "gpt-4o-2024-08-06", "gpt-5.4-pro", "claude-opus-4-6-fast"]) {
 			const r = model.startsWith("claude")
 				? gate(ANTHROPIC, "/v1/messages", { model, max_tokens: 5, messages: [] })
 				: gate(OPENAI, "/v1/chat/completions", { model, max_tokens: 5, messages: [] });
@@ -816,15 +809,11 @@ describe("#166 P1-1: a model priced only by PREFIX is unpriced at the gate", () 
 		expect(chat().decision).toBe("allow");
 		const config = {
 			...DEFAULT_GATE_CONFIG,
-			customRates: { "o3-pro-2025-06-10": { inputPer1k: 200, outputPer1k: 800 } },
+			customRates: { "o3-pro": { inputPer1k: 200, outputPer1k: 800 } },
 		};
 		expect(
-			gate(
-				OPENAI,
-				"/v1/chat/completions",
-				{ model: "o3-pro-2025-06-10", max_tokens: 5, messages: [] },
-				config,
-			).decision,
+			gate(OPENAI, "/v1/chat/completions", { model: "o3-pro", max_tokens: 5, messages: [] }, config)
+				.decision,
 		).toBe("allow");
 	});
 });
