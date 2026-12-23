@@ -352,8 +352,6 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// table's cached-input column. gpt-5, gpt-5.1 and gpt-5.2 are the Standard rates, not the Batch rates (half).
 	"gpt-4.1": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 },
 	"gpt-4.1-mini": { inputPer1k: 4, outputPer1k: 16, cacheReadPer1k: 1 },
-	"gpt-4.1-nano": { inputPer1k: 1, outputPer1k: 4, cacheReadPer1k: 0.25 },
-	"o3-mini": { inputPer1k: 11, outputPer1k: 44, cacheReadPer1k: 5.5 },
 	"gpt-5": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
 	"gpt-5-mini": { inputPer1k: 2.5, outputPer1k: 20, cacheReadPer1k: 0.25 },
 	"gpt-5-nano": { inputPer1k: 0.5, outputPer1k: 4, cacheReadPer1k: 0.05 },
@@ -381,19 +379,7 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// modeled: the long-context (>272K input) columns, Batch / Flex / Fast tiers, audio and image tokens, and the
 	// 12-hour cache write.
 	"chat-latest": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 }, // model page
-	"chatgpt-4o-latest": { inputPer1k: 50, outputPer1k: 150 }, // model page
-	"codex-mini-latest": { inputPer1k: 15, outputPer1k: 60, cacheReadPer1k: 3.75 }, // model page
-	"computer-use-preview": { inputPer1k: 30, outputPer1k: 120 }, // model page
-	"gpt-3.5-turbo": { inputPer1k: 5, outputPer1k: 15 }, // model page
-	"gpt-4-turbo": { inputPer1k: 100, outputPer1k: 300 }, // model page
-	"gpt-4-turbo-preview": { inputPer1k: 100, outputPer1k: 300 }, // model page
-	"gpt-4o-audio-preview": { inputPer1k: 25, outputPer1k: 100 }, // model page
-	"gpt-4o-mini-audio-preview": { inputPer1k: 1.5, outputPer1k: 6 }, // model page
-	"gpt-4o-mini-search-preview": { inputPer1k: 1.5, outputPer1k: 6 }, // model page
-	"gpt-4o-search-preview": { inputPer1k: 25, outputPer1k: 100 }, // model page
 	"gpt-5-pro": { inputPer1k: 150, outputPer1k: 1200 }, // pricing page
-	"gpt-5.1-codex-mini": { inputPer1k: 2.5, outputPer1k: 20, cacheReadPer1k: 0.25 }, // model page
-	"gpt-5.3-chat-latest": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 }, // model page
 	"gpt-5.3-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 }, // model page
 	"gpt-5.4-mini": { inputPer1k: 7.5, outputPer1k: 45, cacheReadPer1k: 0.75 }, // pricing page
 	"gpt-5.4-nano": { inputPer1k: 2, outputPer1k: 12.5, cacheReadPer1k: 0.2 }, // pricing page
@@ -402,20 +388,8 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"gpt-6-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 2, cacheWritePer1k: 25 }, // pricing page
 	"gpt-6.1-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 }, // pricing page
 	"gpt-6.1-terra": { inputPer1k: 10, outputPer1k: 50, cacheReadPer1k: 0.5, cacheWritePer1k: 12.5 }, // pricing page
-	o1: { inputPer1k: 150, outputPer1k: 600, cacheReadPer1k: 75 }, // model page
-	"o1-mini": { inputPer1k: 11, outputPer1k: 44, cacheReadPer1k: 5.5 }, // model page
-	"o1-preview": { inputPer1k: 150, outputPer1k: 600, cacheReadPer1k: 75 }, // model page
-	"o3-deep-research": { inputPer1k: 100, outputPer1k: 400, cacheReadPer1k: 25 }, // model page
 	"o3-pro": { inputPer1k: 200, outputPer1k: 800 }, // pricing page
-	"o4-mini-deep-research": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 }, // model page
 	"gpt-5.5-cyber": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 }, // pricing page
-	"gpt-5-chat-latest": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 }, // model page
-	"gpt-5-codex": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 }, // model page
-	"gpt-5.1-chat-latest": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 }, // model page
-	"gpt-5.1-codex": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 }, // model page
-	"gpt-5.1-codex-max": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 }, // model page
-	"gpt-5.2-chat-latest": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 }, // model page
-	"gpt-5.2-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 }, // model page
 	// gpt-6.2-astra: the pricing page's Standard table, short-context columns, read 2026-11-25; the model page
 	// (developers.openai.com/api/docs/models/gpt-6.2-astra) agrees: input $8, cached input $0.4, cache writes $10,
 	// output $40. Requests over 272K input tokens cost double on input and cache and 1.5x on output; this table has
@@ -434,12 +408,6 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// Not modeled: gpt-6-cyber's long-context row, the 12-hour write.
 	"gpt-6-cyber": { inputPer1k: 200, outputPer1k: 1000, cacheReadPer1k: 20, cacheWritePer1k: 250 },
 	"gpt-5.5-cyber-preview": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 },
-	// OpenAI's published audio-TOKEN prices, read 2026-11-30 from the pricing page and the model pages. gpt-4o-mini-transcribe:
-	// audio input $1.25, output $5 per 1M tokens (the page also gives a per-minute estimate of $0.003; this table meters
-	// tokens). gpt-4o-mini-tts: text input $0.60, audio output $12 per 1M tokens; one number each, no further modality
-	// split. No cached price is published for either. Both models are marked deprecated on their pages.
-	"gpt-4o-mini-transcribe": { inputPer1k: 12.5, outputPer1k: 50 },
-	"gpt-4o-mini-tts": { inputPer1k: 6, outputPer1k: 120 },
 
 	// ── Moonshot AI ──
 	// Retrieved 2026-08-09 from Moonshot's published price list
@@ -761,7 +729,7 @@ export const FALLBACK_RATE: ModelRates = Object.freeze({
 /** Maps provider names to their model key prefixes in PRICING_TABLE. */
 const PROVIDER_MODEL_MAP: Record<string, string[]> = {
 	anthropic: ["claude-"],
-	openai: ["gpt-", "o1", "o3", "o4-", "chat-latest", "chatgpt-", "codex-", "computer-use-"],
+	openai: ["gpt-", "o3", "o4-", "chat-latest"],
 	google: ["gemini-"],
 	mistral: ["mistral-", "codestral-", "ministral-"],
 	deepseek: ["deepseek-"],

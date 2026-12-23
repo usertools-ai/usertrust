@@ -11,7 +11,7 @@ A budget of `100_000` UT equals $10.00. A budget of `1_000_000` UT equals $100.0
 
 ## Pricing Table
 
-The SDK includes a 124-model pricing table in `ledger/pricing.ts`, current as of
+The SDK includes a 96-model pricing table in `ledger/pricing.ts`, current as of
 `PRICING_TABLE_VERSION = "2026-12-23"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
 Rates are in usertokens per 1,000 LLM tokens, across **four tiers**: input (fresh prompt tokens),
 output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation prompt tokens). A
@@ -145,8 +145,6 @@ cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 | `gpt-5.6-sol` | 50 | 300 | 5 | 62.5 |
 | `gpt-4.1` | 20 | 80 | 5 | — |
 | `gpt-4.1-mini` | 4 | 16 | 1 | — |
-| `gpt-4.1-nano` | 1 | 4 | 0.25 | — |
-| `o3-mini` | 11 | 44 | 5.5 | — |
 | `gpt-5` | 12.5 | 100 | 1.25 | — |
 | `gpt-5-mini` | 2.5 | 20 | 0.25 | — |
 | `gpt-5-nano` | 0.5 | 4 | 0.05 | — |
@@ -157,19 +155,7 @@ cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 | `gpt-5.6-luna` | 2 | 12 | 0.2 | 2.5 |
 | `gpt-5.6-cyber` | 125 | 750 | 12.5 | 156.25 |
 | `chat-latest` | 50 | 300 | 5 | — |
-| `chatgpt-4o-latest` | 50 | 150 | — | — |
-| `codex-mini-latest` | 15 | 60 | 3.75 | — |
-| `computer-use-preview` | 30 | 120 | — | — |
-| `gpt-3.5-turbo` | 5 | 15 | — | — |
-| `gpt-4-turbo` | 100 | 300 | — | — |
-| `gpt-4-turbo-preview` | 100 | 300 | — | — |
-| `gpt-4o-audio-preview` | 25 | 100 | — | — |
-| `gpt-4o-mini-audio-preview` | 1.5 | 6 | — | — |
-| `gpt-4o-mini-search-preview` | 1.5 | 6 | — | — |
-| `gpt-4o-search-preview` | 25 | 100 | — | — |
 | `gpt-5-pro` | 150 | 1200 | — | — |
-| `gpt-5.1-codex-mini` | 2.5 | 20 | 0.25 | — |
-| `gpt-5.3-chat-latest` | 17.5 | 140 | 1.75 | — |
 | `gpt-5.3-codex` | 17.5 | 140 | 1.75 | — |
 | `gpt-5.4-mini` | 7.5 | 45 | 0.75 | — |
 | `gpt-5.4-nano` | 2 | 12.5 | 0.2 | — |
@@ -178,27 +164,13 @@ cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 | `gpt-6-sol` | 20 | 100 | 2 | 25 |
 | `gpt-6.1-sol` | 20 | 100 | 1 | 25 |
 | `gpt-6.1-terra` | 10 | 50 | 0.5 | 12.5 |
-| `o1` | 150 | 600 | 75 | — |
-| `o1-mini` | 11 | 44 | 5.5 | — |
-| `o1-preview` | 150 | 600 | 75 | — |
-| `o3-deep-research` | 100 | 400 | 25 | — |
 | `o3-pro` | 200 | 800 | — | — |
-| `o4-mini-deep-research` | 20 | 80 | 5 | — |
 | `gpt-5.5-cyber` | 125 | 750 | 12.5 | — |
-| `gpt-5-chat-latest` | 12.5 | 100 | 1.25 | — |
-| `gpt-5-codex` | 12.5 | 100 | 1.25 | — |
-| `gpt-5.1-chat-latest` | 12.5 | 100 | 1.25 | — |
-| `gpt-5.1-codex` | 12.5 | 100 | 1.25 | — |
-| `gpt-5.1-codex-max` | 12.5 | 100 | 1.25 | — |
-| `gpt-5.2-chat-latest` | 17.5 | 140 | 1.75 | — |
-| `gpt-5.2-codex` | 17.5 | 140 | 1.75 | — |
 | `gpt-6.2-astra` | 80 | 400 | 4 | 100 |
 | `gpt-6.3-astra` | 80 | 400 | 4 | 100 |
 | `gpt-6.2-sol` | 20 | 100 | 1 | 25 |
 | `gpt-6-cyber` | 200 | 1000 | 20 | 250 |
 | `gpt-5.5-cyber-preview` | 125 | 750 | 12.5 | — |
-| `gpt-4o-mini-transcribe` | 12.5 | 50 | — | — |
-| `gpt-4o-mini-tts` | 6 | 120 | — | — |
 
 The cached-input discount varies **within** the OpenAI family — `gpt-5.4` reads at 0.1x, `o3`/
 `o4-mini` at 0.25x — so there is no single family-level multiplier. OpenAI publishes no separate

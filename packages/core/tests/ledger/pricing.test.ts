@@ -26,8 +26,8 @@ function makeCloudConfig(): TrustConfig {
 }
 
 describe("PRICING_TABLE", () => {
-	it("contains 124 models", () => {
-		expect(Object.keys(PRICING_TABLE)).toHaveLength(124);
+	it("contains 96 models", () => {
+		expect(Object.keys(PRICING_TABLE)).toHaveLength(96);
 	});
 
 	it("all rates are positive", () => {
@@ -418,7 +418,7 @@ describe("PRICING_TABLE_VERSION", () => {
 		// 2026-12-21: mistral-large-latest, an API name of Mistral Large 4, and mistral-large, which the page lists
 		// as an alias of it, both at its published $0.7 / $2.1 and $0.07 cached input (7 / 21 / 0.7), where both held
 		// Large 3's $0.50 / $1.50.
-		// 2026-12-23: 66 more rows (56 OpenAI, 5 Google Gemini, 5 Mistral) at the rates each provider publishes on its own pricing or model page;
+		// 2026-12-23: 38 more rows (28 OpenAI, 5 Google Gemini, 5 Mistral) at the rates each provider publishes on its own pricing or model page;
 		// until then each was priced at the fallback rate.
 		expect(PRICING_TABLE_VERSION).toBe("2026-12-23");
 	});
@@ -900,8 +900,6 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	// 2026-12-23: the rows added for models that were priced at the fallback rate. Each is pinned here as its own literal.
 	"gpt-4.1": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 },
 	"gpt-4.1-mini": { inputPer1k: 4, outputPer1k: 16, cacheReadPer1k: 1 },
-	"gpt-4.1-nano": { inputPer1k: 1, outputPer1k: 4, cacheReadPer1k: 0.25 },
-	"o3-mini": { inputPer1k: 11, outputPer1k: 44, cacheReadPer1k: 5.5 },
 	"gpt-5": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
 	"gpt-5-mini": { inputPer1k: 2.5, outputPer1k: 20, cacheReadPer1k: 0.25 },
 	"gpt-5-nano": { inputPer1k: 0.5, outputPer1k: 4, cacheReadPer1k: 0.05 },
@@ -917,19 +915,7 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 		cacheWritePer1k: 156.25,
 	},
 	"chat-latest": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 },
-	"chatgpt-4o-latest": { inputPer1k: 50, outputPer1k: 150 },
-	"codex-mini-latest": { inputPer1k: 15, outputPer1k: 60, cacheReadPer1k: 3.75 },
-	"computer-use-preview": { inputPer1k: 30, outputPer1k: 120 },
-	"gpt-3.5-turbo": { inputPer1k: 5, outputPer1k: 15 },
-	"gpt-4-turbo": { inputPer1k: 100, outputPer1k: 300 },
-	"gpt-4-turbo-preview": { inputPer1k: 100, outputPer1k: 300 },
-	"gpt-4o-audio-preview": { inputPer1k: 25, outputPer1k: 100 },
-	"gpt-4o-mini-audio-preview": { inputPer1k: 1.5, outputPer1k: 6 },
-	"gpt-4o-mini-search-preview": { inputPer1k: 1.5, outputPer1k: 6 },
-	"gpt-4o-search-preview": { inputPer1k: 25, outputPer1k: 100 },
 	"gpt-5-pro": { inputPer1k: 150, outputPer1k: 1200 },
-	"gpt-5.1-codex-mini": { inputPer1k: 2.5, outputPer1k: 20, cacheReadPer1k: 0.25 },
-	"gpt-5.3-chat-latest": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
 	"gpt-5.3-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
 	"gpt-5.4-mini": { inputPer1k: 7.5, outputPer1k: 45, cacheReadPer1k: 0.75 },
 	"gpt-5.4-nano": { inputPer1k: 2, outputPer1k: 12.5, cacheReadPer1k: 0.2 },
@@ -938,27 +924,13 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gpt-6-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 2, cacheWritePer1k: 25 },
 	"gpt-6.1-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
 	"gpt-6.1-terra": { inputPer1k: 10, outputPer1k: 50, cacheReadPer1k: 0.5, cacheWritePer1k: 12.5 },
-	o1: { inputPer1k: 150, outputPer1k: 600, cacheReadPer1k: 75 },
-	"o1-mini": { inputPer1k: 11, outputPer1k: 44, cacheReadPer1k: 5.5 },
-	"o1-preview": { inputPer1k: 150, outputPer1k: 600, cacheReadPer1k: 75 },
-	"o3-deep-research": { inputPer1k: 100, outputPer1k: 400, cacheReadPer1k: 25 },
 	"o3-pro": { inputPer1k: 200, outputPer1k: 800 },
-	"o4-mini-deep-research": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 },
 	"gpt-5.5-cyber": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 },
-	"gpt-5-chat-latest": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5-codex": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5.1-chat-latest": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5.1-codex": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5.1-codex-max": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5.2-chat-latest": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
-	"gpt-5.2-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
 	"gpt-6.2-astra": { inputPer1k: 80, outputPer1k: 400, cacheReadPer1k: 4, cacheWritePer1k: 100 },
 	"gpt-6.3-astra": { inputPer1k: 80, outputPer1k: 400, cacheReadPer1k: 4, cacheWritePer1k: 100 },
 	"gpt-6.2-sol": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
 	"gpt-6-cyber": { inputPer1k: 200, outputPer1k: 1000, cacheReadPer1k: 20, cacheWritePer1k: 250 },
 	"gpt-5.5-cyber-preview": { inputPer1k: 125, outputPer1k: 750, cacheReadPer1k: 12.5 },
-	"gpt-4o-mini-transcribe": { inputPer1k: 12.5, outputPer1k: 50 },
-	"gpt-4o-mini-tts": { inputPer1k: 6, outputPer1k: 120 },
 	"gemini-2.5-flash-lite": { inputPer1k: 1, outputPer1k: 4, cacheReadPer1k: 0.1 },
 	"gemini-3.5-flash-lite": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
 	"gemini-3.1-flash-lite": { inputPer1k: 2.5, outputPer1k: 15, cacheReadPer1k: 0.25 },
