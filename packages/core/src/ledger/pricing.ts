@@ -349,12 +349,9 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// OpenAI, read 2026-10-28 from the Standard table of OpenAI's pricing page
 	// (developers.openai.com/api/docs/pricing, its `.md` form). Rates are usertokens per 1,000 LLM
 	// tokens (published $ per 1M tokens x 10); the cached-input rate is the
-	// table's cached-input column. gpt-5, gpt-5.1 and gpt-5.2 are the Standard rates, not the Batch rates (half).
+	// table's cached-input column. gpt-5.1 and gpt-5.2 are the Standard rates, not the Batch rates (half).
 	"gpt-4.1": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 },
 	"gpt-4.1-mini": { inputPer1k: 4, outputPer1k: 16, cacheReadPer1k: 1 },
-	"gpt-5": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5-mini": { inputPer1k: 2.5, outputPer1k: 20, cacheReadPer1k: 0.25 },
-	"gpt-5-nano": { inputPer1k: 0.5, outputPer1k: 4, cacheReadPer1k: 0.05 },
 	"gpt-5.1": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
 	"gpt-5.2": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
 	// OpenAI model page (developers.openai.com/api/docs/models/gpt-5.5), read 2026-08-22: $5 in / $0.50 cached / $30 out per 1M
@@ -379,7 +376,6 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// modeled: the long-context (>272K input) columns, Batch / Flex / Fast tiers, audio and image tokens, and the
 	// 12-hour cache write.
 	"chat-latest": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 }, // model page
-	"gpt-5-pro": { inputPer1k: 150, outputPer1k: 1200 }, // pricing page
 	"gpt-5.3-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 }, // model page
 	"gpt-5.4-mini": { inputPer1k: 7.5, outputPer1k: 45, cacheReadPer1k: 0.75 }, // pricing page
 	"gpt-5.4-nano": { inputPer1k: 2, outputPer1k: 12.5, cacheReadPer1k: 0.2 }, // pricing page

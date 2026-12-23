@@ -26,8 +26,8 @@ function makeCloudConfig(): TrustConfig {
 }
 
 describe("PRICING_TABLE", () => {
-	it("contains 96 models", () => {
-		expect(Object.keys(PRICING_TABLE)).toHaveLength(96);
+	it("contains 92 models", () => {
+		expect(Object.keys(PRICING_TABLE)).toHaveLength(92);
 	});
 
 	it("all rates are positive", () => {
@@ -418,7 +418,7 @@ describe("PRICING_TABLE_VERSION", () => {
 		// 2026-12-21: mistral-large-latest, an API name of Mistral Large 4, and mistral-large, which the page lists
 		// as an alias of it, both at its published $0.7 / $2.1 and $0.07 cached input (7 / 21 / 0.7), where both held
 		// Large 3's $0.50 / $1.50.
-		// 2026-12-23: 38 more rows (28 OpenAI, 5 Google Gemini, 5 Mistral) at the rates each provider publishes on its own pricing or model page;
+		// 2026-12-23: 34 more rows (24 OpenAI, 5 Google Gemini, 5 Mistral) at the rates each provider publishes on its own pricing or model page;
 		// until then each was priced at the fallback rate.
 		expect(PRICING_TABLE_VERSION).toBe("2026-12-23");
 	});
@@ -900,9 +900,6 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	// 2026-12-23: the rows added for models that were priced at the fallback rate. Each is pinned here as its own literal.
 	"gpt-4.1": { inputPer1k: 20, outputPer1k: 80, cacheReadPer1k: 5 },
 	"gpt-4.1-mini": { inputPer1k: 4, outputPer1k: 16, cacheReadPer1k: 1 },
-	"gpt-5": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
-	"gpt-5-mini": { inputPer1k: 2.5, outputPer1k: 20, cacheReadPer1k: 0.25 },
-	"gpt-5-nano": { inputPer1k: 0.5, outputPer1k: 4, cacheReadPer1k: 0.05 },
 	"gpt-5.1": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
 	"gpt-5.2": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
 	"gpt-5.5": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 },
@@ -915,7 +912,6 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 		cacheWritePer1k: 156.25,
 	},
 	"chat-latest": { inputPer1k: 50, outputPer1k: 300, cacheReadPer1k: 5 },
-	"gpt-5-pro": { inputPer1k: 150, outputPer1k: 1200 },
 	"gpt-5.3-codex": { inputPer1k: 17.5, outputPer1k: 140, cacheReadPer1k: 1.75 },
 	"gpt-5.4-mini": { inputPer1k: 7.5, outputPer1k: 45, cacheReadPer1k: 0.75 },
 	"gpt-5.4-nano": { inputPer1k: 2, outputPer1k: 12.5, cacheReadPer1k: 0.2 },
