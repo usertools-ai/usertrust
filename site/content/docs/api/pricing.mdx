@@ -11,8 +11,8 @@ A budget of `100_000` UT equals $10.00. A budget of `1_000_000` UT equals $100.0
 
 ## Pricing Table
 
-The SDK includes a 58-model pricing table in `ledger/pricing.ts`, current as of
-`PRICING_TABLE_VERSION = "2026-12-21"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
+The SDK includes a 124-model pricing table in `ledger/pricing.ts`, current as of
+`PRICING_TABLE_VERSION = "2026-12-23"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
 Rates are in usertokens per 1,000 LLM tokens, across **four tiers**: input (fresh prompt tokens),
 output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation prompt tokens). A
 `—` means the provider publishes no rate for that tier — it is **not** free; see
@@ -143,13 +143,69 @@ cacheWrite1h.tokens x cacheWrite1h.ratePer1k`.
 | `o3` | 20 | 80 | 5 | — |
 | `o4-mini` | 11 | 44 | 2.75 | — |
 | `gpt-5.6-sol` | 50 | 300 | 5 | 62.5 |
+| `gpt-4.1` | 20 | 80 | 5 | — |
+| `gpt-4.1-mini` | 4 | 16 | 1 | — |
+| `gpt-4.1-nano` | 1 | 4 | 0.25 | — |
+| `o3-mini` | 11 | 44 | 5.5 | — |
+| `gpt-5` | 12.5 | 100 | 1.25 | — |
+| `gpt-5-mini` | 2.5 | 20 | 0.25 | — |
+| `gpt-5-nano` | 0.5 | 4 | 0.05 | — |
+| `gpt-5.1` | 12.5 | 100 | 1.25 | — |
+| `gpt-5.2` | 17.5 | 140 | 1.75 | — |
+| `gpt-5.5` | 50 | 300 | 5 | — |
+| `gpt-5.6-terra` | 20 | 120 | 2 | 25 |
+| `gpt-5.6-luna` | 2 | 12 | 0.2 | 2.5 |
+| `gpt-5.6-cyber` | 125 | 750 | 12.5 | 156.25 |
+| `chat-latest` | 50 | 300 | 5 | — |
+| `chatgpt-4o-latest` | 50 | 150 | — | — |
+| `codex-mini-latest` | 15 | 60 | 3.75 | — |
+| `computer-use-preview` | 30 | 120 | — | — |
+| `gpt-3.5-turbo` | 5 | 15 | — | — |
+| `gpt-4-turbo` | 100 | 300 | — | — |
+| `gpt-4-turbo-preview` | 100 | 300 | — | — |
+| `gpt-4o-audio-preview` | 25 | 100 | — | — |
+| `gpt-4o-mini-audio-preview` | 1.5 | 6 | — | — |
+| `gpt-4o-mini-search-preview` | 1.5 | 6 | — | — |
+| `gpt-4o-search-preview` | 25 | 100 | — | — |
+| `gpt-5-pro` | 150 | 1200 | — | — |
+| `gpt-5.1-codex-mini` | 2.5 | 20 | 0.25 | — |
+| `gpt-5.3-chat-latest` | 17.5 | 140 | 1.75 | — |
+| `gpt-5.3-codex` | 17.5 | 140 | 1.75 | — |
+| `gpt-5.4-mini` | 7.5 | 45 | 0.75 | — |
+| `gpt-5.4-nano` | 2 | 12.5 | 0.2 | — |
+| `gpt-6-astra` | 100 | 500 | 10 | 125 |
+| `gpt-6-luna` | 1 | 5 | 0.1 | 1.25 |
+| `gpt-6-sol` | 20 | 100 | 2 | 25 |
+| `gpt-6.1-sol` | 20 | 100 | 1 | 25 |
+| `gpt-6.1-terra` | 10 | 50 | 0.5 | 12.5 |
+| `o1` | 150 | 600 | 75 | — |
+| `o1-mini` | 11 | 44 | 5.5 | — |
+| `o1-preview` | 150 | 600 | 75 | — |
+| `o3-deep-research` | 100 | 400 | 25 | — |
+| `o3-pro` | 200 | 800 | — | — |
+| `o4-mini-deep-research` | 20 | 80 | 5 | — |
+| `gpt-5.5-cyber` | 125 | 750 | 12.5 | — |
+| `gpt-5-chat-latest` | 12.5 | 100 | 1.25 | — |
+| `gpt-5-codex` | 12.5 | 100 | 1.25 | — |
+| `gpt-5.1-chat-latest` | 12.5 | 100 | 1.25 | — |
+| `gpt-5.1-codex` | 12.5 | 100 | 1.25 | — |
+| `gpt-5.1-codex-max` | 12.5 | 100 | 1.25 | — |
+| `gpt-5.2-chat-latest` | 17.5 | 140 | 1.75 | — |
+| `gpt-5.2-codex` | 17.5 | 140 | 1.75 | — |
+| `gpt-6.2-astra` | 80 | 400 | 4 | 100 |
+| `gpt-6.3-astra` | 80 | 400 | 4 | 100 |
+| `gpt-6.2-sol` | 20 | 100 | 1 | 25 |
+| `gpt-6-cyber` | 200 | 1000 | 20 | 250 |
+| `gpt-5.5-cyber-preview` | 125 | 750 | 12.5 | — |
+| `gpt-4o-mini-transcribe` | 12.5 | 50 | — | — |
+| `gpt-4o-mini-tts` | 6 | 120 | — | — |
 
 The cached-input discount varies **within** the OpenAI family — `gpt-5.4` reads at 0.1x, `o3`/
 `o4-mini` at 0.25x — so there is no single family-level multiplier. OpenAI publishes no separate
 cache-write rate for the models above; writes bill at the standard input price, which is exactly
 what the fallback invariant reproduces by leaving `cacheWritePer1k` unset. `gpt-5.6-sol` is the
 exception and carries an explicit rate: from gpt-5.6 onward OpenAI bills cache writes at 1.25x the
-uncached input price, so leaving it unset would misprice them.
+uncached input price, so leaving it unset would misprice them. Every later row that publishes a write rate (the `gpt-5.6-*` and `gpt-6.*` rows) carries it too; a `—` in the Cache Write column means none is published and writes price at the input rate.
 
 ### Moonshot AI
 
@@ -169,8 +225,13 @@ client — that is the client SHAPE, and it does not change which rates apply.
 | `gemini-2.5-flash` | 3 | 25 | 0.3 | — |
 | `gemini-2.5-pro` | 12.5 | 100 | 1.25 | — |
 | `gemini-3.1-pro-preview` | 20 | 120 | 2 | — |
+| `gemini-2.5-flash-lite` | 1 | 4 | 0.1 | — |
+| `gemini-3.5-flash-lite` | 3 | 25 | 0.3 | — |
+| `gemini-3.1-flash-lite` | 2.5 | 15 | 0.25 | — |
+| `gemini-3.1-pro-preview-customtools` | 20 | 120 | 2 | — |
+| `gemini-4-argon` | 40 | 200 | 2 | — |
 
-Context-cache reads are 0.1x base input. Cache *creation* bills as ordinary input plus an hourly
+Context-cache reads are 0.1x base input for the `gemini-2.5-*` and `gemini-3.1-pro-preview` rows; each later row carries the cached-input rate its page publishes. Cache *creation* bills as ordinary input plus an hourly
 storage charge this per-token model doesn't carry, so `cacheWritePer1k` is omitted rather than
 guessed — see [Documented approximations](#documented-approximations).
 
@@ -211,7 +272,7 @@ metered. `grok-3-mini` and bare `grok-4` are not on that notice and have no row.
 ### Other Providers
 
 No cache-tier pricing is currently published for these models, except the Mistral Large 4 rows:
-`mistral-large-latest` and `mistral-large` (which Mistral's page lists as an alias of Large 4) carry its
+`mistral-large-latest`, `mistral-large-4`, `mistral-large-4-0` and `mistral-large` (which Mistral's page lists as an alias of Large 4) carry its
 cached-input (cache-read) rate of 0.7 usertokens per 1,000 LLM tokens, which is metered when a call reports
 cached tokens (no cache-write price is published for it). Where no cache rate is published, both cache columns
 fall back to the input rate.
@@ -220,6 +281,11 @@ fall back to the input rate.
 |-------|----------|------:|-------:|
 | `mistral-large` (alias) | Mistral | 7 | 21 |
 | `mistral-large-latest` (alias) | Mistral | 7 | 21 |
+| `mistral-large-4` | Mistral | 7 | 21 |
+| `mistral-large-4-0` | Mistral | 7 | 21 |
+| `mistral-small-latest` | Mistral | 1.5 | 6 |
+| `codestral-latest` | Mistral | 3 | 9 |
+| `ministral-8b-latest` | Mistral | 1.5 | 1.5 |
 | `deepseek-chat` | DeepSeek | 2.8 | 4.2 |
 | `deepseek-reasoner` | DeepSeek | 2.8 | 4.2 |
 | `llama-4-maverick` | Meta (Bedrock) | 2.4 | 9.7 |
@@ -447,7 +513,7 @@ interface LongPromptTier {
 ### PRICING_TABLE_VERSION
 
 ```typescript
-const PRICING_TABLE_VERSION: string  // e.g. "2026-12-21"
+const PRICING_TABLE_VERSION: string  // e.g. "2026-12-23"
 ```
 
 Date-stamped version of the built-in `PRICING_TABLE`, bumped whenever any entry's rates change.
