@@ -8,7 +8,7 @@ description: Meter what each Claude Code session costs and keep a record of it, 
 The usertrust plugin for Claude Code (version 3.2.1) sits beside your sessions and does three things:
 
 - **Cost.** It reads the token counts Claude Code already writes to its own transcripts, per model and per subagent, and settles them against a budget on your usertrust server.
-- **A record.** Each tool action asks the server for a spend hold first and settles it afterwards. The server writes both to its audit chain.
+- **A record.** Each tool action asks the server for a spend hold first and settles it afterwards. The server writes how it ended to its audit chain: settled, failed, released or refused. Placing the hold is not itself recorded.
 - **A stop at the budget, if you ask for it.** In enforce mode a tool action the server refuses is blocked. In watch mode, the default, nothing is blocked and refusals are only written down.
 
 Nothing is routed through usertrust: your requests still go from Claude Code to Anthropic as before.

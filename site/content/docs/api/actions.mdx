@@ -15,18 +15,22 @@ import { trust } from "usertrust";
 
 const client = await trust(new Anthropic(), { budget: 10_000, dryRun: true });
 
-const { result, receipt } = await client.governAction(
-  {
-    kind: "tool_use",
-    name: "send_invoice",
-    cost: 150,                       // usertokens, stated by you
-    params: { invoiceId: "inv_42" }, // checked and recorded
-  },
-  async () => ({ sent: true }),      // your function
-);
+try {
+  const { result, receipt } = await client.governAction(
+    {
+      kind: "tool_use",
+      name: "send_invoice",
+      cost: 150,                       // usertokens, stated by you
+      params: { invoiceId: "inv_42" }, // checked and recorded
+    },
+    async () => ({ sent: true }),      // your function
+  );
 
-console.log(result);
-console.log(receipt.cost, receipt.model, receipt.provider, receipt.budgetRemaining);
+  console.log(result);
+  console.log(receipt.cost, receipt.model, receipt.provider, receipt.budgetRemaining);
+} finally {
+  await client.destroy(); // with a ledger, the script does not exit without this
+}
 ```
 
 Output:
