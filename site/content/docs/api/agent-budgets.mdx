@@ -99,4 +99,18 @@ Use `runwayHours()` rather than `(projectedExhaustionMs - now) / 3.6e6`. The inl
 
 ### Cost-center scopes and policy
 
-Inside `withCostCenter()`, the policy gate sees `cost_center`, and, when `opts` is given, `budgetFractionRemaining` and `budgetRunwayHours`, so a rule can tighten as an envelope drains. Without `opts` those fields are absent and such rules do not match. An attributed call is gated on the envelope, not the session budget. A call refused for the envelope's balance carries a hint to fund it with `allocateBudget()`.
+Inside `withCostCenter()`, the policy gate sees `cost_center`, and, when `opts` is given, `budgetFractionRemaining` and `budgetRunwayHours`, so a rule can tighten as an envelope drains. Without `opts` those fields are absent. A soft rule on them then stays silent, but a **hard** rule on them fires and refuses the call. If a hard rule should apply only when the fields are there, put an `exists` condition on the same field first:
+
+```yaml
+- name: stop-when-envelope-is-low
+  effect: deny
+  enforcement: hard
+  conditions:
+    - field: budgetFractionRemaining
+      operator: exists
+    - field: budgetFractionRemaining
+      operator: lt
+      value: 0.3
+```
+
+An attributed call is gated on the envelope, not the session budget. A call refused for the envelope's balance carries a hint to fund it with `allocateBudget()`.

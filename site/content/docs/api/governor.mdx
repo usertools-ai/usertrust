@@ -56,7 +56,8 @@ async function createGovernor(opts?: GovernorOpts): Promise<Governor>
 | `budget` | Config value, else `50_000` | Total usertoken budget. |
 | `dryRun` | `false` | Skip TigerBeetle. Also on when `USERTRUST_DRY_RUN=true`. |
 | `vaultBase` | `process.cwd()` | Directory that holds `.usertrust/`. |
-| `configPath`, `tier`, `pii`, `scope` | Config values | Same as `trust()`. |
+| `configPath`, `tier`, `scope` | Config values | Same as `trust()`. |
+| `pii` | Config value, else `"warn"` | Scans `messages` in `authorize()`. `"block"` refuses the call. `"redact"` does **not** change what you send: you make the call, so you must redact the content yourself. |
 | `parentUserId` | Config value, else unset | Ledger identity for cost-center envelopes. See [Agent budgets](/docs/api/agent-budgets). |
 | `endpoint` | Cloud | Default endpoint scope for pricing. A call can override it in `authorize()`. Trusted-operator input only. |
 | `maxHoldTtlMs` | `3_600_000` (one hour) | The longest life `authorize()` may ask a hold for. An integer from `300_000` up, else `RangeError`. |
@@ -88,7 +89,8 @@ After `destroy()`, `authorize()` throws `Governor has been destroyed`. Settling 
 | `estimatedInputTokens` | Fresh input tokens. If omitted, estimated from `messages`. |
 | `maxOutputTokens` | Sizes the hold. Default `4096`. |
 | `estimatedCacheReadTokens`, `estimatedCacheWriteTokens` | Cache tiers, non-negative integers. When you pass them, `estimatedInputTokens` should count fresh input only. |
-| `messages`, `params` | Scanned by PII detection and passed to policy rules. |
+| `messages` | The content you will send. This is the only field PII detection scans, so leave it out and nothing is scanned. Not passed to policy rules. |
+| `params` | Extra fields for policy rules to match on. Not scanned for PII, even with `pii: "block"`. |
 | `actor`, `principal`, `job`, `jobType`, `typeSource`, `usageFrom` | Labels recorded on the call's audit records. They pick no account and price nothing. |
 | `holdTtlMs` | How long the hold should live. See below. |
 | `endpoint` | Endpoint scope for this call, overriding the governor's. |
@@ -109,7 +111,7 @@ A hold lives `LEDGER_HOLD_TIMEOUT_MS` (five minutes) by default. `holdTtlMs` ask
 | `chunksDelivered` | Chunks you delivered, for a streamed call. |
 | `computeMs` | Compute time, for local runtimes. Lands on `receipt.meter.computeMs`. |
 
-If you report less than both counts, or call `settle(auth)` with nothing, the charge is the pre-call estimate (the call above would cost `225`) and the receipt says `usageSource: "estimated"`.
+If you call `settle(auth)` with nothing, the charge is the pre-call estimate: the call above would cost `225`. If you report only part of the usage, the charge is the estimate or the cost of the counts you gave, whichever is higher. Either way the receipt says `usageSource: "estimated"` and has no `usage`.
 
 ## Streaming
 
