@@ -1,0 +1,119 @@
+---
+title: Agent budgets
+description: Give each agent its own budget, charge its calls to it, read its runway and take back what it did not spend.
+---
+
+An agent budget is a sub-wallet called a cost center, funded from a parent wallet. `allocateBudget()` funds one, `withCostCenter()` charges governed calls to it, `getBudgetStatus()` and `budgetContext()` read what is left, and `reclaimBudget()` returns the rest to the parent.
+
+The money functions need a running TigerBeetle. `withCostCenter()`, `computeRunway()` and `runwayHours()` do not: they work in `dryRun`, though a dry-run call debits no envelope.
+
+## Example without a ledger
+
+```typescript
+import { createGovernor } from "usertrust/headless";
+import { withCostCenter, computeRunway, runwayHours } from "usertrust";
+
+const governor = await createGovernor({
+  budget: 100_000,
+  dryRun: true,
+  parentUserId: "acme",
+});
+
+try {
+  const now = Date.now();
+  const auth = await withCostCenter(
+    "research-agent",
+    () => governor.authorize({ model: "claude-opus-5-6", estimatedInputTokens: 200, maxOutputTokens: 500 }),
+    { allocated: 5_000, periodStartMs: now }, // what you granted, for tier and runway math
+  );
+  const receipt = await governor.settle(auth, { inputTokens: 200, outputTokens: 300, usageSource: "provider" });
+  console.log(auth.costCenter, receipt.cost, receipt.budget);
+
+  const hour = 3_600_000;
+  const runway = computeRunway({
+    allocated: 10_000, spent: 4_000,
+    periodStartMs: now - 2 * hour, periodEndMs: now + 8 * hour, nowMs: now,
+  });
+  console.log(runway.fractionRemaining, runwayHours(runway, now));
+} finally {
+  await governor.destroy(); // also when something above throws
+}
+```
+
+This printed `research-agent 68 undefined`, then `0.6 3`. The receipt has no `budget` block because no envelope was debited, and the 68 usertokens came out of the session budget. The cost center is still on the call's audit record.
+
+## Example with TigerBeetle
+
+```typescript
+import { TrustTBClient, allocateBudget, getBudgetStatus, reclaimBudget } from "usertrust";
+
+const tb = new TrustTBClient({ addresses: ["127.0.0.1:3001"], clusterId: 0n });
+try {
+  // Fund the parent wallet once (an operator step, outside a governed call).
+  const treasury = await tb.createTreasury();
+  const parent = await tb.createUserWallet("acme");
+  await tb.immediateTransfer({ debitAccountId: treasury, creditAccountId: parent, amount: 20_000, code: 1 });
+
+  await allocateBudget(tb, { parentUserId: "acme", costCenter: "research-agent", amount: 5_000 });
+
+  // ... governed calls inside withCostCenter("research-agent", ...) debit the envelope ...
+
+  const status = await getBudgetStatus(tb, {
+    parentUserId: "acme", costCenter: "research-agent",
+    allocated: 5_000, periodStartMs: Date.now() - 3_600_000,
+  });
+  console.log(status.balance, status.runway.fractionRemaining);
+
+  await reclaimBudget(tb, { parentUserId: "acme", costCenter: "research-agent" });
+} finally {
+  tb.destroy();
+}
+```
+
+The `trust()` or `createGovernor()` call that spends must use the same `parentUserId` and the same cluster. Its own `budget` funds the session wallet, which an attributed call does not debit.
+
+## Functions
+
+All four ledger functions take a `TrustTBClient` first. A `parentUserId` matches `[a-zA-Z0-9._@:-]{1,128}` and may not contain `::`. A `costCenter` matches `[a-zA-Z0-9._-]{1,64}`. A bad one throws before any ledger call.
+
+| Function | Returns | Notes |
+|----------|---------|-------|
+| `allocateBudget(tb, { parentUserId, costCenter, amount, auditWriter? })` | `{ costCenterUserId, transferId, allocated, audited }` | `amount` is a positive safe integer. Creates the cost-center wallet if needed. Throws `InsufficientBalanceError` when the parent cannot cover it. |
+| `reclaimBudget(tb, { parentUserId, costCenter, auditWriter? })` | `{ reclaimed, transferId, audited }` | Moves the envelope's available balance to the parent. Funds held by a pending call stay until it settles or expires. `{ reclaimed: 0, transferId: null }` when nothing was available. |
+| `getBudgetStatus(tb, { parentUserId, costCenter, allocated, periodStartMs, periodEndMs?, nowMs? })` | `{ costCenterUserId, balance, runway }` | `allocated` and the period are your own figures; there is no registry. A cost center never allocated reads as balance `0`. |
+| `budgetContext(tb, parentUserId, envelopes, nowMs?)` | `{ parent: { remaining }, envelopes }` | One ledger read for up to 128 `{ costCenter, allocated, periodStartMs, periodEndMs? }` descriptors. Duplicates and bad names throw. |
+| `withCostCenter(costCenter, fn, opts?)` | What `fn` returns | Routes governed calls made inside `fn`, through any `await`, to that envelope. The innermost scope wins. `opts` is `{ allocated, periodStartMs, periodEndMs? }`. |
+| `computeRunway({ allocated, spent, periodStartMs, periodEndMs?, nowMs })` | `Runway` | Pure arithmetic; no clock read, no ledger. |
+| `runwayHours(runway, nowMs)` | `number \| null` | Hours until projected exhaustion, `0` if already exhausted, `null` when nothing has been spent. |
+
+`auditWriter` is any object with `appendEvent(input)`. Without one the result says `audited: false`. If the transfer committed and the append failed, the result says `auditFailed: true` with `auditFailureReason`, and the money stays moved.
+
+On a controller, `governor.budgetContext(envelopes)` does the same read for its own `parentUserId` and returns just the envelope list. It returns `[]` in `dryRun`, with no `parentUserId`, or if the read fails.
+
+<Callout type="warn">
+`allocateBudget()` and `reclaimBudget()` are not safe to retry blindly. A retry after an unacknowledged commit allocates or reclaims twice, so read the balance first. A cost center must be funded only through `allocateBudget()`; funded another way, `spent`, burn rate and runway read wrong.
+</Callout>
+
+### Runway
+
+`computeRunway()` returns `remaining`, `fractionRemaining` (0 to 1), `burnRatePerHour`, `projectedExhaustionMs` (`null` when not projectable) and `onPace` (`null` without a period end or projection). The projection extrapolates the average burn over the whole window, so early in a period one large call moves it a lot. Do not stop a run on a single read.
+
+Use `runwayHours()` rather than `(projectedExhaustionMs - now) / 3.6e6`. The inline sum turns `null` into a large negative number, and a `budgetRunwayHours` rule would then fire on an idle cost center.
+
+### Cost-center scopes and policy
+
+Inside `withCostCenter()`, the policy gate sees `cost_center`. With a ledger and `opts`, it also sees `budgetFractionRemaining` and `budgetRunwayHours`, so a rule can tighten as an envelope drains. Those two fields are absent in a dry run and without `opts`, and `budgetRunwayHours` is also absent until something has been spent. A soft rule on them then stays silent, but a **hard** rule on them fires and refuses the call. If a hard rule should apply only when the fields are there, put an `exists` condition on the same field first:
+
+```yaml
+- name: stop-when-envelope-is-low
+  effect: deny
+  enforcement: hard
+  conditions:
+    - field: budgetFractionRemaining
+      operator: exists
+    - field: budgetFractionRemaining
+      operator: lt
+      value: 0.3
+```
+
+With a ledger, an attributed call is gated on the envelope, not the session budget. A call refused for the envelope's balance carries a hint to fund it with `allocateBudget()`.

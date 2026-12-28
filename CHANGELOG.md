@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- **Four new docs pages:** using usertrust with Claude Code, `createGovernor()`, `governAction()` and agent budgets. `docs/releasing.md` gains a last step: a release is finished once usertrust.ai shows its docs.
 - **The docs and READMEs are corrected against 6.1.1.** A dry run's spend is saved in `.usertrust/spend-ledger.json` and counts against the vault's budget in later runs. usertrust asks `api.openai.com` for a stream's usage by itself. An inclusion proof is only about your event when its `leafHash` is that event's hash, and the example now checks it. `loadConfig()` overrides replace a whole top-level key. Pattern memory does not record calls streamed through `trust()`. Receipts list `chargeFormula`. Examples use current models. The comparison table is removed from both READMEs, because it stated other projects' licences and features wrongly.
 
 ## [6.1.1] - 2026-12-28

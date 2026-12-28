@@ -1,0 +1,148 @@
+---
+title: Claude Code
+description: Meter what each Claude Code session costs and keep a record of it, with an optional stop at your budget. Needs a usertrust server you run yourself.
+---
+
+## What you get
+
+The usertrust plugin for Claude Code (version 3.2.1) sits beside your sessions and does three things:
+
+- **Cost.** It reads the token counts Claude Code already writes to its own transcripts, per model and per subagent, and settles them against a budget on your usertrust server.
+- **A record.** Each tool action asks the server for a spend hold first and settles it afterwards. The server writes how it ended to its audit chain: settled, failed, released or refused. Placing the hold is not itself recorded.
+- **A stop at the budget, if you ask for it.** In enforce mode a tool action the server refuses is blocked. In watch mode, the default, nothing is blocked and refusals are only written down.
+
+Nothing is routed through usertrust: your requests still go from Claude Code to Anthropic as before.
+
+## What you need first
+
+The plugin does not work alone. It talks to a **usertrust server that you run**, on your machine or one you host. With no server running, the plugin still loads but it can meter nothing (see the table below for what each mode does about that).
+
+The shortest way to start one is in dry run, which needs no ledger. Dry run keeps the audit chain and the policy engine and skips TigerBeetle, so it suits a first trial. Real money limits need the full mode described in the [server README](https://github.com/usertools-ai/usertrust/tree/master/packages/server).
+
+```bash
+npm install -g usertrust-server
+
+# a secret key for the plugin, and its SHA-256 hash for the server
+KEY=$(openssl rand -hex 32)
+echo "$KEY"    # keep this: the plugin's config file needs it
+node -e "console.log(require('node:crypto').createHash('sha256').update(process.argv[1]).digest('hex'))" "$KEY"
+```
+
+Write `usertrust-server.config.json`, with the hash in `keyHash`. The budget is in usertokens, 10,000 to the dollar, so 50,000 is $5:
+
+```json
+{
+  "port": 4519,
+  "stateDir": ".usertrust-server",
+  "dryRun": true,
+  "tenants": [{ "id": "me", "keyHash": "<the hash>", "budget": 50000 }]
+}
+```
+
+Start it and leave it running:
+
+```bash
+usertrust-server --config usertrust-server.config.json
+# usertrust-server listening on 127.0.0.1:4519
+```
+
+Check it from another terminal. `"ledger":"none"` is what dry run reports:
+
+```bash
+curl -s localhost:4519/v1/health
+```
+
+## Install the plugin
+
+In Claude Code (v2.1.275 or later):
+
+```txt
+/plugin install usertrust --marketplace usertools-ai/usertrust
+```
+
+Claude Code shows the marketplace source and asks you to confirm before it adds it, then asks for a scope (user, project or local). On an older Claude Code, run `/plugin marketplace add usertools-ai/usertrust` and then `/plugin install usertrust@usertrust`.
+
+## The settings file
+
+The plugin reads one JSON file, `~/.config/usertrust/claude-code.json`. It has four required fields:
+
+```json
+{
+  "url": "http://127.0.0.1:4519",
+  "key": "<the key you generated, not its hash>",
+  "mode": "watch",
+  "stateDir": "/Users/you/.claude/usertrust-cc"
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `url` | Where your server listens. |
+| `key` | The tenant key itself. The server holds only its hash. |
+| `mode` | `watch` or `enforce`, spelled exactly like that. |
+| `stateDir` | An absolute path. The plugin keeps its pending holds and its `watch.jsonl` log here. |
+
+The plugin refuses a file that is in the wrong place or has the wrong owner or mode. The file must be owned by you with mode 600, in a `~/.config/usertrust/` that only you can write, and the home directory is the one your account record names, which under `sudo` or in some containers is not `$HOME`. A refused file does not stop Claude Code: the session runs watch-only with no key, sends nothing, and its first line says why. The plugin README has a copy-and-paste block that creates the file with the right modes.
+
+Optional fields include `failOpen` and `sendContent`, both below. Edits apply to **new** sessions only: a session reads its settings once, at its first tool action.
+
+## Watch mode and enforce mode
+
+Start a session. Its first line names the mode: `usertrust: watch-only — nothing is blocked.` or `usertrust: ENFORCING — …`. If it says something else, such as `watch-only and key-less`, the settings were refused.
+
+| What happens | Watch (default) | Enforce |
+|--------------|-----------------|---------|
+| Server answers, within budget | The tool action runs as your own permission settings decide. | Same. |
+| Server refuses: over budget or denied by policy | The action runs. A `would_block` line goes to `watch.jsonl`. | The action is blocked. |
+| Server is down, slow, or rejects the key | The action runs. A `gap` line goes to `watch.jsonl`. | The action is blocked, unless `"failOpen": true`, in which case it runs and a `gap` line is written. |
+
+Three things follow:
+
+- The plugin never approves anything. It can only deny, so Claude Code's own permission prompts still apply to every action it lets through.
+- In enforce mode with `failOpen` off, a stopped server blocks every tool action until it is back. Turn `failOpen` on where staying available matters more than the budget.
+- Watch mode is the place to start. Work for a while, read `watch.jsonl`, and switch to `"mode": "enforce"` once the `would_block` lines are the actions you want stopped and the `gap` lines are explained.
+
+## See what was recorded
+
+Three places, from the quickest:
+
+```bash
+# remaining budget
+curl -s localhost:4519/v1/budget -H "Authorization: Bearer <your key>"
+
+# actions the plugin would have blocked, and actions it could not meter
+grep -E '"kind":"(would_block|gap)"' ~/.claude/usertrust-cc/watch.jsonl
+```
+
+The audit chain is under the server's `stateDir`, in `<stateDir>/<tenant id>/.usertrust/audit/events.jsonl`. To check the chain and read one transaction, use the [verifier](/docs/verify):
+
+```bash
+npx usertrust-verify .usertrust-server/me/.usertrust
+```
+
+Tool input goes to your server as message content, its first 16 KiB, so the server's PII policy can scan it. Set `"sendContent": false` to send `{"redacted":true}` instead; budgets stay accurate either way.
+
+## What it does not do
+
+- **It acts before tool actions, so it cannot stop a reply that is only text.** A turn that calls no tool passes no hook that can block. Its cost is posted when the turn ends, so the next tool action is the first one the budget can stop.
+- **It does not block in watch mode.** That is the default.
+- **It does not charge or bill anyone.** It meters against the budget you set on your own server.
+- **It does not route or proxy your requests.** It reads Claude Code's transcripts after the fact.
+- **A rejected action can hold budget for a while.** A call you decline at a permission prompt keeps its hold until a later turn or session end gives it back, or the server's pending timeout (five minutes by default) releases it. Near the budget in enforce mode, a later action can be refused meanwhile.
+- **Dry run is a trial.** It writes no ledger, so it is not a place to hold real limits.
+
+## Turn it off
+
+- To stop blocking and keep the record, set `"mode": "watch"` and start a new session.
+- To stop the plugin without removing it: `claude plugin disable usertrust@usertrust`, then restart Claude Code.
+- To remove it: `/plugin uninstall usertrust@usertrust`.
+- To stop the server, press Ctrl-C in its terminal. It releases its pending holds on the way out.
+
+## Everything else
+
+The [plugin README](https://github.com/usertools-ai/usertrust/blob/master/packages/claude-code-plugin/README.md) covers what this page leaves out: updating and renaming, environment variables, how a session pins its settings, job tagging, long tool calls, and every setting.
+
+<Cards>
+  <Card title="Quickstart" description="Wrap your own client with trust()" href="/docs/quickstart" />
+  <Card title="Verify" description="Check the audit chain" href="/docs/verify" />
+</Cards>
