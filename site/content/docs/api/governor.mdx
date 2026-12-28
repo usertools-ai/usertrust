@@ -21,26 +21,28 @@ const governor = await createGovernor({
   dryRun: true,      // no TigerBeetle; see "What needs TigerBeetle"
 });
 
-const auth = await governor.authorize({
-  model: "claude-opus-5-6",
-  estimatedInputTokens: 500,
-  maxOutputTokens: 1024,
-});
-
 try {
-  // ... make your own call to the provider here ...
-  const receipt = await governor.settle(auth, {
-    inputTokens: 480,    // from the provider's usage block
-    outputTokens: 210,
-    usageSource: "provider",
+  const auth = await governor.authorize({
+    model: "claude-opus-5-6",
+    estimatedInputTokens: 500,
+    maxOutputTokens: 1024,
   });
-  console.log(receipt.cost, receipt.budgetRemaining);
-} catch (err) {
-  await governor.abort(auth, err);   // gives the hold back
-  throw err;
-}
 
-await governor.destroy();
+  try {
+    // ... make your own call to the provider here ...
+    const receipt = await governor.settle(auth, {
+      inputTokens: 480,    // from the provider's usage block
+      outputTokens: 210,
+      usageSource: "provider",
+    });
+    console.log(receipt.cost, receipt.budgetRemaining);
+  } catch (err) {
+    await governor.abort(auth, err);   // gives the hold back
+    throw err;
+  }
+} finally {
+  await governor.destroy(); // also when something above throws
+}
 ```
 
 In this run the hold was 245 usertokens. The receipt said `cost: 62`, `settled: true`, `budgetRemaining: 99938` and `provider: "headless"`.
