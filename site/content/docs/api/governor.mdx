@@ -57,7 +57,7 @@ async function createGovernor(opts?: GovernorOpts): Promise<Governor>
 | `dryRun` | `false` | Skip TigerBeetle. Also on when `USERTRUST_DRY_RUN=true`. |
 | `vaultBase` | `process.cwd()` | Directory that holds `.usertrust/`. |
 | `configPath`, `tier`, `scope` | Config values | Same as `trust()`. |
-| `pii` | Config value, else `"warn"` | Scans `messages` in `authorize()`. `"block"` refuses the call. `"redact"` does **not** change what you send: you make the call, so you must redact the content yourself. |
+| `pii` | Config value, else `"warn"` | Scans `messages` in `authorize()`. `"block"` refuses the call. `"redact"` does **not** change what you send: you make the call, so you must redact the content yourself. The governor does not scan for prompt injection; the `injection` setting applies to `trust()` only. |
 | `parentUserId` | Config value, else unset | Ledger identity for cost-center envelopes. See [Agent budgets](/docs/api/agent-budgets). |
 | `endpoint` | Cloud | Default endpoint scope for pricing. A call can override it in `authorize()`. Trusted-operator input only. |
 | `maxHoldTtlMs` | `3_600_000` (one hour) | The longest life `authorize()` may ask a hold for. An integer from `300_000` up, else `RangeError`. |
