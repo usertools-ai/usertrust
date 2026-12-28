@@ -648,13 +648,15 @@ the release commit, the one CI tested); the release commit differs from it only 
 
 ## After a release: the docs on usertrust.ai
 
-A release is not finished until <https://usertrust.ai/docs/> shows it. The site copies its docs
-from a release tag, not from `master`, so a merged correction is not live until a release carries
-it and the site has moved to that release.
+A release is not finished until <https://usertrust.ai/docs/> shows it. The live docs are
+not the `site/` app in this repository. The live site converts `site/content/docs` as it stands at
+a release tag, not at `master`, so a merged correction is not live until a release carries it and
+the site has moved to that release.
 
 1. Merge the site's docs update for the new tag, once its checks and review have passed.
 2. Publish the site.
-3. Check what is live. Every docs page names the release it was built from:
+3. Check what is live. The live site stamps every docs page with the release it was built
+   from:
 
    ```bash
    curl -sL https://usertrust.ai/docs/ | grep -o 'usertrust-docs-source" content="[^"]*"'

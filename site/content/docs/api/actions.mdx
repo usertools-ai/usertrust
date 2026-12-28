@@ -5,7 +5,7 @@ description: Record and charge a non-AI action, such as a tool call or an API re
 
 `governAction()` runs a function you give it under the same policy gate, budget and audit chain as a governed AI call. Use it for work that costs something but is not a model call: a paid API request, a shell command, a file operation or a tool an agent uses.
 
-It is a method of the client `trust()` returns. The headless governor from [`createGovernor()`](/docs/api/governor) has no `governAction()`; to charge a non-AI action there, use `authorize()` and `settle()` with a model name you choose.
+It is a method of the client `trust()` returns. The headless controller from [`createGovernor()`](/docs/api/governor) has no `governAction()`: it prices token counts, not a cost you state.
 
 ## Example
 

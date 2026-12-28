@@ -85,7 +85,7 @@ All four ledger functions take a `TrustTBClient` first. A `parentUserId` matches
 
 `auditWriter` is any object with `appendEvent(input)`. Without one the result says `audited: false`. If the transfer committed and the append failed, the result says `auditFailed: true` with `auditFailureReason`, and the money stays moved.
 
-On a governor, `governor.budgetContext(envelopes)` does the same read for its own `parentUserId` and returns just the envelope list. It returns `[]` in `dryRun`, with no `parentUserId`, or if the read fails.
+On a controller, `governor.budgetContext(envelopes)` does the same read for its own `parentUserId` and returns just the envelope list. It returns `[]` in `dryRun`, with no `parentUserId`, or if the read fails.
 
 <Callout type="warn">
 `allocateBudget()` and `reclaimBudget()` are not safe to retry blindly. A retry after an unacknowledged commit allocates or reclaims twice, so read the balance first. A cost center must be funded only through `allocateBudget()`; funded another way, `spent`, burn rate and runway read wrong.
@@ -99,7 +99,7 @@ Use `runwayHours()` rather than `(projectedExhaustionMs - now) / 3.6e6`. The inl
 
 ### Cost-center scopes and policy
 
-Inside `withCostCenter()`, the policy gate sees `cost_center`, and, when `opts` is given, `budgetFractionRemaining` and `budgetRunwayHours`, so a rule can tighten as an envelope drains. Without `opts` those fields are absent. A soft rule on them then stays silent, but a **hard** rule on them fires and refuses the call. If a hard rule should apply only when the fields are there, put an `exists` condition on the same field first:
+Inside `withCostCenter()`, the policy gate sees `cost_center`. With a ledger and `opts`, it also sees `budgetFractionRemaining` and `budgetRunwayHours`, so a rule can tighten as an envelope drains. Those two fields are absent in a dry run and without `opts`, and `budgetRunwayHours` is also absent until something has been spent. A soft rule on them then stays silent, but a **hard** rule on them fires and refuses the call. If a hard rule should apply only when the fields are there, put an `exists` condition on the same field first:
 
 ```yaml
 - name: stop-when-envelope-is-low
