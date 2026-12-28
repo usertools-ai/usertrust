@@ -218,6 +218,8 @@ usertrust ui            # Open the visual ledger (usertrust-ui)
 usertrust completions   # Shell completions (bash, zsh, fish)
 ```
 
+There are more: `policy`, `pricing`, `budget`, `secret`, `skill`, `audit`, `export` and `report`. The [CLI reference](https://usertrust.ai/docs/cli/) covers every command.
+
 `usertrust snapshot restore <name>` writes the snapshot's files over the live ones, so events appended after the snapshot are dropped, with no warning and no backup, and exits 0 even when it refuses; `snapshot create` takes no writer lock. Stop every usertrust process that writes the vault before you create or restore a snapshot. Read the `Snapshot restored:` line, or parse the `--json` output and test `.success === true`, not the exit code. See [LIMITATIONS.md](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md) section 15.
 
 ### JSON output
@@ -313,20 +315,6 @@ AI agents operate with financial authority. Every LLM call costs money. Without 
 - A race condition between two agents can double-spend the same budget
 
 A counter in a database is not a financial ledger. `usertrust` uses the same double-entry, two-phase commit pattern that banks use. PENDING holds reserve the budget atomically. POST settles. VOID releases. The audit chain is hash-linked and Merkle-provable.
-
-## Comparison
-
-| Feature | usertrust | LiteLLM | Portkey | Langfuse |
-|---------|-----------|---------|---------|----------|
-| Financial ledger | TigerBeetle | Counter | Counter | Observation |
-| Two-phase spend | PENDING/POST/VOID | No | No | No |
-| Hash-chained audit | SHA-256 | No | No | No |
-| Merkle proofs | RFC 6962 | No | No | No |
-| Policy engine | 12 operators | Basic rules | Basic rules | No |
-| PII detection | Luhn + regex | No | No | No |
-| Circuit breakers | Per-provider | Global | Per-provider | No |
-| Offline-first | Local vault | Proxy required | Proxy required | Proxy required |
-| Open source | Apache 2.0 | Apache 2.0 | Proprietary | Apache 2.0 |
 
 ## Enforcement
 

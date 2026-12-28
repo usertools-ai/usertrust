@@ -50,7 +50,7 @@ const client = await trust(new Anthropic(), {
 
 // Returns { response, receipt } — NOT response._governance
 const { response, receipt } = await client.messages.create({
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   max_tokens: 1024,
   messages: [{ role: "user", content: "Hello" }],
 });
@@ -68,7 +68,7 @@ Always call `client.destroy()` when done. It releases the TigerBeetle connection
 
 ## What happens under the hood
 
-Every governed call executes a two-phase spend:
+Every governed call executes a two-phase spend (a dry run writes nothing to a ledger: it sets the estimate aside in the program's own memory instead):
 
 1. **PENDING** — reserve tokens atomically before the LLM call
 2. **Forward** — call the real SDK method
@@ -84,23 +84,24 @@ Every call returns a `TrustReceipt`:
 ```ts
 {
   transferId: "tx_m5xunpc0_a1b2c3d4", // tx_<base36 ms>_<8 hex>
-  cost: 342,                    // usertokens spent
-  budgetRemaining: 49_658,      // tokens left
+  cost: 137,                    // usertokens spent
+  budgetRemaining: 49_863,      // tokens left
   auditHash: "a1b2c3d4...",     // SHA-256 hash in the chain
   chainPath: ".usertrust/audit", // the audit directory, not the file
   receiptUrl: null,             // always null: remote proxy mode is not implemented
   settled: true,                // POST succeeded
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   provider: "anthropic",
-  timestamp: "2026-11-02T...",
+  timestamp: "2026-12-28T...",
   usageSource: "provider",      // "estimated" (and no usage block) when the provider reported no counts
   usage: { inputTokens: 420, outputTokens: 600, cacheReadTokens: 0, cacheWriteTokens: 0 },
   endpoint: { class: "cloud", runtime: "unknown" },
   meter: { costBasis: "usd-proxy", rateSource: "table" },
-  pricing: {                    // ceil(Σ counts × rates / 1000), floored at 1, reproduces cost: 42 + 300 = 342
-    appliedRates: { inputPer1k: 100, outputPer1k: 500, cacheReadPer1k: 10, cacheWritePer1k: 125 },
-    tableVersion: "2026-10-28",
+  pricing: {                    // ceil(Σ counts × rates / 1000), floored at 1, reproduces cost: 16.8 + 120 = 136.8, charged as 137
+    appliedRates: { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2, cacheWritePer1k: 50 },
+    tableVersion: "2026-12-28",
   },
+  chargeFormula: "exact-ceil-1", // how the cost was added up and rounded
 }
 ```
 
@@ -113,11 +114,11 @@ console.log(formatReceipt(receipt));
 ```
 
 ```txt
-$0.0342 (342 usertokens)
-claude-fable-5 via anthropic
-held, then charged 342 usertokens; 49,658 usertokens ($4.9658) left in the session budget
+$0.0137 (137 usertokens)
+claude-opus-5-6 via anthropic
+held, then charged 137 usertokens; 49,863 usertokens ($4.9863) left in the session budget
 sealed a1b2c3d4e5f6... in the audit chain at .usertrust/audit
-receipt tx_m5xunpc0_a1b2c3d4, 2026-11-02T09:14:07.000Z
+receipt tx_m5xunpc0_a1b2c3d4, 2026-12-28T09:14:07.000Z
 ```
 
 It reads receipt fields only, so it cannot print a model's response, and a receipt that is not settled says so.
@@ -158,7 +159,7 @@ Streaming works transparently. The settled receipt is `response.receipt`, which 
 
 ```ts
 const { response } = await client.messages.create({
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   max_tokens: 1024,
   messages: [{ role: "user", content: "Hello" }],
   stream: true,
@@ -188,7 +189,9 @@ const client = await trust(new Anthropic(), {
 });
 ```
 
-Use dry-run in CI, tests, and local development.
+Use dry-run in CI, tests, and local development. The policy engine still checks every call against the budget.
+
+Dry-run spend is remembered. It is written to `.usertrust/spend-ledger.json`, and later runs in the same vault, real ones included, start with that much less budget. Give tests a vault of their own with `vaultBase`, pointed at a temporary directory.
 
 ## Verify the Chain
 

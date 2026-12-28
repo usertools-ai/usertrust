@@ -18,7 +18,7 @@ import { defineConfig, loadConfig } from "usertrust";
 
 // A partial literal does not compile: TrustConfig is the resolved type,
 // so every defaulted field is required. Validate a partial object at
-// runtime with loadConfig() instead — overrides merge on top of the file.
+// runtime with loadConfig() instead — each override replaces that key in the file.
 const config = await loadConfig({
   budget: 100_000,
   tier: "pro",
@@ -40,11 +40,11 @@ async function loadConfig(
 ): Promise<TrustConfig>
 ```
 
-Reads `.usertrust/usertrust.config.json` from disk, merges any runtime overrides on top, and validates the result through the Zod schema. Returns a fully resolved `TrustConfig`. Before reading the config it also loads `.usertrust/.env` (the file `usertrust init` writes API keys to), if present, into `process.env`: simple `KEY=VALUE` lines, `#` comments skipped, surrounding quotes stripped, and a variable already set in the environment is never overwritten.
+Reads `.usertrust/usertrust.config.json` from disk, puts any runtime overrides on top, and validates the result through the Zod schema. Returns a fully resolved `TrustConfig`. Before reading the config it also loads `.usertrust/.env` (the file `usertrust init` writes API keys to), if present, into `process.env`: simple `KEY=VALUE` lines, `#` comments skipped, surrounding quotes stripped, and a variable already set in the environment is never overwritten.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `overrides` | `undefined` | Partial config to merge on top of the file values. `undefined` values are skipped. |
+| `overrides` | `undefined` | Partial config to put on top of the file values. Each key replaces the file's whole value for that key: a nested object such as `circuitBreaker` is not merged field by field, and a field you leave out gets its default. `undefined` values are skipped. |
 | `vaultBase` | `process.cwd()` | Base directory containing the `.usertrust/` vault. |
 
 If the config file does not exist, `loadConfig()` uses Zod defaults for all fields except `budget`, which is required.
@@ -52,6 +52,7 @@ If the config file does not exist, `loadConfig()` uses Zod defaults for all fiel
 ## Full Schema
 
 ```typescript
+// Simplified: a rate may also have at most 6 decimal places, or the config fails to load.
 const RateSchema = z.object({
   inputPer1k: z.number().finite().nonnegative(),
   outputPer1k: z.number().finite().nonnegative(),
@@ -290,7 +291,7 @@ The remaining schema fields. All are optional in the file; defaults shown are wh
 | `board` | `{ enabled: false, vetoThreshold: "high" }` | Accepted and written by `usertrust init`, but not read by `trust()` or `createGovernor()`: the exported `createBoard()` takes its own options. `vetoThreshold` is one of `low`, `medium`, `high`, `critical` |
 | `providers` | `[]` | Provider list written by `usertrust init`: `{ name, models: [] }` entries |
 | `pricing` | `"recommended"` | `"recommended"` uses the built-in pricing table; `"custom"` applies `customRates` |
-| `customRates` | absent | Map of model name to per-1k usertoken rates `{ inputPer1k, outputPer1k, cacheReadPer1k?, cacheWritePer1k?, cacheWrite1hPer1k? }`; used only when `pricing` is `"custom"`. An omitted 5-minute or read tier prices at `inputPer1k`, an omitted 1-hour write rate prices at the dearer of the 5-minute write rate and twice `inputPer1k`, and an explicit `0` is honoured |
+| `customRates` | absent | Map of model name to per-1k usertoken rates `{ inputPer1k, outputPer1k, cacheReadPer1k?, cacheWritePer1k?, cacheWrite1hPer1k? }`; used only when `pricing` is `"custom"`. A rate may have at most six decimal places. An omitted 5-minute or read tier prices at `inputPer1k`, an omitted 1-hour write rate prices at the dearer of the 5-minute write rate and twice `inputPer1k`, and an explicit `0` is honoured |
 | `endpoints` | `[]` | Endpoint matchers for `classifyEndpoint()`, first match wins: `{ match, class: "local" \| "cloud" (default local), runtime: "ollama" \| "vllm" \| "lmstudio" \| "openai-compat" \| "unknown" (default unknown) }`. `match` is an origin URL, a `*.suffix` hostname, or a bare hostname |
 | `local` | `{ autoDetectLoopback: true, defaultRate: { inputPer1k: 0, outputPer1k: 0 }, rateClass: "nominal", models: {}, injectUsageOptions: true }` | Local (self-hosted) settlement scope: loopback hosts classify as local without config; `models` maps exact names or trailing-`*` globs to rates; `rateClass` is `nominal` or `amortized-usd`; `injectUsageOptions` adds `stream_options.include_usage` to local OpenAI-style streams |
 | `cloud` | `{ injectUsageOptions: true }` | Cloud settlement scope: `injectUsageOptions` asks `api.openai.com` for the usage of a streamed chat completion (`stream_options.include_usage`), so the call settles at the provider's own count and not at the estimate. The caller's own `stream_options` are merged, never replaced, and an explicit `include_usage` is respected. The usage chunk the controller asked for is not passed on to a caller who did not ask for it. No other host is changed. Off: the request goes out as written and a stream with no usage settles at the estimate |

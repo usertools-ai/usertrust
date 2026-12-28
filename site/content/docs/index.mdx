@@ -11,7 +11,7 @@ Keep your keys. Keep your billing. Add `trust` in one line.
 import Anthropic from "@anthropic-ai/sdk";
 import { trust } from "usertrust";
 
-const client = await trust(new Anthropic(), { dryRun: true, budget: 50_000 }); // dryRun skips TigerBeetle for a first try
+const client = await trust(new Anthropic(), { dryRun: true, budget: 50_000 }); // dryRun skips TigerBeetle for a first try; its spend still counts against this vault's budget
 // ... governed calls ...
 await client.destroy(); // required — flushes the audit chain and releases its lock
 ```
