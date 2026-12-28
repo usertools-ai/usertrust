@@ -26,8 +26,8 @@ function makeCloudConfig(): TrustConfig {
 }
 
 describe("PRICING_TABLE", () => {
-	it("contains 86 models", () => {
-		expect(Object.keys(PRICING_TABLE)).toHaveLength(86);
+	it("contains 88 models", () => {
+		expect(Object.keys(PRICING_TABLE)).toHaveLength(88);
 	});
 
 	it("all rates are positive", () => {
@@ -420,7 +420,9 @@ describe("PRICING_TABLE_VERSION", () => {
 		// Large 3's $0.50 / $1.50.
 		// 2026-12-23: 28 more rows (22 OpenAI, 4 Google Gemini, 2 Mistral) at the rates each provider publishes on its own pricing or model page;
 		// until then each was priced at the fallback rate.
-		expect(PRICING_TABLE_VERSION).toBe("2026-12-23");
+		// 2026-12-28: claude-opus-5-6 ($4 / $20 / $0.20 hit / $5 and $8 writes) and claude-sonnet-5-6 ($2 / $10 / $0.10 hit /
+		// $2.50 and $4 writes) added at their published rates; until then both ids were priced at the fallback rate.
+		expect(PRICING_TABLE_VERSION).toBe("2026-12-28");
 	});
 });
 
@@ -617,6 +619,10 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"claude-sonnet-5": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 2, cacheWritePer1k: 25 },
 	// $2 / $10 / $0.10 hit (0.05x, footnote 2) / $2.50 5m write.
 	"claude-sonnet-5-5": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
+	// $2 / $10 / $0.10 hit (0.05x, footnote 2) / $2.50 5m write. Read 2026-12-28.
+	"claude-sonnet-5-6": { inputPer1k: 20, outputPer1k: 100, cacheReadPer1k: 1, cacheWritePer1k: 25 },
+	// $4 / $20 / $0.20 hit (0.05x, footnote 2) / $5 5m write. Read 2026-12-28.
+	"claude-opus-5-6": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2, cacheWritePer1k: 50 },
 	// $4 / $20 / $0.20 hit (0.05x) / $5 5m write.
 	"claude-opus-5-5": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2, cacheWritePer1k: 50 },
 	// $10 / $50 / $0.25 hit (0.025x, footnote 1) / $12.50 5m write.
@@ -953,6 +959,8 @@ describe("PRICING_TABLE rates audit (D1)", () => {
 		"claude-sonnet-5",
 		"claude-sonnet-5-5",
 		"claude-opus-5-5",
+		"claude-sonnet-5-6",
+		"claude-opus-5-6",
 		"claude-fable-5-1",
 		"claude-fable-5-2",
 		"claude-mythos-5",
@@ -1004,11 +1012,21 @@ describe("PRICING_TABLE rates audit (D1)", () => {
 		}
 	});
 
+	// A long agent session is almost all cache reads, and the fallback row has no cache-read rate, so those tokens were
+	// charged at its $25 input rate: this one reply cost 90,812 usertokens ($9.08) where Anthropic charges $0.17.
+	it("a cache-heavy claude-opus-5-6 reply costs its published price, not the fallback's", () => {
+		const reply = [2, 1047, 338_123, 9944, 9944] as const;
+		expect(costFromRates(getModelRates("claude-opus-5-6"), ...reply)).toBe(1682);
+		expect(costFromRates(getModelRates("claude-sonnet-5-6"), ...reply)).toBe(841);
+	});
+
 	// The 5.5 / 5.1 generation reads cache at 0.05x / 0.025x, NOT the 0.1x every
 	// older row uses. A 0.1x row overstates reads 2x-4x on exactly the traffic
 	// (cache-read-dominated sessions) that dominates a Claude Code bill.
-	it("cache-read-multiplier: 0.05x on opus-5-5 / sonnet-5-5, 0.025x on fable and mythos 5-1 / 5-2, 0.1x elsewhere", () => {
+	it("cache-read-multiplier: 0.05x on opus and sonnet 5-5 / 5-6, 0.025x on fable and mythos 5-1 / 5-2, 0.1x elsewhere", () => {
 		const mult: Record<string, number> = {
+			"claude-opus-5-6": 0.05,
+			"claude-sonnet-5-6": 0.05,
 			"claude-opus-5-5": 0.05,
 			"claude-sonnet-5-5": 0.05,
 			"claude-fable-5-1": 0.025,
@@ -1561,6 +1579,7 @@ const PAGE_1H_WRITE_PER_1K: Record<string, number> = {
 	"claude-mythos-5-1": 200,
 	"claude-mythos-5": 200,
 	"claude-mythos-preview": 500,
+	"claude-opus-5-6": 80,
 	"claude-opus-5-5": 80,
 	"claude-opus-5": 100,
 	"claude-opus-4-8": 100,
@@ -1569,6 +1588,7 @@ const PAGE_1H_WRITE_PER_1K: Record<string, number> = {
 	"claude-opus-4-5": 100,
 	"claude-opus-4-1": 300,
 	"claude-opus-4": 300,
+	"claude-sonnet-5-6": 40,
 	"claude-sonnet-5-5": 40,
 	"claude-sonnet-5": 40,
 	"claude-sonnet-4-6": 60,
