@@ -100,10 +100,12 @@ import {
 	CONVENTIONAL_NAME,
 	configSource,
 	DEFAULT_HOLD_GRACE_MS,
+	DEFAULT_URL,
 	environment,
 	environmentKey,
 	isHoldGrace,
 	keyHash,
+	nothingConfigured,
 	refusalNote,
 	refusedSettings,
 	repinFailedNote,
@@ -401,6 +403,24 @@ export function movedNoMoney(stateDir, id, { uid, fs = REAL_FS }) {
 		}
 	}
 	return null;
+}
+
+/**
+ * Whether this session has no server at all: nothing is configured now (config.mjs
+ * `nothingConfigured`), and it was not pinned to a server earlier. A session pinned while a server
+ * was configured keeps its pin for its life, so it is still that server's; only a pin that names
+ * none (the default address, no key, watch-only: made with nothing configured) counts as no pin.
+ */
+export function withoutServer({ env = environment(), payload, passwdHome, uid }) {
+	if (!nothingConfigured(env, passwdHome)) return false;
+	const id = isObject(payload) ? payload.session_id : undefined;
+	if (passwdHome === null || typeof id !== "string" || !SESSION_ID.test(id)) return true;
+	const where = stateSubdir(passwdHome, SESSIONS, { uid, create: false });
+	if (where.refused !== undefined) return where.refused === "absent";
+	const read = readPin(join(where.dir, `${id}.json`), { uid });
+	if (read.missing) return true;
+	const s = read.pin?.kind === "environment" ? read.pin.settings : null;
+	return s?.keyHash === EMPTY_KEY_HASH && s.url === DEFAULT_URL && s.mode === "watch";
 }
 
 /**

@@ -76,7 +76,7 @@ const VARIABLES = {
  */
 const HOST_VARIABLES = ["CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS"];
 
-const DEFAULT_URL = "http://127.0.0.1:4519";
+export const DEFAULT_URL = "http://127.0.0.1:4519";
 
 /**
  * The model a hold names is never a setting: it is the session's own (transcript.mjs
@@ -143,6 +143,34 @@ export function configSource({ env, passwdHome, fs = REAL_FS }) {
  */
 export function setVariables(env) {
 	return Object.values(VARIABLES).filter((name) => Object.hasOwn(env, name));
+}
+
+/**
+ * Whether NOTHING of a usertrust server is configured: no config file, and no `UT_*` variable of
+ * any name. Such a session has no server to talk to, so launch.mjs runs none of the server hooks.
+ */
+export function nothingConfigured(env, passwdHome) {
+	return (
+		configSource({ env, passwdHome }) === "environment" &&
+		!Object.keys(env).some((name) => name.startsWith("UT_"))
+	);
+}
+
+/**
+ * The daily limit's two options (plugin.json `userConfig`), which Claude Code gives a hook as
+ * variables. `limit` is in usertokens ($0.0001), rounded to the cent, and 0 for no limit: empty, 0,
+ * or `malformed` (not a plain amount, or more than nothing and still under half a cent).
+ */
+export function limitOptions(env = process.env) {
+	const raw = (env.CLAUDE_PLUGIN_OPTION_DAILY_LIMIT ?? "").trim();
+	const dollars = /^\d{1,9}(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
+	const cents = Math.round(dollars * 100);
+	const malformed = raw !== "" && (Number.isNaN(cents) || (cents === 0 && dollars > 0));
+	return {
+		limit: raw === "" || malformed ? 0 : cents * 100,
+		malformed,
+		showCost: (env.CLAUDE_PLUGIN_OPTION_SHOW_COST ?? "").trim().toLowerCase() !== "false",
+	};
 }
 
 /** The largest config file read. */
