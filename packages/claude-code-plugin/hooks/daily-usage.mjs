@@ -1,0 +1,257 @@
+// What Claude Code used today, in dollars at API prices, counted from its own transcripts for the
+// daily limit (daily-limit.mjs). Nothing is sent, and no server is involved.
+//
+// ONE RESPONSE IS ONE COST. Claude Code writes a response as several lines that share `message.id`,
+// and a resumed or forked session copies old lines into a new file. So a session's state maps each
+// id to its LARGEST cost, and the day's total is the union of every session's ids: an id in two
+// sessions counts once. A line belongs to the local calendar day of its own `timestamp`.
+//
+// STATE: <passwd home>/.local/state/usertrust/daily-limit/<YYYY-MM-DD>/session-<hash>.json, 0600:
+//   { v: 1, offsets: { <transcript path>: <bytes read> }, prompt: <ms>, messages: { <id>: [cost, ms, estimated] } }
+// Costs are in usertokens ($0.0001). The offsets and the costs they produced are ONE file, replaced
+// by a rename, and a file only ever says what reading its transcripts up to its offsets gives. So
+// hooks of one session need no lock: when two race, the loser's bytes are read again by the next
+// hook, and neither lost (the offset went with them) nor counted twice (the id is already there).
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { passwdHome } from "./config.mjs";
+import { openRegular, READ_BOUND, readRegular, writeFileAtomic } from "./lib.mjs";
+import { FALLBACK, PRICES } from "./prices.mjs";
+import { privateDir, stateSubdir } from "./private-dir.mjs";
+import { providerFigure, subagentIds, transcriptPathFor } from "./transcript.mjs";
+
+const DAY_NAME = /^\d{4}-\d{2}-\d{2}$/;
+/** Days of state kept before today. */
+const KEPT_DAYS = 7;
+/** A transcript is read this many bytes at a time; a longer line is read whole, up to MAX_LINE. */
+const BLOCK = 4 << 20;
+const MAX_LINE = 64 << 20;
+/** How long one hook reads before it saves its place and lets the next hook read on. */
+const READ_MS = 4_000;
+
+/** The local calendar day of a time, `shift` days away: its name, and its first and last ms. */
+export function dayOf(ms, shift = 0) {
+	const at = new Date(ms);
+	const start = new Date(at.getFullYear(), at.getMonth(), at.getDate() + shift);
+	const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+	const two = (n) => String(n).padStart(2, "0");
+	return {
+		name: `${start.getFullYear()}-${two(start.getMonth() + 1)}-${two(start.getDate())}`,
+		start: start.getTime(),
+		end: end.getTime(),
+	};
+}
+
+/** A name for an id of any shape, safe in a path. */
+export const hashOf = (id) => createHash("sha256").update(id).digest("hex").slice(0, 32);
+
+/** The private directory of one day's state, made if missing. Throws when it cannot be used. */
+export async function dayDir(day) {
+	const uid = typeof process.getuid === "function" ? process.getuid() : null;
+	const home = passwdHome();
+	const root = home === null ? { refused: "home" } : stateSubdir(home, "daily-limit", { uid });
+	if (root.refused !== undefined) throw new Error(`state dir refused (${root.refused})`);
+	const dir = join(root.dir, day.name);
+	const isNew = !existsSync(dir);
+	const refused = privateDir(dir, { uid });
+	if (refused !== null) throw new Error(`state dir refused (${refused})`);
+	if (isNew) {
+		const oldest = dayOf(Date.now(), -KEPT_DAYS).name;
+		for (const name of await readdir(root.dir)) {
+			if (DAY_NAME.test(name) && name < oldest) {
+				await rm(join(root.dir, name), { recursive: true, force: true });
+			}
+		}
+	}
+	return dir;
+}
+
+/** A model's row, by its exact id, then without one date suffix, as core looks it up. */
+function rowOf(model) {
+	if (typeof model !== "string") return undefined;
+	return PRICES.get(model) ?? PRICES.get(model.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, ""));
+}
+
+/**
+ * One response's cost in usertokens, as core prices it: `fromAnthropicUsage` for the counts and
+ * `costFromRates` for the sum (exact, rounded up once, at least 1). `estimated` when the model has
+ * no row and is priced at core's fallback, the dearest rates. tests/daily-prices.test.ts compares
+ * both with core. Rates have at most three decimals, so the sum below is a whole number.
+ */
+export function costOf(model, usage) {
+	const figure = (value) => providerFigure(value).count;
+	const input = figure(usage.input_tokens);
+	const read = figure(usage.cache_read_input_tokens);
+	const flat = figure(usage.cache_creation_input_tokens);
+	const { ephemeral_5m_input_tokens: five, ephemeral_1h_input_tokens: hour } =
+		usage.cache_creation ?? {};
+	const split = figure(five) + figure(hour);
+	const complete = five != null && hour != null;
+	const write = complete ? split : Math.max(split, flat);
+	// What a one-sided breakdown leaves out is a write of unstated length: the dearer, 1-hour rate.
+	const unstated = complete || (five == null && hour == null) ? 0 : write - split;
+	const write1h = figure(hour) + unstated;
+
+	const row = rowOf(model);
+	const [short, threshold, long] = row ?? FALLBACK;
+	const rates = threshold !== undefined && input + read + write > threshold ? long : short;
+	const counts = [input, figure(usage.output_tokens), read, write - write1h, write1h];
+	const sum = counts.reduce((all, n, i) => all + n * Math.round(rates[i] * 1000), 0);
+	return {
+		cost: Math.max(1, Math.floor((sum + 999_999) / 1_000_000)),
+		estimated: row === undefined,
+	};
+}
+
+/**
+ * Give `onLine` each complete line of `path` from byte `from`, and return the offset after the last
+ * one: a line with no newline yet is still being written, and is read next time. A file shorter
+ * than `from` was replaced, and is read from its start.
+ */
+export async function readLines(path, from, deadline, onLine) {
+	const { handle, info } = await openRegular(path);
+	try {
+		let at = info.size < from ? 0 : from;
+		let want = BLOCK;
+		while (at < info.size && Date.now() < deadline) {
+			const block = Buffer.allocUnsafe(Math.min(want, info.size - at));
+			let got = 0;
+			while (got < block.length) {
+				const { bytesRead } = await handle.read(block, got, block.length - got, at + got);
+				if (bytesRead === 0) break;
+				got += bytesRead;
+			}
+			const view = block.subarray(0, got);
+			const complete = view.lastIndexOf(0x0a) + 1;
+			if (complete === 0) {
+				if (got < want) break;
+				// One line longer than the block: read more of it, or step over one no entry comes near.
+				if (want >= MAX_LINE) at += got;
+				else want *= 4;
+				continue;
+			}
+			for (let start = 0; start < complete; ) {
+				const end = view.indexOf(0x0a, start);
+				onLine(view.subarray(start, end));
+				start = end + 1;
+			}
+			at += complete;
+			want = BLOCK;
+		}
+		return at;
+	} finally {
+		await handle.close().catch(() => {});
+	}
+}
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Take one transcript line into a session's state: a response's cost, or the user's prompt. */
+function takeLine(state, line, day, isMain) {
+	const prompt = isMain && line.includes('"user"') && !line.includes('"tool_result"');
+	if (!prompt && !line.includes('"usage"')) return;
+	let entry;
+	try {
+		entry = JSON.parse(line.toString("utf-8"));
+	} catch {
+		return;
+	}
+	const at = Date.parse(entry?.timestamp);
+	if (Number.isNaN(at)) return;
+	if (entry.type === "user") {
+		// Not what Claude Code adds in the user's name: a compacted conversation's summary, say.
+		const added = entry.isMeta || entry.isCompactSummary || entry.isSidechain;
+		if (prompt && !added) state.prompt = Math.max(state.prompt, at);
+		return;
+	}
+	const message = entry.message;
+	if (!isObject(message?.usage) || typeof message.id !== "string" || message.id === "") return;
+	if (message.model === "<synthetic>" || at < day.start || at >= day.end) return;
+	const { cost, estimated } = costOf(message.model, message.usage);
+	const before = state.messages.get(message.id);
+	state.messages.set(message.id, [
+		Math.max(cost, before?.[0] ?? 0),
+		Math.min(at, before?.[1] ?? at),
+		estimated ? 1 : 0,
+	]);
+}
+
+/** A session's state file, or null when there is none that can be used: it is then made again. */
+async function readState(path) {
+	try {
+		const value = JSON.parse(await readRegular(path, READ_BOUND.record));
+		if (value?.v !== 1) return null;
+		return { ...value, messages: new Map(Object.entries(value.messages)) };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Read what the session's transcripts, its own and its subagents', gained since the last hook, and
+ * save it: the session's state for `day`. Throws when a transcript cannot be read.
+ */
+export async function countSession(input, day, dir) {
+	const path = join(dir, `session-${hashOf(input.session_id)}.json`);
+	const state = (await readState(path)) ?? { v: 1, offsets: {}, prompt: 0, messages: new Map() };
+	const deadline = Date.now() + READ_MS;
+	let changed = false;
+	for (const agent of ["main", ...(await subagentIds(input))]) {
+		const transcript = transcriptPathFor(input, agent);
+		if (transcript === undefined) throw new Error("no transcript");
+		const from = state.offsets[transcript] ?? 0;
+		const to = await readLines(transcript, from, deadline, (line) =>
+			takeLine(state, line, day, agent === "main"),
+		);
+		if (to !== from) changed = true;
+		state.offsets[transcript] = to;
+	}
+	if (changed) {
+		const messages = Object.fromEntries(state.messages);
+		await writeFileAtomic(path, JSON.stringify({ ...state, messages }));
+	}
+	return state;
+}
+
+/** The cost of a map of messages: `estimated` when any of it is at the fallback rates. */
+function sumOf(messages) {
+	let cost = 0;
+	let estimated = false;
+	for (const [price, , guessed] of messages.values()) {
+		cost += price;
+		if (guessed) estimated = true;
+	}
+	return { cost, estimated };
+}
+
+/** Add `more` to `all`, each id at its largest cost. */
+function merge(all, more) {
+	for (const [id, message] of more) {
+		if (message[0] > (all.get(id)?.[0] ?? 0)) all.set(id, message);
+	}
+}
+
+/** The day's total: `state` (this session's, as just counted) and every other session's file. */
+export async function dayTotal(state, dir) {
+	const all = new Map(state.messages);
+	const names = (await readdir(dir)).filter((n) => /^session-[0-9a-f]{32}\.json$/.test(n));
+	for (const other of await Promise.all(names.map((name) => readState(join(dir, name))))) {
+		if (other !== null) merge(all, other.messages);
+	}
+	return sumOf(all);
+}
+
+/**
+ * The session's cost since the user's last prompt. A reply that began before midnight has part of
+ * its cost in the days before, which are brought up to date and added, as far back as state is kept.
+ */
+export async function replyCost(input, state, day) {
+	const since = Math.max(state.prompt || day.start, dayOf(day.start, -KEPT_DAYS + 1).start);
+	const all = new Map(state.messages);
+	for (let past = dayOf(since); past.start < day.start; past = dayOf(past.start, 1)) {
+		merge(all, (await countSession(input, past, await dayDir(past))).messages);
+	}
+	return sumOf(new Map([...all].filter(([, message]) => message[1] >= since)));
+}

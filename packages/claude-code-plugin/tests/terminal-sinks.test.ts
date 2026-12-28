@@ -10,13 +10,14 @@ const HOOKS = join(import.meta.dirname, "..", "hooks");
  * `say` (stderr, lib.mjs) and `announce` (every `systemMessage`: SessionStart's
  * banner and PreToolUse's rejected-key notice, lib.mjs) sanitize C0/DEL/C1 and
  * then clip; `deny` writes PreToolUse's one decision JSON, whose reason it
- * sanitizes the same way.
+ * sanitizes the same way, and `ask` the daily limit's question, sanitized too.
  */
 const ALLOWED: Record<string, Array<{ file: string; fn: string }>> = {
 	"process.stderr.write": [{ file: "lib.mjs", fn: "say" }],
 	"process.stdout.write": [
 		{ file: "lib.mjs", fn: "announce" },
 		{ file: "pre-tool-use.mjs", fn: "deny" },
+		{ file: "daily-limit.mjs", fn: "ask" },
 		// The probe child's one fixed token, read by the launcher and never shown to anyone.
 		{ file: "session-probe.mjs", fn: "acknowledge" },
 	],
@@ -81,14 +82,14 @@ const hookSinks = () =>
 		.flatMap((name) => sinksIn(name, readFileSync(join(HOOKS, name), "utf-8")));
 
 describe("terminal sinks: one sanitizing writer, and nothing else writes", () => {
-	it("no hook writes to stderr, stdout or a systemMessage except through say / announce / deny", () => {
+	it("no hook writes to stderr, stdout or a systemMessage except through say / announce / deny / ask", () => {
 		const raw = rawSinks(hookSinks());
 		expect(raw.map((s) => `${s.file}:${s.line} ${s.sink} in ${s.fn ?? "module scope"}`)).toEqual(
 			[],
 		);
 	});
 
-	it("the allowances are not vacuous: say, announce and deny each hold their one sink", () => {
+	it("the allowances are not vacuous: say, announce, deny and ask each hold their one sink", () => {
 		const sinks = hookSinks();
 		const held = (file: string, fn: string, sink: string) =>
 			sinks.filter((s) => s.file === file && s.fn === fn && s.sink === sink).length;
@@ -96,6 +97,7 @@ describe("terminal sinks: one sanitizing writer, and nothing else writes", () =>
 		expect(held("lib.mjs", "announce", "process.stdout.write")).toBe(1);
 		expect(held("lib.mjs", "announce", "systemMessage")).toBe(1);
 		expect(held("pre-tool-use.mjs", "deny", "process.stdout.write")).toBe(1);
+		expect(held("daily-limit.mjs", "ask", "process.stdout.write")).toBe(1);
 		expect(held("session-probe.mjs", "acknowledge", "process.stdout.write")).toBe(1);
 	});
 

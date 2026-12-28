@@ -1,0 +1,738 @@
+// The daily limit, driven as Claude Code drives it: each hook is the shell command that
+// hooks/daily-limit.json (or hooks/hooks.json, for the server hooks beside it) registers for the
+// event, with JSON on stdin and the answer on stdout. Every transcript is invented, and every home,
+// config directory and state directory is a temporary one.
+
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFile, chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const PLUGIN = join(import.meta.dirname, "..");
+const HOOKS = join(PLUGIN, "hooks");
+const ROOT = join(PLUGIN, "..", "..");
+const PRELOADS = ["passwd-home.mjs", "clock-at.mjs"]
+	.map((name) => `--import=${pathToFileURL(join(import.meta.dirname, "helpers", name)).href}`)
+	.join(" ");
+
+type Manifest = { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+const manifest = (name: string) => JSON.parse(readFileSync(join(HOOKS, name), "utf-8")) as Manifest;
+const LIMIT_HOOKS = manifest("daily-limit.json");
+const SERVER_HOOKS = manifest("hooks.json");
+
+interface Ran {
+	code: number | null;
+	stdout: string;
+	stderr: string;
+	/** The hook's one JSON answer, or null when it said nothing. */
+	answer: {
+		systemMessage?: string;
+		hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+	} | null;
+}
+
+let home: string;
+let projects: string;
+/** Noon today, so no test but the midnight ones can straddle a day. */
+let now: number;
+let server: Server | undefined;
+
+beforeEach(async () => {
+	home = realpathSync(mkdtempSync(join(tmpdir(), "utcc-limit-")));
+	projects = join(home, "projects");
+	await mkdir(projects);
+	now = new Date().setHours(12, 0, 0, 0);
+});
+
+afterEach(async () => {
+	server?.closeAllConnections();
+	server?.close();
+	server = undefined;
+	await rm(home, { recursive: true, force: true });
+});
+
+const LIMIT_20 = { CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: "20", CLAUDE_PLUGIN_OPTION_SHOW_COST: "true" };
+
+/** Run the command a hooks file registers for an event, as Claude Code would. */
+function fire(
+	event: string,
+	input: Record<string, unknown>,
+	env: Record<string, string> = LIMIT_20,
+	hooks: Manifest = LIMIT_HOOKS,
+): Promise<Ran> {
+	const command = hooks.hooks[event]?.[0]?.hooks[0]?.command;
+	if (command === undefined) throw new Error(`no hook for ${event}`);
+	return new Promise((resolve, reject) => {
+		const child = spawn("sh", ["-c", command], {
+			// Nothing of this machine's environment but the way to node.
+			env: {
+				PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+				HOME: home,
+				TEST_PASSWD_HOME: home,
+				CLAUDE_CONFIG_DIR: join(home, ".claude"),
+				CLAUDE_PLUGIN_ROOT: PLUGIN,
+				NODE_OPTIONS: PRELOADS,
+				TEST_NOW: String(now),
+				...env,
+			},
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (chunk) => {
+			stdout += chunk;
+		});
+		child.stderr.on("data", (chunk) => {
+			stderr += chunk;
+		});
+		child.on("error", reject);
+		child.on("close", (code) =>
+			resolve({ code, stdout, stderr, answer: stdout === "" ? null : JSON.parse(stdout) }),
+		);
+		child.stdin.end(JSON.stringify({ hook_event_name: event, ...input }));
+	});
+}
+
+const transcript = (session: string) => join(projects, `${session}.jsonl`);
+const subagentTranscript = (session: string, agent: string) =>
+	join(projects, session, "subagents", `agent-${agent}.jsonl`);
+const base = (session = "s1") => ({
+	session_id: session,
+	transcript_path: transcript(session),
+	permission_mode: "default",
+});
+let calls = 0;
+const call = (session = "s1", fields: Record<string, unknown> = {}) => {
+	calls += 1;
+	return {
+		...base(session),
+		tool_name: "Bash",
+		tool_input: {},
+		tool_use_id: `toolu_${calls}`,
+		...fields,
+	};
+};
+
+/** One transcript line of a response that costs `dollars`, all of it fresh input at $1 per million. */
+const response = (
+	id: string,
+	dollars: number,
+	{ at = now, model = "claude-haiku-4-5", stop = "tool_use", text = "invented" } = {},
+) =>
+	`${JSON.stringify({
+		type: "assistant",
+		timestamp: new Date(at).toISOString(),
+		message: {
+			id,
+			model,
+			role: "assistant",
+			stop_reason: stop,
+			content: [{ type: "text", text }],
+			usage: { input_tokens: Math.round(dollars * 1_000_000), output_tokens: 0 },
+		},
+	})}\n`;
+const prompt = (at = now, fields: Record<string, unknown> = {}) =>
+	`${JSON.stringify({
+		type: "user",
+		timestamp: new Date(at).toISOString(),
+		message: { role: "user", content: "invented" },
+		...fields,
+	})}\n`;
+const result = (id: string, at = now) =>
+	`${JSON.stringify({
+		type: "user",
+		timestamp: new Date(at).toISOString(),
+		message: {
+			role: "user",
+			content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: "refused" }],
+		},
+	})}\n`;
+
+async function append(path: string, ...lines: string[]): Promise<void> {
+	await mkdir(dirname(path), { recursive: true });
+	await appendFile(path, lines.join(""));
+}
+
+const decision = (ran: Ran) => ran.answer?.hookSpecificOutput?.permissionDecision;
+const reason = (ran: Ran) => ran.answer?.hookSpecificOutput?.permissionDecisionReason;
+const today = async (session = "s1", env = LIMIT_20) =>
+	/today (\S+(?: \$0\.01)?)/.exec(
+		(await fire("Stop", base(session), env)).answer?.systemMessage ?? "",
+	)?.[1];
+const stateDir = () => join(home, ".local", "state", "usertrust", "daily-limit");
+const FIRST_QUESTION =
+	"usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is $20.00. Yes allows this action and raises today's limit to $40.00. No stops this action.";
+
+describe("counting", () => {
+	it("one response written several times counts once, at its largest cost", async () => {
+		await append(
+			transcript("s1"),
+			response("m1", 1),
+			response("m1", 3),
+			response("m1", 2),
+			response("m2", 0.5),
+		);
+		expect(await today()).toBe("$3.50");
+	});
+
+	it("the same id in two sessions counts once, and each session's own responses count", async () => {
+		await append(transcript("s1"), response("shared", 2), response("a", 1));
+		await append(transcript("s2"), response("shared", 2), response("b", 4));
+		expect(await today("s1")).toBe("$3.00");
+		expect(await today("s2")).toBe("$7.00");
+		expect(await today("s1")).toBe("$7.00");
+	});
+
+	it("a last line still being written is read once it is whole", async () => {
+		const line = response("m2", 5);
+		await append(transcript("s1"), response("m1", 1), line.slice(0, 60));
+		expect(await today()).toBe("$1.00");
+		await append(transcript("s1"), line.slice(60));
+		expect(await today()).toBe("$6.00");
+	});
+
+	it("usage that arrives after a PreToolUse is counted at the next hook", async () => {
+		await append(transcript("s1"), prompt());
+		expect((await fire("PreToolUse", call())).stdout).toBe("");
+		await append(transcript("s1"), response("m1", 20.14));
+		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+	});
+
+	it("a transcript that shrank is read from its start, and nothing counts twice", async () => {
+		await append(transcript("s1"), response("m1", 1), response("m2", 2), response("m3", 3));
+		expect(await today()).toBe("$6.00");
+		await writeFile(transcript("s1"), response("m2", 2) + response("m4", 4));
+		expect(await today()).toBe("$10.00");
+	});
+
+	it("subagents count, a Workflow's included, and a fork's copy of its parent's responses does not", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		await append(subagentTranscript("s1", "a1"), response("m1", 1), response("m2", 2));
+		await append(
+			join(projects, "s1", "subagents", "workflows", "wf_1a2b3c4d-5e6", "agent-a2.jsonl"),
+			response("m3", 4),
+		);
+		expect(await today()).toBe("$7.00");
+	});
+
+	it("Claude Code's own placeholder messages, and lines that are not JSON, cost nothing", async () => {
+		await append(
+			transcript("s1"),
+			response("m1", 1),
+			response("m2", 9, { model: "<synthetic>" }),
+			'{"usage" broken\n',
+		);
+		expect(await today()).toBe("$1.00");
+	});
+
+	it("a model with no price is counted at the dearest rate, and every figure it is in says ~", async () => {
+		// $25 per million input tokens: 25 times what `response` was written for.
+		await append(transcript("s1"), prompt(), response("m1", 1, { model: "no-such-model" }));
+		expect((await fire("Stop", base())).answer?.systemMessage).toBe(
+			"usertrust: this reply ~$25.00 · today ~$25.00 of $20.00 · at API prices",
+		);
+		expect(reason(await fire("PreToolUse", call()))).toContain("has used ~$25.00 today");
+	});
+
+	it("a response belongs to the local day of its own timestamp, and the total starts again at midnight", async () => {
+		const midnight = new Date(now).setHours(24, 0, 0, 0);
+		await append(
+			transcript("s1"),
+			response("m1", 30, { at: midnight - 1 }),
+			response("m2", 1, { at: midnight }),
+		);
+		now = midnight - 1_000;
+		expect(await today()).toBe("$30.00");
+		now = midnight + 1_000;
+		expect(await today()).toBe("$1.00");
+	});
+
+	it("the local day follows the time zone, not UTC", async () => {
+		const at = Date.parse("2026-03-10T03:00:00Z");
+		await append(transcript("s1"), response("m1", 2, { at }));
+		now = Date.parse("2026-03-10T04:00:00Z");
+		expect(await today("s1", { ...LIMIT_20, TZ: "UTC" } as typeof LIMIT_20)).toBe("$2.00");
+		const west = { ...LIMIT_20, TZ: "America/Los_Angeles" } as typeof LIMIT_20;
+		expect(await today("s1", west)).toBe("$2.00");
+		expect((await readdir(stateDir())).sort()).toEqual(["2026-03-09", "2026-03-10"]);
+	});
+
+	it("hooks running at the same moment, of one session and of two, neither lose nor double a cost", async () => {
+		for (const [n, session] of ["s1", "s2"].entries()) {
+			for (let i = 0; i < 50; i += 1) {
+				await append(transcript(session), response(`m${n}_${i}`, 0.1));
+			}
+		}
+		await Promise.all(
+			["s1", "s2", "s1", "s2", "s1", "s1"].map((session) => fire("PreToolUse", call(session))),
+		);
+		await append(transcript("s1"), response("late", 1));
+		expect(await today("s1")).toBe("$11.00");
+		expect(await today("s2")).toBe("$11.00");
+	});
+
+	it("state is private, and a day's is removed once it is more than seven days old", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		const start = now;
+		await today();
+		const [day] = await readdir(stateDir());
+		expect((await stat(join(stateDir(), day as string))).mode & 0o777).toBe(0o700);
+		const [file] = await readdir(join(stateDir(), day as string));
+		expect((await stat(join(stateDir(), day as string, file as string))).mode & 0o777).toBe(0o600);
+		now = new Date(start).setDate(new Date(start).getDate() + 7);
+		await today();
+		expect(await readdir(stateDir())).toContain(day);
+		now = new Date(start).setDate(new Date(start).getDate() + 8);
+		await today();
+		expect(await readdir(stateDir())).not.toContain(day);
+	});
+});
+
+describe("asking", () => {
+	it("asks once the total reaches the limit, and says nothing before", async () => {
+		await append(transcript("s1"), response("m1", 19.99));
+		expect((await fire("PreToolUse", call())).stdout).toBe("");
+		await append(transcript("s1"), response("m2", 0.15));
+		const ran = await fire("PreToolUse", call());
+		expect(ran.code).toBe(0);
+		expect(ran.answer).toEqual({
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				permissionDecision: "ask",
+				permissionDecisionReason: FIRST_QUESTION,
+			},
+		});
+	});
+
+	it("a total exactly at the limit is asked about", async () => {
+		await append(transcript("s1"), response("m1", 20));
+		expect(decision(await fire("PreToolUse", call()))).toBe("ask");
+	});
+
+	it.each(["default", "plan", "acceptEdits", "auto", "dontAsk", "bypassPermissions"])(
+		"asks in %s mode",
+		async (permission_mode) => {
+			await append(transcript("s1"), response("m1", 20.14));
+			expect(decision(await fire("PreToolUse", call("s1", { permission_mode })))).toBe("ask");
+		},
+	);
+
+	it.each(["AskUserQuestion", "ExitPlanMode", "EndConversation", "SubagentHandback"])(
+		"never asks about %s",
+		async (tool_name) => {
+			await append(transcript("s1"), response("m1", 20.14));
+			expect((await fire("PreToolUse", call("s1", { tool_name }))).stdout).toBe("");
+		},
+	);
+
+	it.each(["PostToolUse", "PostToolUseFailure"])(
+		"Yes, known by %s, raises the limit for every session, and the next question names it",
+		async (event) => {
+			await append(transcript("s1"), response("m1", 20.14));
+			await append(transcript("s2"), response("m2", 0.01));
+			const asked = call();
+			expect(decision(await fire("PreToolUse", asked))).toBe("ask");
+			await fire(event, asked);
+			expect((await fire("PreToolUse", call("s1"))).stdout).toBe("");
+			expect((await fire("PreToolUse", call("s2"))).stdout).toBe("");
+			expect((await fire("Stop", base())).answer?.systemMessage).toContain("of $40.00 ·");
+			await append(transcript("s2"), response("m3", 20));
+			expect(reason(await fire("PreToolUse", call("s2")))).toBe(
+				"usertrust: Claude Code has used $40.15 today at API prices. Today's limit is $40.00. Yes allows this action and raises today's limit to $60.00. No stops this action.",
+			);
+		},
+	);
+
+	it("No leaves nothing behind: the next call is asked again, with the same raise", async () => {
+		await append(transcript("s1"), response("m1", 20.14));
+		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+		// A call that was never asked about ran meanwhile: it answers nothing.
+		await fire("PostToolUse", call());
+		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+	});
+
+	it("two questions at once, both answered Yes, raise the limit once", async () => {
+		await append(transcript("s1"), response("m1", 20.14));
+		await append(transcript("s2"), response("m2", 0.01));
+		await fire("Stop", base("s1"));
+		const asked = [call("s1"), call("s1"), call("s2")];
+		const ran = await Promise.all(asked.map((one) => fire("PreToolUse", one)));
+		expect(ran.map(decision)).toEqual(["ask", "ask", "ask"]);
+		await Promise.all(asked.map((one) => fire("PostToolUse", one)));
+		expect((await fire("Stop", base())).answer?.systemMessage).toContain("of $40.00 ·");
+	});
+
+	it("a total past the next raise is offered the next multiple above it", async () => {
+		await append(transcript("s1"), response("m1", 60));
+		expect(reason(await fire("PreToolUse", call()))).toContain("raises today's limit to $80.00.");
+	});
+
+	it("a changed setting applies to the next call, with the day's raise still added", async () => {
+		await append(transcript("s1"), response("m1", 20.14));
+		const asked = call();
+		await fire("PreToolUse", asked);
+		await fire("PostToolUse", asked);
+		const five = { CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: "5" };
+		expect((await fire("PreToolUse", call(), five)).stdout).toBe("");
+		await append(transcript("s1"), response("m2", 5));
+		expect(reason(await fire("PreToolUse", call(), five))).toContain(
+			"$25.14 today at API prices. Today's limit is $25.00. Yes allows this action and raises today's limit to $30.00.",
+		);
+	});
+
+	it("a raise ends at midnight", async () => {
+		const midnight = new Date(now).setHours(24, 0, 0, 0);
+		now = midnight - 60_000;
+		await append(transcript("s1"), response("m1", 20.14));
+		const asked = call();
+		await fire("PreToolUse", asked);
+		await fire("PostToolUse", asked);
+		now = midnight + 60_000;
+		await append(transcript("s1"), response("m2", 20.14));
+		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+	});
+
+	describe("a subagent launch", () => {
+		const launch = (fields: Record<string, unknown> = {}) =>
+			call("s1", { tool_name: "Agent", tool_input: { subagent_type: "Explore" }, ...fields });
+		const started = (fields: Record<string, unknown> = {}) => ({
+			...base(),
+			agent_id: "a1",
+			agent_type: "Explore",
+			...fields,
+		});
+
+		it.each(["Agent", "Task"])(
+			"asked as %s, is answered by the subagent's start, so its own calls are not asked again",
+			async (tool_name) => {
+				await append(transcript("s1"), response("m1", 20.14));
+				expect(decision(await fire("PreToolUse", launch({ tool_name })))).toBe("ask");
+				await fire("SubagentStart", started());
+				expect((await fire("PreToolUse", call("s1", { agent_id: "a1" }))).stdout).toBe("");
+			},
+		);
+
+		it("answered No is not read as a Yes by a subagent that starts later", async () => {
+			await append(transcript("s1"), response("m1", 20.14));
+			const refused = launch();
+			await fire("PreToolUse", refused);
+			await append(transcript("s1"), result(refused.tool_use_id));
+			await fire("SubagentStart", started());
+			expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+		});
+
+		it("is not answered by another session's subagent, nor by one of another type", async () => {
+			await append(transcript("s1"), response("m1", 20.14));
+			await fire("PreToolUse", launch());
+			await fire("SubagentStart", started({ session_id: "s2" }));
+			await fire("SubagentStart", started({ agent_type: "Plan" }));
+			expect(decision(await fire("PreToolUse", call()))).toBe("ask");
+		});
+
+		it("a subagent's start answers no question about any other tool", async () => {
+			await append(transcript("s1"), response("m1", 20.14));
+			await fire("PreToolUse", call());
+			await fire("SubagentStart", started());
+			expect(decision(await fire("PreToolUse", call()))).toBe("ask");
+		});
+	});
+});
+
+describe("showing the cost", () => {
+	it("the reply is everything since the user's last prompt, subagents included", async () => {
+		await append(
+			transcript("s1"),
+			prompt(now - 50_000),
+			response("m1", 4, { at: now - 40_000 }),
+			prompt(now - 30_000),
+			response("m2", 0.01, { at: now - 20_000 }),
+			// Not the user's: Claude Code writes these in their name.
+			prompt(now - 9_000, { isMeta: true }),
+			result("toolu_x", now - 8_000),
+			response("m3", 0.01, { at: now - 7_000 }),
+		);
+		await append(subagentTranscript("s1", "a1"), response("m4", 0.1, { at: now - 10_000 }));
+		expect((await fire("Stop", base())).answer).toEqual({
+			systemMessage: "usertrust: this reply $0.12 · today $4.12 of $20.00 · at API prices",
+		});
+		expect((await fire("Stop", base(), {})).answer?.systemMessage).toBe(
+			"usertrust: this reply $0.12 · today $4.12 · at API prices",
+		);
+	});
+
+	it("less than a cent says so", async () => {
+		await append(transcript("s1"), prompt(), response("m1", 0.002));
+		expect((await fire("Stop", base())).answer?.systemMessage).toBe(
+			"usertrust: this reply under $0.01 · today under $0.01 of $20.00 · at API prices",
+		);
+	});
+
+	it("a reply that crossed midnight costs all of it, and today only its part", async () => {
+		const midnight = new Date(now).setHours(24, 0, 0, 0);
+		now = midnight + 5_000;
+		await append(
+			transcript("s1"),
+			prompt(midnight - 9_000),
+			response("m1", 2, { at: midnight - 5_000 }),
+			response("m2", 1, { at: midnight + 1_000 }),
+		);
+		expect((await fire("Stop", base())).answer?.systemMessage).toContain(
+			"this reply $3.00 · today $1.00 of",
+		);
+	});
+
+	it("waits for a final response that reaches the transcript after Stop began", async () => {
+		await append(transcript("s1"), prompt(), response("m1", 1));
+		const last = "the final words";
+		const ran = fire("Stop", { ...base(), last_assistant_message: last });
+		// timing: written while the hook waits up to 2 s for it; before it starts is also correct
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await append(transcript("s1"), response("m2", 1, { stop: "end_turn", text: last }));
+		expect((await ran).answer?.systemMessage).toContain("this reply $2.00");
+	});
+
+	it("show_cost off shows nothing, and still counts for the other sessions' limit", async () => {
+		await append(transcript("s1"), response("m1", 20.14));
+		await append(transcript("s2"), prompt());
+		const quiet = { ...LIMIT_20, CLAUDE_PLUGIN_OPTION_SHOW_COST: "false" };
+		expect((await fire("Stop", base("s1"), quiet)).stdout).toBe("");
+		expect(reason(await fire("PreToolUse", call("s2"), quiet))).toBe(FIRST_QUESTION);
+	});
+});
+
+describe("the settings", () => {
+	const start = async (env: Record<string, string>) =>
+		(await fire("SessionStart", { ...base(), source: "startup" }, env)).answer?.systemMessage;
+
+	it("SessionStart says the limit in one line", async () => {
+		expect(await start(LIMIT_20)).toBe(
+			"usertrust: your daily limit is $20.00 at API prices. Claude Code asks you when today's total reaches it.",
+		);
+	});
+
+	it.each(["twenty", "-5", "1e3", "$20", "0.001", "NaN"])(
+		"a malformed limit (%s) is no limit, and SessionStart says so",
+		async (value) => {
+			const env = { CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: value };
+			expect(await start(env)).toBe(
+				"usertrust: the daily limit setting is not an amount in dollars, so no limit is set.",
+			);
+			await append(transcript("s1"), response("m1", 99));
+			expect((await fire("PreToolUse", call(), env)).stdout).toBe("");
+		},
+	);
+
+	it.each([
+		{},
+		{ CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: "" },
+		{ CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: "0" },
+	])("no limit (%o) never asks, and SessionStart says how to set one", async (env) => {
+		expect(await start(env as Record<string, string>)).toBe(
+			'usertrust: no daily limit is set. To set one, run /config and fill in "Daily limit in US dollars".',
+		);
+		await append(transcript("s1"), response("m1", 99));
+		expect((await fire("PreToolUse", call(), env as Record<string, string>)).stdout).toBe("");
+	});
+
+	it("the manifest declares the two options, with no field an older Claude Code rejects", () => {
+		const plugin = JSON.parse(
+			readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf-8"),
+		) as { hooks: string[]; userConfig: Record<string, Record<string, unknown>> };
+		expect(plugin.hooks).toContain("./hooks/daily-limit.json");
+		expect(plugin.userConfig.daily_limit).toMatchObject({
+			type: "number",
+			title: "Daily limit in US dollars",
+			min: 0,
+		});
+		expect(plugin.userConfig.daily_limit).not.toHaveProperty("default");
+		expect(plugin.userConfig.daily_limit).not.toHaveProperty("required");
+		expect(plugin.userConfig.show_cost).toMatchObject({
+			type: "boolean",
+			title: "Show the cost after each reply",
+			default: true,
+		});
+		for (const option of Object.values(plugin.userConfig)) {
+			expect(typeof option.description).toBe("string");
+			// An unknown key fails the whole plugin, and `options` does before v2.1.271.
+			const known = ["type", "title", "description", "default", "min"];
+			expect(Object.keys(option).filter((key) => !known.includes(key))).toEqual([]);
+		}
+	});
+
+	it("the version is one number in all three manifests, with a changelog section", () => {
+		const read = (...path: string[]) => readFileSync(join(ROOT, ...path), "utf-8");
+		const { version } = JSON.parse(read("packages/claude-code-plugin/.claude-plugin/plugin.json"));
+		const market = JSON.parse(read(".claude-plugin/marketplace.json"));
+		expect(JSON.parse(read("packages/claude-code-plugin/package.json")).version).toBe(version);
+		expect([market.version, market.plugins[0].version]).toEqual([version, version]);
+		expect(read("packages/claude-code-plugin/CHANGELOG.md")).toContain(`## [${version}]`);
+	});
+});
+
+describe("what cannot be read or counted asks nothing and stops nothing", () => {
+	it("an unreadable transcript: no question, and it is said once in the session", async () => {
+		await append(transcript("s2"), response("m1", 99));
+		await fire("Stop", base("s2"));
+		const ran = [];
+		for (const event of ["PreToolUse", "PreToolUse", "Stop"]) ran.push(await fire(event, call()));
+		expect(ran.map((r) => [r.code, decision(r)])).toEqual([
+			[0, undefined],
+			[0, undefined],
+			[0, undefined],
+		]);
+		expect(ran[0]?.answer?.systemMessage).toBe(
+			"usertrust: today's cost could not be counted (ENOENT), so the daily limit is not asking.",
+		);
+		expect(ran.slice(1).map((r) => r.stdout)).toEqual(["", ""]);
+	});
+
+	it("a damaged state file is made again from the transcript", async () => {
+		await append(transcript("s1"), response("m1", 20.14));
+		await fire("Stop", base());
+		const [day] = await readdir(stateDir());
+		const [file] = await readdir(join(stateDir(), day as string));
+		await writeFile(join(stateDir(), day as string, file as string), '{"v":1,"mess');
+		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+	});
+
+	it("a state directory others can write to is not used: no question, and SessionStart says so", async () => {
+		await append(transcript("s1"), response("m1", 99));
+		await fire("Stop", base());
+		await chmod(stateDir(), 0o777);
+		const ran = await fire("PreToolUse", call());
+		expect([ran.code, ran.stdout]).toEqual([0, ""]);
+		expect(ran.stderr).toContain("state dir refused (mode)");
+		expect((await fire("SessionStart", base())).answer?.systemMessage).toContain(
+			"cannot be counted (state dir refused (mode)), so the daily limit is not asking.",
+		);
+	});
+
+	it("input that is not JSON: exit 0, nothing on stdout", async () => {
+		const ran = await fire("PreToolUse", { session_id: "" });
+		expect([ran.code, ran.stdout]).toEqual([0, ""]);
+	});
+});
+
+describe("beside the server hooks", () => {
+	/** Every file under the home, but the daily limit's own state and the transcripts. */
+	const written = () =>
+		(readdirSync(home, { recursive: true }) as string[]).filter(
+			(name) => !name.startsWith("projects"),
+		);
+
+	/** A server that answers every authorize with `status`. */
+	async function listen(status: number): Promise<{ env: Record<string, string>; seen: string[] }> {
+		const seen: string[] = [];
+		server = createServer((req, res) => {
+			seen.push(req.url ?? "");
+			req.resume();
+			const health = req.url === "/v1/health";
+			res.writeHead(health ? 200 : status, { "content-type": "application/json" });
+			res.end(JSON.stringify(health ? { capabilities: [] } : { error: "over", reason: "over" }));
+		});
+		await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address() as AddressInfo;
+		return { env: { UT_SERVER_URL: `http://127.0.0.1:${port}`, UT_SERVER_KEY: "k" }, seen };
+	}
+
+	it("with nothing configured, no server hook says, writes or sends anything", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		for (const event of Object.keys(SERVER_HOOKS.hooks)) {
+			const ran = await fire(event, call("s1", { source: "startup" }), LIMIT_20, SERVER_HOOKS);
+			expect([event, ran.code, ran.stdout, ran.stderr]).toEqual([event, 0, "", ""]);
+		}
+		expect(written()).toEqual([]);
+	});
+
+	it.each(["UT_SERVER_URL", "UT_CC_MODE", "UT_CC_STATE_DIR", "UT_CC_CONFIG", "UT_ANYTHING"])(
+		"any one setting (%s) is a server configured: the server hooks run as they did",
+		async (name) => {
+			const env = { [name]: name === "UT_CC_STATE_DIR" ? join(home, "state") : "" };
+			const ran = await fire("SessionStart", { ...base(), source: "startup" }, env, SERVER_HOOKS);
+			expect(ran.answer?.systemMessage).toContain("usertrust: watch-only");
+			// And the limit's own hook adds no line when there is no limit to name.
+			expect((await fire("SessionStart", base(), env)).stdout).toBe("");
+		},
+	);
+
+	it("a conventional config file, even a broken one, is a server configured", async () => {
+		await mkdir(join(home, ".config", "usertrust"), { recursive: true });
+		await writeFile(join(home, ".config", "usertrust", "claude-code.json"), "{");
+		const ran = await fire("SessionStart", { ...base(), source: "startup" }, {}, SERVER_HOOKS);
+		expect(ran.answer?.systemMessage).toContain("refused");
+	});
+
+	it("a session that started with a server stays that server's when its settings go away", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		const { env } = await listen(500);
+		await fire("SessionStart", { ...base(), source: "startup" }, env, SERVER_HOOKS);
+		const ran = await fire("PreToolUse", call(), {}, SERVER_HOOKS);
+		expect(ran.stderr).toContain("pin: key changed");
+	});
+
+	it("a session an earlier version pinned with nothing configured is silent too", async () => {
+		const sessions = join(home, ".local", "state", "usertrust", "sessions");
+		await mkdir(sessions, { recursive: true, mode: 0o700 });
+		const settings = {
+			url: "http://127.0.0.1:4519",
+			mode: "watch",
+			failOpen: false,
+			stateDir: join(home, ".claude", "usertrust-cc"),
+			usage: "transcript",
+			sendContent: true,
+			keyHash: "e3b0c44298fc1c14",
+		};
+		const pin = { v: 1, kind: "environment", createdAt: new Date(now).toISOString(), settings };
+		await writeFile(join(sessions, "s1.json"), JSON.stringify(pin), { mode: 0o600 });
+		const ran = await fire("PreToolUse", call(), {}, SERVER_HOOKS);
+		expect([ran.stdout, ran.stderr]).toEqual(["", ""]);
+	});
+
+	it("a server's refusal and a question on one call: the refusal is the stricter answer", async () => {
+		await append(transcript("s1"), response("m1", 20.14));
+		const { env, seen } = await listen(402);
+		const both = { ...LIMIT_20, ...env, UT_CC_MODE: "enforce" };
+		const one = call();
+		const ran = await Promise.all([
+			fire("PreToolUse", one, both, SERVER_HOOKS),
+			fire("PreToolUse", one, both),
+		]);
+		expect(seen).toContain("/v1/authorize");
+		expect(ran.map(decision)).toEqual(["deny", "ask"]);
+		// The documented rule: "precedence is `deny` > `defer` > `ask` > `allow`"
+		// (https://code.claude.com/docs/en/hooks#pretooluse-decision-control).
+		const order = ["deny", "defer", "ask", "allow"];
+		const decided = ran
+			.map(decision)
+			.sort((a, b) => order.indexOf(a ?? "") - order.indexOf(b ?? ""));
+		expect(decided[0]).toBe("deny");
+		// The call never ran, so the question is not a Yes.
+		expect(decision(await fire("PreToolUse", call(), both))).toBe("ask");
+	});
+});
+
+describe("a 50 MB transcript", () => {
+	it("is read whole once, and after that only what it gained", async () => {
+		const filler = `${JSON.stringify({ type: "user", timestamp: new Date(now).toISOString(), message: { content: [{ type: "tool_result", content: "x".repeat(8_000) }] } })}\n`;
+		const block = Array.from({ length: 5 }, () => filler).join("");
+		const parts: string[] = [];
+		for (let i = 0; i < 1_250; i += 1) parts.push(block, response(`m${i}`, 0.01));
+		await append(transcript("s1"), parts.join(""));
+		const { size } = await stat(transcript("s1"));
+		expect(size).toBeGreaterThan(50_000_000);
+		expect((await fire("PreToolUse", call())).stdout).toBe("");
+		const [day] = await readdir(stateDir());
+		const files = await readdir(join(stateDir(), day as string));
+		const state = files.find((name) => name.startsWith("session-")) as string;
+		const saved = JSON.parse(await readFile(join(stateDir(), day as string, state), "utf-8"));
+		expect(saved.offsets[transcript("s1")]).toBe(size);
+		// What was read is not read again: destroy it, keeping its length, and add one response.
+		await writeFile(transcript("s1"), Buffer.alloc(size, 0x20));
+		await append(transcript("s1"), response("m_last", 7.64));
+		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+	});
+});
