@@ -646,6 +646,27 @@ The provenance attestation records the commit the workflow was dispatched on (th
 the release commit, the one CI tested); the release commit differs from it only in the six
 `version` fields and the sibling pins.
 
+## After a release: the docs on usertrust.ai
+
+A release is not finished until <https://usertrust.ai/docs/> shows it. The site copies its docs
+from a release tag, not from `master`, so a merged correction is not live until a release carries
+it and the site has moved to that release.
+
+1. Merge the site's docs update for the new tag, once its checks and review have passed.
+2. Publish the site.
+3. Check what is live. Every docs page names the release it was built from:
+
+   ```bash
+   curl -sL https://usertrust.ai/docs/ | grep -o 'usertrust-docs-source" content="[^"]*"'
+   ```
+
+   It must name the tag just released, `v<version>`. The install prompt on the home page must
+   name the same version.
+
+Before you cut the next release, run that check again. If the live docs name an older release than
+npm's `latest`, publish the docs first. A security fix does not wait for this: release it, then
+bring the docs up to date the same day.
+
 ## Republishing
 
 Dispatch the Release workflow **on the tag** (`Use workflow from` → tag `v<version>`) with

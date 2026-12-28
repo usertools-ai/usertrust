@@ -1,0 +1,124 @@
+---
+title: createGovernor()
+description: Govern an AI call you make yourself, in two steps, without wrapping a provider client.
+---
+
+`createGovernor()` returns a governor that holds budget before your AI call (`authorize`) and charges it afterwards (`settle`), or gives the hold back (`abort`, `release`). Use it when you call a model through your own HTTP code, a streaming library or another runtime, so there is no provider client for `trust()` to wrap.
+
+It is imported from `usertrust/headless`. The governor runs the same policy rules, budget checks, pricing and audit chain as `trust()`, and it writes to the same vault.
+
+## Example
+
+```typescript
+import { createGovernor } from "usertrust/headless";
+
+const governor = await createGovernor({
+  budget: 100_000,   // usertokens ($10.00)
+  dryRun: true,      // no TigerBeetle; see "What needs TigerBeetle"
+});
+
+const auth = await governor.authorize({
+  model: "claude-opus-5-6",
+  estimatedInputTokens: 500,
+  maxOutputTokens: 1024,
+});
+
+try {
+  // ... make your own call to the provider here ...
+  const receipt = await governor.settle(auth, {
+    inputTokens: 480,    // from the provider's usage block
+    outputTokens: 210,
+    usageSource: "provider",
+  });
+  console.log(receipt.cost, receipt.budgetRemaining);
+} catch (err) {
+  await governor.abort(auth, err);   // gives the hold back
+  throw err;
+}
+
+await governor.destroy();
+```
+
+In this run the hold was 245 usertokens. The receipt said `cost: 62`, `settled: true`, `budgetRemaining: 99938` and `provider: "headless"`.
+
+## Signature
+
+```typescript
+async function createGovernor(opts?: GovernorOpts): Promise<Governor>
+```
+
+## GovernorOpts
+
+`GovernorOpts` is `TrustOpts` without `allowUngoverned`, plus two options of its own. A key it does not declare is refused by name before anything is read, and `allowUngoverned` is refused the same way. `proxy` throws, as it does in `trust()`. The shared options are described under [TrustOpts](/docs/api/trust#trustopts).
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `budget` | Config value, else `50_000` | Total usertoken budget. |
+| `dryRun` | `false` | Skip TigerBeetle. Also on when `USERTRUST_DRY_RUN=true`. |
+| `vaultBase` | `process.cwd()` | Directory that holds `.usertrust/`. |
+| `configPath`, `tier`, `pii`, `scope` | Config values | Same as `trust()`. |
+| `parentUserId` | Config value, else unset | Ledger identity for cost-center envelopes. See [Agent budgets](/docs/api/agent-budgets). |
+| `endpoint` | Cloud | Default endpoint scope for pricing. A call can override it in `authorize()`. Trusted-operator input only. |
+| `maxHoldTtlMs` | `3_600_000` (one hour) | The longest life `authorize()` may ask a hold for. An integer from `300_000` up, else `RangeError`. |
+| `installSignalHandlers` | `true` | Installs one `beforeExit`, `SIGTERM` and `SIGINT` listener that calls `destroy()`. Set `false` when your process owns shutdown. |
+
+## Governor
+
+| Member | What it does |
+|--------|--------------|
+| `authorize(params)` | Checks policy and budget, reserves an estimated cost, and returns an `Authorization` handle. Throws `PolicyDeniedError` or `InsufficientBalanceError` when it refuses. |
+| `settle(auth, params?)` | Charges the real usage, writes an `llm_call` event and returns a `TrustReceipt`. |
+| `abort(auth, error?)` | The call failed. Gives the hold back and writes `llm_call_failed`. Returns `{ aborted: true }`, or `{ aborted: false }` when the governor no longer holds it. |
+| `release(auth, reason?)` | The hold is no longer needed and nothing failed. Writes `hold_released`. Returns `{ released: boolean }`. Unlike `abort`, it does not count against the circuit breaker. |
+| `recordUnheldSettlement(params)` | A settle arrived for a hold this governor does not have. Writes a `settlement_unrecoverable` record and charges nothing. |
+| `budgetRemaining()` | `budget - spent - holds in flight`, in usertokens. |
+| `budgetContext(envelopes)` | Reads the balance of each cost-center envelope. See [Agent budgets](/docs/api/agent-budgets). |
+| `estimateCost(model, inputTokens, outputTokens)` | Cost in usertokens. |
+| `estimateInputTokens(messages)` | Input-token estimate for a messages array. |
+| `destroy()` | Voids the holds still open, records each one, flushes the audit writer. Calling it again returns the same teardown. |
+| `config` | The loaded configuration, read-only. |
+
+After `destroy()`, `authorize()` throws `Governor has been destroyed`. Settling the same handle twice throws `Authorization <id> is not active (already settled or aborted)`.
+
+## authorize()
+
+| Field | Description |
+|-------|-------------|
+| `model` | Required. The model id, for example `claude-opus-5-6`. |
+| `estimatedInputTokens` | Fresh input tokens. If omitted, estimated from `messages`. |
+| `maxOutputTokens` | Sizes the hold. Default `4096`. |
+| `estimatedCacheReadTokens`, `estimatedCacheWriteTokens` | Cache tiers, non-negative integers. When you pass them, `estimatedInputTokens` should count fresh input only. |
+| `messages`, `params` | Scanned by PII detection and passed to policy rules. |
+| `actor`, `principal`, `job`, `jobType`, `typeSource`, `usageFrom` | Labels recorded on the call's audit records. They pick no account and price nothing. |
+| `holdTtlMs` | How long the hold should live. See below. |
+| `endpoint` | Endpoint scope for this call, overriding the governor's. |
+
+Call `authorize()` inside `withCostCenter()` to charge the call to a cost-center envelope. The scope is read when `authorize()` runs; `settle()` and `abort()` take the attribution from the handle, so they can run later and elsewhere.
+
+### Hold lifetime
+
+A hold lives `LEDGER_HOLD_TIMEOUT_MS` (five minutes) by default. `holdTtlMs` asks for longer: it is clamped between five minutes and the governor's `maxHoldTtlMs` and rounded up to whole seconds, and a value that is not a positive integer throws `TypeError`. With TigerBeetle, the ledger expires the hold itself and the handle's `holdTimeoutMs` says what was used. The governor has no timer of its own: it keeps counting a hold in `budgetRemaining()` until you settle, abort or release it, or call `destroy()`.
+
+## settle()
+
+| Field | Description |
+|-------|-------------|
+| `inputTokens`, `outputTokens` | Fresh input and output tokens. Pass both, even when one is `0`, to be charged from your counts. |
+| `cacheReadTokens`, `cacheWriteTokens`, `cacheWrite1hTokens` | Cache tiers. `inputTokens` must not include them. |
+| `usageSource` | `"provider"` or `"estimated"`. A `"provider"` label over an incomplete report still yields `"estimated"` and no `usage`. |
+| `chunksDelivered` | Chunks you delivered, for a streamed call. |
+| `computeMs` | Compute time, for local runtimes. Lands on `receipt.meter.computeMs`. |
+
+If you report less than both counts, or call `settle(auth)` with nothing, the charge is the pre-call estimate (the call above would cost `225`) and the receipt says `usageSource: "estimated"`.
+
+## Streaming
+
+The governor has no stream wrapper. Authorize before you open the stream, count the usage the provider reports at the end, then call `settle()` with those counts and `chunksDelivered`. If the stream fails, call `abort()`.
+
+## What needs TigerBeetle
+
+Without `dryRun`, `createGovernor()` connects to TigerBeetle, and throws `LedgerUnavailableError` when none answers. With `dryRun: true` there is no ledger: policy, PII checks, pricing and the audit chain still run, but no hold is placed at the ledger, a cost center is not debited, `budgetContext()` returns `[]` and `holdTimeoutMs` is absent.
+
+<Callout type="warn">
+Dry-run spend is saved. `settle()` writes the running total to `.usertrust/spend-ledger.json`, and a new governor on the same vault starts from it. After the example, `spend-ledger.json` held `{"budgetSpent":62,...}` and a second governor on that vault reported `99938` remaining. Use a temporary `vaultBase` for tests.
+</Callout>

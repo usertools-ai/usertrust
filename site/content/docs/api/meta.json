@@ -1,4 +1,4 @@
 {
 	"title": "API Reference",
-	"pages": ["trust", "config", "errors", "types", "pricing"]
+	"pages": ["trust", "governor", "actions", "agent-budgets", "config", "errors", "types", "pricing"]
 }

@@ -1,0 +1,116 @@
+---
+title: governAction()
+description: Record and charge a non-AI action, such as a tool call or an API request, against the same budget and audit chain.
+---
+
+`governAction()` runs a function you give it under the same policy gate, budget and audit chain as a governed AI call. Use it for work that costs something but is not a model call: a paid API request, a shell command, a file operation or a tool an agent uses.
+
+It is a method of the client `trust()` returns. The headless governor from [`createGovernor()`](/docs/api/governor) has no `governAction()`; to charge a non-AI action there, use `authorize()` and `settle()` with a model name you choose.
+
+## Example
+
+```typescript
+import Anthropic from "@anthropic-ai/sdk";
+import { trust } from "usertrust";
+
+const client = await trust(new Anthropic(), { budget: 10_000, dryRun: true });
+
+const { result, receipt } = await client.governAction(
+  {
+    kind: "tool_use",
+    name: "send_invoice",
+    cost: 150,                       // usertokens, stated by you
+    params: { invoiceId: "inv_42" }, // checked and recorded
+  },
+  async () => ({ sent: true }),      // your function
+);
+
+console.log(result);
+console.log(receipt.cost, receipt.model, receipt.provider, receipt.budgetRemaining);
+```
+
+Output:
+
+```text
+{ sent: true }
+150 send_invoice tool_use 9850
+```
+
+## Signature
+
+```typescript
+governAction<R>(
+  action: ActionDescriptor,
+  execute: () => Promise<R>,
+): Promise<GovernedActionResult<R>>
+```
+
+### ActionDescriptor
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `kind` | `ActionKind` | `"llm_call"`, `"tool_use"`, `"file_access"`, `"shell_command"` or `"api_request"`. It names the audit event and the circuit breaker. The type is not checked at run time. |
+| `name` | `string` | A label such as `"curl"` or a tool name. |
+| `cost` | `number` | The charge in usertokens, in the same unit as the budget. You state it; usertrust does not measure it. Must be finite and at least `0`, else `Error: action.cost must be a non-negative finite number`. |
+| `params` | `Record<string, unknown>` | Passed to policy rules, scanned for PII and prompt injection, and recorded on the event. |
+| `actor` | `string` | Who ran it. Default `"local"`. |
+
+### GovernedActionResult
+
+```typescript
+interface GovernedActionResult<T> {
+  result: T;            // what your function returned, untouched
+  receipt: TrustReceipt;
+}
+```
+
+## The receipt
+
+The receipt is a normal [`TrustReceipt`](/docs/api/trust#trustreceipt) with these values:
+
+| Field | Value for an action |
+|-------|---------------------|
+| `model` | The action's `name`. |
+| `provider` | The action's `kind`. |
+| `actionKind` | The action's `kind`. |
+| `cost` | The `cost` you stated. |
+| `budgetRemaining` | Budget left after the charge. |
+| `settled` | `true` once charged; `false` if the ledger could not confirm the charge. |
+| `auditHash` | Hash of the action's event, or `"AUDIT_DEGRADED"` when the chain write failed. |
+
+There is no `usage`, `pricing` or `usageSource`: no tokens are priced. Inside `withCostCenter()` the receipt also carries `budget`.
+
+## What is checked
+
+Before `execute()` runs, in this order:
+
+1. The client is not destroyed, and `cost` is valid.
+2. The circuit breaker for the action's `kind` is not open. After five failed actions of one kind in a row it throws `CircuitOpenError` for that kind until the reset time passes (60 s by default). Other kinds are not affected.
+3. The policy gate runs with `action_kind`, `action_name` and `estimated_cost` available to rules, plus the remaining budget. The built-in rule refuses a charge that would take the budget below zero. A refusal throws `PolicyDeniedError` and writes a `policy_denied` event.
+4. `params` is scanned. With `pii: "block"`, PII in `params` is refused; with `"warn"` or `"redact"`, the copy written to the audit event is redacted and `execute()` still receives your original object. With `injection: "block"`, an injection pattern in `params` is refused.
+5. The budget is reserved. With TigerBeetle, the ledger refuses a charge it cannot cover with `InsufficientBalanceError`.
+
+After `execute()` returns, the action's event is written, then the cost is committed, then the charge is posted.
+
+## What is not checked
+
+- **The cost.** A `cost` of `1` for something that cost `500` is charged as `1`.
+- **The result.** What `execute()` returns is not scanned and not recorded.
+- **The name, the kind and `actor`.** They are recorded as given and are not scanned.
+- **The work itself.** usertrust does not sandbox `execute()`. It can do anything your process can.
+
+## When the action fails
+
+If `execute()` throws, nothing is charged, the hold is given back, an `<kind>_failed` event is written with the error text (shortened to 200 characters), the failure counts toward that kind's circuit breaker, and your original error is rethrown.
+
+## What needs TigerBeetle
+
+Policy, PII and injection checks, the audit chain and the circuit breaker all work in `dryRun`. Without a ledger, `budgetRemaining` is tracked in the process and in the vault only, and the hold and charge are not posted anywhere. With `dryRun: false`, a TigerBeetle must be running, and the charge is a real ledger transfer.
+
+<Callout type="warn">
+Dry-run spend is saved. `governAction()` adds to `.usertrust/spend-ledger.json` in the vault, so a later client on the same vault starts with less budget. Use a temporary `vaultBase` for tests.
+</Callout>
+
+<Callout type="info">
+Use a whole number for `cost`. A dry run accepts a fraction such as `1.5`, but with a ledger the same action is refused before your function runs, with a `LedgerUnavailableError` that names the fraction.
+</Callout>
