@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-28
+
 ### Fixed
 
 - **`claude-opus-5-6` and `claude-sonnet-5-6` are priced at their published rates, not at the fallback rate; `PRICING_TABLE_VERSION` is `2026-12-28`.** Neither id had a row, so each call was metered at the fallback rate (250 in / 1250 out), marked `rateSource: "fallback"` and `unknown: true`. The fallback has no cache-read rate, so cached tokens were charged as fresh input: one Opus 5.6 reply that read 338,123 tokens from the cache was metered at $9.08, where Anthropic's prices come to $0.17. **What a user sees: the same call now costs less, and a budget lasts longer.** Anthropic's pricing page (read 2026-12-28) lists Opus 5.6 at $4 input, $20 output, $0.20 cache read, and $5 and $8 for the 5-minute and 1-hour cache writes, and Sonnet 5.6 at $2, $10, $0.10, $2.50 and $4, per million tokens. Receipts already written keep the cost they recorded. To get these prices without upgrading, add both ids to `customRates` (see `/docs/api/pricing`).
