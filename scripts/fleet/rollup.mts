@@ -83,6 +83,8 @@ export const LIST_USD_PER_MTOK: Record<string, { input: number; output: number }
 	// here), 5m write 1.25x.
 	"claude-mythos-preview": { input: 25, output: 125 },
 	"claude-mythos-5": { input: 10, output: 50 },
+	// The 5.6 rows: read from the page on 2026-12-28.
+	"claude-opus-5-6": { input: 4, output: 20 },
 	"claude-opus-5-5": { input: 4, output: 20 },
 	"claude-opus-5": { input: 5, output: 25 },
 	"claude-opus-4-8": { input: 5, output: 25 },
@@ -91,6 +93,7 @@ export const LIST_USD_PER_MTOK: Record<string, { input: number; output: number }
 	"claude-opus-4-5": { input: 5, output: 25 },
 	"claude-opus-4-1": { input: 15, output: 75 },
 	"claude-opus-4": { input: 15, output: 75 },
+	"claude-sonnet-5-6": { input: 2, output: 10 },
 	"claude-sonnet-5-5": { input: 2, output: 10 },
 	"claude-sonnet-5": { input: 2, output: 10 },
 	"claude-sonnet-4-6": { input: 3, output: 15 },
@@ -125,11 +128,13 @@ function listKeyFor(model: string): string | undefined {
 /**
  * Published cache-read multipliers that differ from the 0.1x default
  * (platform.claude.com/docs/en/about-claude/pricing, footnotes 1 and 2, retrieved
- * 2026-10-07; the 5.2 rows 2026-11-10): 0.05x on Opus 5.5 / Sonnet 5.5, 0.025x on Fable and
+ * 2026-10-07; the 5.2 rows 2026-11-10, the 5.6 rows 2026-12-28): 0.05x on Opus and Sonnet 5.5 / 5.6, 0.025x on Fable and
  * Mythos 5.1 / 5.2.
  * A flat 0.1x overstates those models' cache reads 2x / 4x in the list-price block.
  */
 const CACHE_READ_MULT_BY_MODEL: Record<string, number> = {
+	"claude-opus-5-6": 0.05,
+	"claude-sonnet-5-6": 0.05,
 	"claude-opus-5-5": 0.05,
 	"claude-sonnet-5-5": 0.05,
 	"claude-fable-5-1": 0.025,

@@ -94,8 +94,8 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// per-request tier, which is why the table version is 2026-10-11) from Anthropic's published
 	// model-pricing table (platform.claude.com/docs/en/about-claude/pricing),
 	// $/MTok x 10 = usertokens per 1k. Published multipliers: 5-minute cache write
-	// 1.25x base input; cache read 0.1x base input EXCEPT 0.05x on Opus 5.5 and
-	// Sonnet 5.5 and 0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1 (page footnotes
+	// 1.25x base input; cache read 0.1x base input EXCEPT 0.05x on Opus and
+	// Sonnet 5.5 and 5.6, and 0.025x on Fable 5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1 (page footnotes
 	// 1 and 2).
 	// (The 1-hour write is 2x; collapsing per-TTL pricing to the 5m rate is a
 	// documented approximation — operators with 1h-heavy workloads override via
@@ -273,6 +273,14 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 		cacheWritePer1k: 62.5,
 		cacheWrite1hPer1k: 100,
 	},
+	// $4 in / $20 out / $0.20 hit (0.05x, NOT 0.1x) / $5 5m write / $8 1h write. Read 2026-12-28.
+	"claude-opus-5-6": {
+		inputPer1k: 40,
+		outputPer1k: 200,
+		cacheReadPer1k: 2,
+		cacheWritePer1k: 50,
+		cacheWrite1hPer1k: 80,
+	},
 	// $4 in / $20 out / $0.20 hit (0.05x) / $5 5m write. Standard speed; fast mode
 	// ($8 / $40) is not priced here.
 	"claude-opus-5-5": {
@@ -290,6 +298,14 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 		inputPer1k: 20,
 		outputPer1k: 100,
 		cacheReadPer1k: 2,
+		cacheWritePer1k: 25,
+		cacheWrite1hPer1k: 40,
+	},
+	// $2 in / $10 out / $0.10 hit (0.05x, NOT 0.1x) / $2.50 5m write / $4 1h write. Read 2026-12-28.
+	"claude-sonnet-5-6": {
+		inputPer1k: 20,
+		outputPer1k: 100,
+		cacheReadPer1k: 1,
 		cacheWritePer1k: 25,
 		cacheWrite1hPer1k: 40,
 	},
@@ -652,7 +668,7 @@ Object.freeze(PRICING_TABLE);
  * Bump on every entry change; recorded on receipts so a metered cost can be
  * reproduced against the exact table that priced it.
  */
-export const PRICING_TABLE_VERSION = "2026-12-23";
+export const PRICING_TABLE_VERSION = "2026-12-28";
 
 /**
  * Reduce a model id to its base table key. Strips EXACTLY ONE trailing date
