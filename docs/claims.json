@@ -742,7 +742,7 @@
 			"statements": [
 				{
 					"file": "site/content/docs/concepts/merkle-proofs.mdx",
-					"text": "- **Inclusion proofs** -- prove a specific event exists in the tree"
+					"text": "- **Inclusion proofs** -- prove the event with a given hash is in the tree"
 				},
 				{
 					"file": "site/content/docs/concepts/merkle-proofs.mdx",
@@ -753,6 +753,10 @@
 				{
 					"file": "packages/core/tests/audit/merkle.test.ts",
 					"test": "generates and verifies proof for each leaf in a 4-leaf tree"
+				},
+				{
+					"file": "packages/core/tests/audit/merkle.test.ts",
+					"test": "a valid proof says nothing about which event it is for: only its leafHash does"
 				},
 				{
 					"file": "packages/core/tests/audit/merkle.test.ts",
@@ -1557,8 +1561,13 @@
 		},
 		{
 			"file": "site/content/docs/quickstart.mdx",
-			"text": "Every governed call executes a two-phase spend:",
+			"text": "Every governed call executes a two-phase spend (a dry run writes nothing to a ledger: it sets the estimate aside in the program's own memory instead):",
 			"why": "the spend lifecycle, not the audit chain"
+		},
+		{
+			"file": "site/content/docs/quickstart.mdx",
+			"text": "The policy engine still checks every call against the budget.",
+			"why": "the budget gate in a dry run, not the audit chain"
 		},
 		{
 			"file": "site/content/docs/quickstart.mdx",

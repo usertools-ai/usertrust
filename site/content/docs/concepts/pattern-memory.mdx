@@ -3,7 +3,7 @@ title: Pattern Memory
 description: Per-prompt-hash memory of which model succeeded at what cost, with a suggestion API — usertrust records and suggests; it never routes.
 ---
 
-Pattern memory records the cost and outcome of each governed LLM call by prompt hash and model, and `suggestModel()` returns the model that scored best for a given hash. It only suggests: usertrust never routes, and nothing in the SDK reads the suggestion or changes which model a call uses. It never stores the prompts themselves.
+Pattern memory records the cost and outcome of each governed LLM call that is not streamed, by prompt hash and model (streamed calls made through `trust()`, and actions, are not recorded), and `suggestModel()` returns the model that scored best for a given hash. It only suggests: usertrust never routes, and nothing in the SDK reads the suggestion or changes which model a call uses. It never stores the prompts themselves.
 
 ## Privacy by Construction
 
@@ -52,12 +52,12 @@ await getPatternStats();
 
 // Get a model suggestion based on historical patterns
 const suggested = suggestModel(hash);
-// "claude-haiku-4-5" or null if no data exists
+// "claude-haiku-5-5" or null if no data exists
 
 // Record the outcome of a call
 await recordPattern({
   promptHash: hash,
-  model: "claude-haiku-4-5",
+  model: "claude-haiku-5-5",
   cost: 42,
   success: true,
 });

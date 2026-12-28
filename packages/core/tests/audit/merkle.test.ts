@@ -127,6 +127,18 @@ describe("Merkle — inclusion proofs", () => {
 		}
 	});
 
+	it("a valid proof says nothing about which event it is for: only its leafHash does", () => {
+		const leaves = ["a", "b", "c", "d"].map((s) => createHash("sha256").update(s).digest("hex"));
+		const tree = buildMerkleTree(leaves);
+		const proofOfAnother = generateInclusionProof(1, leaves, "seg-1");
+
+		// The boolean alone accepts it, because leaf 1 really is in the tree.
+		expect(verifyInclusionProof(proofOfAnother, tree.root as string, leaves.length)).toBe(true);
+		// Comparing the leaf hash is what tells the caller the proof is not about leaf 2.
+		expect(proofOfAnother.leafHash).toBe(leaves[1]);
+		expect(proofOfAnother.leafHash).not.toBe(leaves[2]);
+	});
+
 	it("rejects proof with wrong root", () => {
 		const leaves = [makeLeaf(0), makeLeaf(1)];
 		const proof = generateInclusionProof(0, leaves, "seg-1");

@@ -46,7 +46,7 @@ try {
 
 ## Five Failure Modes
 
-The two-phase lifecycle must handle every combination of success and failure across the LLM call, the ledger, and the audit chain. Spec Section 15 defines five modes, 15.1–15.5; all five are tested (`packages/core/tests/govern/failure-modes.test.ts`) and all five are described below. A process that dies between PENDING and POST/VOID is not one of the five: that case is covered by the hold's timeout (default 5 minutes) — the reservation simply expires in TigerBeetle. The streaming path is handled and tested separately.
+The two-phase lifecycle must handle every combination of success and failure across the LLM call, the ledger, and the audit chain. Spec Section 15 defines five modes, 15.1–15.5; all five are tested (`packages/core/tests/govern/failure-modes.test.ts`) and all five are described below. A process that dies between PENDING and POST/VOID is not one of the five: that case is covered by the hold's timeout (5 minutes by default; a caller of `createGovernor()` can ask for longer with `holdTtlMs`) — the reservation simply expires in TigerBeetle. The streaming path is handled and tested separately.
 
 ### 15.1 — LLM Succeeds, POST Fails
 

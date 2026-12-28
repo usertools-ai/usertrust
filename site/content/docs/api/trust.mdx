@@ -76,7 +76,7 @@ Every governed `create()` and `generateContent()` call returns `{ response, rece
 
 ```typescript
 const { response, receipt } = await client.messages.create({
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   max_tokens: 1024,
   messages: [{ role: "user", content: "Hello" }],
 });
@@ -95,8 +95,8 @@ interface TrustReceipt {
   chainPath: string;          // Vault-relative audit chain directory — currently ".usertrust/audit"
   receiptUrl: string | null;  // Always null today — only proxy mode set it, and proxy mode throws
   settled: boolean;           // true if POST succeeded; false on failure mode 15.1 and on the estimated receipt a streaming call returns up front
-  model: string;              // Model used for the call
-  provider: string;           // "anthropic" | "openai" | "google"
+  model: string;              // Model used for the call; the action's name on a governAction() receipt
+  provider: string;           // "anthropic" | "openai" | "google"; the action's kind on a governAction() receipt
   timestamp: string;          // ISO 8601 timestamp
   auditDegraded?: boolean;    // true if a chain append for the call failed (mode 15.3; a failed rotated-receipt write, with `audit.rotation` on, is ignored and neither sets this nor degrades the writer, even under `failClosed`); its order relative to the settle varies by path and record (a capped non-stream settle posts before its shortfall record is appended); a failed `injection_detected` append in warn mode is swallowed without marking the call, so that receipt carries a normal hash and no flag even though the client is now degraded
   postedCost?: number;        // Ledger amount actually posted when capped at the hold (cost - postedCost = shortfall)
@@ -108,6 +108,7 @@ interface TrustReceipt {
   endpoint?: { class: "local" | "cloud"; runtime: LocalRuntime };
   meter?: { costBasis: "usd-proxy" | "nominal"; rateSource: RateSource; computeMs?: number };
   pricing?: { appliedRates: AppliedRates; tableVersion: string }; // Rates the cost was metered with
+  chargeFormula?: "exact-ceil-1"; // How the cost was added up and rounded; absent on receipts from before 6.0.0
   budget?: { costCenter: string; remaining: number; fraction?: number }; // Only inside withCostCenter()
 }
 ```
@@ -168,7 +169,7 @@ Google's `models.generateContentStream()` takes no `stream` flag and returns no 
 import { AuditDegradedError } from "usertrust";
 
 const { response, receipt: provisional } = await client.messages.create({
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   max_tokens: 1024,
   messages: [{ role: "user", content: "Write a poem" }],
   stream: true,
@@ -220,7 +221,7 @@ The billing claim is made in one place only: the catch around `await response.re
 
 Token counts are accumulated per-provider from stream chunks:
 - **Anthropic**: `message_start` (input tokens), `message_delta` (output tokens)
-- **OpenAI**: `usage` field on the final chunk. `chat.completions` only sends it when the request carries `stream_options: { include_usage: true }`; usertrust injects that for *local* endpoints only, so against the OpenAI cloud pass it yourself or the stream settles at the pre-call estimate (`usageSource: "estimated"`). Responses API streams carry usage on the terminal `response.completed` event with no opt-in.
+- **OpenAI**: `usage` field on the final chunk. `chat.completions` only sends it when the request carries `stream_options: { include_usage: true }`; usertrust adds that for local endpoints and for `api.openai.com` (`local.injectUsageOptions` and `cloud.injectUsageOptions`, both on by default). For any other OpenAI-compatible host pass it yourself, or the stream settles at the pre-call estimate (`usageSource: "estimated"`). Responses API streams carry usage on the terminal `response.completed` event with no opt-in.
 - **Google**: `usageMetadata` field, read from the latest chunk that carries it (each one is a running total, so nothing is summed)
 
 ## Examples
@@ -237,7 +238,7 @@ const client = await trust(new Anthropic(), {
 });
 
 const { response, receipt } = await client.messages.create({
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   max_tokens: 1024,
   messages: [{ role: "user", content: "Explain double-entry accounting" }],
 });
@@ -306,7 +307,7 @@ import { trust } from "usertrust";
 const client = await trust(new Anthropic(), { budget: 50_000 });
 
 const { response } = await client.messages.create({
-  model: "claude-fable-5",
+  model: "claude-opus-5-6",
   max_tokens: 2048,
   messages: [{ role: "user", content: "Write a short story" }],
   stream: true,

@@ -24,6 +24,8 @@ CLOSED → (failures hit threshold) → OPEN → (timeout expires) → HALF-OPEN
 ## CircuitBreaker
 
 ```typescript
+import { CircuitBreaker, CircuitBreakerRegistry, CircuitOpenError } from "usertrust";
+
 const breaker = new CircuitBreaker("anthropic", {
   failureThreshold: 5,           // trips after 5 consecutive failures
   resetTimeoutMs: 60_000,        // try again after 60 seconds

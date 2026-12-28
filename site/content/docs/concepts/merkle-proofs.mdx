@@ -5,7 +5,7 @@ description: RFC 6962 domain-separated Merkle tree for public verifiability of t
 
 usertrust builds an RFC 6962 Merkle tree over the audit chain, enabling two forms of cryptographic proof:
 
-- **Inclusion proofs** -- prove a specific event exists in the tree
+- **Inclusion proofs** -- prove the event with a given hash is in the tree
 - **Consistency proofs** -- prove a newer tree is a valid extension of an older tree
 
 These proofs can be verified by any third party without access to the full audit log.
@@ -155,7 +155,11 @@ const tree = buildMerkleTree(leaves);
 // Generate proof for event at index 42
 const proof = generateInclusionProof(42, leaves, "segment-001");
 
-// Verify against published root
-const valid = verifyInclusionProof(proof, tree.root!, leaves.length);
-// true if event 42 is genuinely part of the tree
+// Verify that the proof is about your event, then check it against the root.
+// In a real check, take the root and the tree size from somewhere you trust,
+// such as an external anchor, and not from the same data as the proof.
+const valid =
+  proof.leafHash === auditEvents[42].hash &&
+  verifyInclusionProof(proof, tree.root!, leaves.length);
+// true if event 42 is in the tree with that root
 ```
