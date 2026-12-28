@@ -639,6 +639,11 @@ spoofing (`ollama cp llama3.2 gpt-4o`) changing the regime; and
 end-user or request input; set `local.autoDetectLoopback: false` in multi-tenant deployments, since
 loopback inside a container may be a forwarding sidecar to a paid API.
 
+**The Claude Code plugin carries a generated copy of the price table.** It runs without an install step,
+so it cannot import core. `packages/claude-code-plugin/hooks/prices.mjs` is written from
+`ledger/pricing.ts` by `packages/claude-code-plugin/tests/daily-prices.test.ts`, which fails when the two
+differ. After any change to the prices, run that test with `--update` and commit the file.
+
 **Absent cache rates price at `inputPer1k` — never zero, and never a silent discount (D1).**
 `ModelRates.cacheReadPer1k` / `cacheWritePer1k` are optional; an entry that omits either means the
 provider publishes no rate for that tier, not that the tier is free. `costFromRates` resolves an
@@ -1714,7 +1719,8 @@ stopped matching the count. Adding a sanitizer means: add a bullet, and update t
   `claude-code-plugin/hooks/lib.mjs`. It is the one sanitizer behind that package's ONE writer:
   `say` for every stderr line and `announce` for every `systemMessage` (the session-start
   banner, and PreToolUse's rejected-key notice), both sanitize-then-clip, plus the
-  permission-decision reason. `tests/terminal-sinks.test.ts` walks
+  permission-decision reason (`deny`, and the daily limit's question, `ask` in `daily-limit.mjs`).
+  `tests/terminal-sinks.test.ts` walks
   every shipped `hooks/*.mjs` and fails on any other write to stderr, stdout or a `systemMessage`,
   with an injected raw write as its positive control. The writer replaced per-site sanitizing
   after review found the same class six times across two rounds. `sanitizeReason` was invisible
