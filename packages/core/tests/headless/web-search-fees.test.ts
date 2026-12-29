@@ -181,9 +181,9 @@ describe("web search fees through the headless controller", () => {
 			}
 		});
 
-		it("a cap above 10,000 searches reserves 10,000 searches' worth", async () => {
-			expect(await holdOf({ ...AUTHORIZE, webSearch: { maxSearches: 5_000_000 } })).toBe(
-				HOLD + 1_000_000,
+		it("a cap above 10,000 searches is held as stated: a hold may be for the sum of several responses", async () => {
+			expect(await holdOf({ ...AUTHORIZE, webSearch: { maxSearches: 50_000 } })).toBe(
+				HOLD + 5_000_000,
 			);
 		});
 
@@ -410,6 +410,75 @@ describe("web search fees through the headless controller", () => {
 			expect(over.receipt.cost).toBe(COST);
 		});
 
+		it("a settle that sums two responses of 6,000 searches charges 12,000: the bound is per response", async () => {
+			const two = await call(AUTHORIZE, { ...USAGE, responses: 2, webSearches: 12_000 });
+			expect(two.receipt.toolFees).toEqual(fee(12_000, 100_000));
+			expect(two.receipt.cost).toBe(COST + 1_200_000);
+			expect(two.audit.events.map((e) => e.kind)).not.toContain("usage_implausible");
+			const most = await call(AUTHORIZE, { ...USAGE, responses: 2, webSearches: 20_000 });
+			expect(most.receipt.toolFees).toEqual(fee(20_000, 100_000));
+			// One more than two responses can hold is refused, and the record states the bound that was applied.
+			const over = await call(AUTHORIZE, { ...USAGE, responses: 2, webSearches: 20_001 });
+			expect(over.receipt.cost).toBe(COST);
+			expect(over.receipt.toolFees).toBeUndefined();
+			expect(dataOf(over.audit, "usage_implausible")).toEqual([
+				{
+					model: SONNET,
+					transferId: over.receipt.transferId,
+					toolUses: { web_search: 20_001 },
+					ceilingToolUsesPerResponse: 10_000,
+					ceilingToolUses: 20_000,
+					toolFee: "none",
+				},
+			]);
+		});
+
+		it("one response of 12,000 is refused, and a `responses` that cannot be used does not widen the bound", async () => {
+			for (const responses of [
+				undefined,
+				1,
+				0,
+				-2,
+				2.5,
+				Number.NaN,
+				Number.POSITIVE_INFINITY,
+				2 ** 53,
+				"2",
+			]) {
+				const label = String(responses);
+				const one = await call(AUTHORIZE, {
+					...USAGE,
+					responses: responses as number,
+					webSearches: 12_000,
+				});
+				expect(one.receipt.cost, label).toBe(COST);
+				expect(one.receipt.toolFees, label).toBeUndefined();
+				// The record of one response, as it always was: no wider bound is stated.
+				expect(dataOf(one.audit, "usage_implausible"), label).toEqual([
+					{
+						model: SONNET,
+						transferId: one.receipt.transferId,
+						toolUses: { web_search: 12_000 },
+						ceilingToolUsesPerResponse: 10_000,
+						toolFee: "none",
+					},
+				]);
+			}
+		});
+
+		it("a hold stated for the sum of several responses covers its whole fee", async () => {
+			// Authorize does not know how many responses its settle will sum: a stated cap is held as stated.
+			expect(await holdOf({ ...AUTHORIZE, webSearch: { maxSearches: 12_000 } })).toBe(
+				HOLD + 1_200_000,
+			);
+			const { gov, engine } = await governor();
+			const auth = await gov.authorize({ ...AUTHORIZE, webSearch: { maxSearches: 12_000 } });
+			const receipt = await gov.settle(auth, { ...USAGE, responses: 2, webSearches: 12_000 });
+			expect(receipt.cost).toBe(COST + 1_200_000);
+			expect(receipt).not.toHaveProperty("postedCost");
+			expect(engine.postPendingSpend).toHaveBeenCalledWith(expect.any(String), COST + 1_200_000);
+		});
+
 		it("a refused count beside refused token counts is one record, charged at the estimate", async () => {
 			const { receipt, audit } = await call(AUTHORIZE, {
 				inputTokens: 200_000_000,
@@ -546,10 +615,15 @@ describe("web search fees through the headless controller", () => {
 
 		it("a count that cannot be used is left out, and never throws", async () => {
 			const plain = await record(USAGE);
-			for (const raw of [-1, 2.5, 10_001, Number.NaN, Number.POSITIVE_INFINITY, "3", {}]) {
+			for (const raw of [-1, 2.5, 10_000_000_001, Number.NaN, Number.POSITIVE_INFINITY, "3", {}]) {
 				const { data } = await record({ ...USAGE, webSearches: raw, webSearchSource: "counted" });
 				expect(JSON.stringify(stable(data)), String(raw)).toBe(JSON.stringify(stable(plain.data)));
 			}
+		});
+
+		it("a count of several responses is recorded: this record does not say how many it sums", async () => {
+			const { data } = await record({ ...USAGE, webSearches: 12_000 });
+			expect(data[0]).toMatchObject({ webSearches: 12_000 });
 		});
 
 		it("an exact retry is not recorded twice", async () => {

@@ -26,12 +26,15 @@ import {
 	refusedToolUseData,
 	statedWebSearches,
 	TOOL_FEES_CHARGE_FORMULA,
+	toolUseCeiling,
 	UNCAPPED_SEARCH_HOLD,
 	webSearchFees,
 	webSearchProviderOf,
 	webSearchSettleRate,
 	webSearchToolRate,
+	withRefusedToolUse,
 } from "../../src/ledger/tool-fees.js";
+import { MAX_AGGREGATED_RESPONSES, usageCeiling } from "../../src/ledger/usage.js";
 
 const SONNET = "claude-sonnet-4-6";
 
@@ -712,7 +715,7 @@ describe("web search fee: a call whose caller states its tool and its count", ()
 		}
 	});
 
-	it("worked by hand: cap x rate, a flat 1,000 with no usable cap, and 10,000 searches at most", () => {
+	it("worked by hand: cap x rate, a flat 1,000 with no usable cap, and a cap above one response's held as stated", () => {
 		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 5 })).toEqual({
 			declared: true,
 			hold: 500,
@@ -721,7 +724,9 @@ describe("web search fee: a call whose caller states its tool and its count", ()
 		for (const maxSearches of [undefined, 0, -1, 2.5, Number.NaN, "5", null]) {
 			expect(planStatedWebSearch("anthropic", SONNET, { maxSearches }).hold).toBe(1000);
 		}
-		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 1e9 }).hold).toBe(1_000_000);
+		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 1e9 }).hold).toBe(
+			100_000_000_000,
+		);
 		expect(planStatedWebSearch("openai", "gpt-4o", { tool: "web_search", maxSearches: 4 })).toEqual(
 			{
 				declared: true,
@@ -777,6 +782,40 @@ describe("web search fee: a call whose caller states its tool and its count", ()
 				refused: figure,
 			});
 		}
+		// A count that sums several responses is held to the bound of that many, by the rule the token ceilings scale by.
+		expect(statedWebSearches(12_000, undefined, 2)).toEqual({ count: 12_000, source: "provider" });
+		expect(statedWebSearches(20_001, "counted", 2)).toEqual({
+			count: 0,
+			source: "counted",
+			refused: 20_001,
+		});
+		for (const responses of [undefined, 1, 0, -2, 2.5, Number.NaN, 2 ** 53, "2"]) {
+			expect(statedWebSearches(12_000, undefined, responses), String(responses)).toEqual({
+				count: 0,
+				source: "provider",
+				refused: 12_000,
+			});
+			expect(toolUseCeiling(responses), String(responses)).toBe(10_000);
+		}
+		expect(toolUseCeiling(3)).toBe(30_000);
+		expect(toolUseCeiling(MAX_AGGREGATED_RESPONSES + 1)).toBe(10_000 * MAX_AGGREGATED_RESPONSES);
+		expect(toolUseCeiling(7)).toBe((usageCeiling(7) / usageCeiling(1)) * 10_000);
+		// A stated cap is held as stated, up to the most any settle can be charged; a request `trust()` reads is one
+		// response.
+		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 12_000 }).hold).toBe(1_200_000);
+		expect(
+			planStatedWebSearch("openai", "gpt-5.4", { tool: "web_search", maxSearches: 12_000 }).hold,
+		).toBe(1_200_000);
+		expect(
+			planStatedWebSearch("anthropic", SONNET, {
+				maxSearches: 10_000 * MAX_AGGREGATED_RESPONSES + 1,
+			}).hold,
+		).toBe(1_000_000 * MAX_AGGREGATED_RESPONSES);
+		expect(
+			planWebSearch("anthropic", SONNET, {
+				tools: [{ type: "web_search_20250305", max_uses: 12_000 }],
+			}).hold,
+		).toBe(1_000_000);
 		// The same answer as the provider's own field holding the same value.
 		for (const raw of [3, 0, 10_001, -1, 2.5, "3"]) {
 			expect(statedWebSearches(raw)).toEqual(
@@ -834,6 +873,36 @@ describe("web search fee: the record and the charge", () => {
 		expect(refusedToolUseData({ count: 0, source: "provider", refused: 10_001 })).toEqual({
 			toolUses: { web_search: 10_001 },
 			ceilingToolUsesPerResponse: 10_000,
+			toolFee: "none",
+		});
+		// A count held to the bound of several responses states that bound too.
+		expect(refusedToolUseData({ count: 0, source: "provider", refused: 20_001 }, 2)).toEqual({
+			toolUses: { web_search: 20_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			ceilingToolUses: 20_000,
+			toolFee: "none",
+		});
+		expect(refusedToolUseData({ count: 0, source: "provider", refused: 10_001 }, 1)).toEqual({
+			toolUses: { web_search: 10_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			toolFee: "none",
+		});
+		expect(
+			withRefusedToolUse(
+				undefined,
+				{ count: 0, source: "provider", refused: 20_001 },
+				{
+					model: "m",
+					transferId: "tx",
+					responses: 2,
+				},
+			),
+		).toEqual({
+			model: "m",
+			transferId: "tx",
+			toolUses: { web_search: 20_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			ceilingToolUses: 20_000,
 			toolFee: "none",
 		});
 		expect(refusedToolUseData({ count: 3, source: "provider" })).toBeUndefined();

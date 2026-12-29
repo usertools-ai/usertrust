@@ -35,7 +35,7 @@ afterEach(async () => {
 	server = undefined;
 });
 
-async function start(): Promise<{ base: string; stateDir: string }> {
+async function start(budget = 1_000_000): Promise<{ base: string; stateDir: string }> {
 	const stateDir = await mkdtemp(join(tmpdir(), "utsrv-search-"));
 	server = createUsertrustServer({
 		config: {
@@ -45,7 +45,7 @@ async function start(): Promise<{ base: string; stateDir: string }> {
 			enforcement: "enforce",
 			pendingTtlMs: 300_000,
 			dryRun: true,
-			tenants: [{ id: "acme", keyHash: hashKey(KEY), budget: 1_000_000 }],
+			tenants: [{ id: "acme", keyHash: hashKey(KEY), budget }],
 		},
 	});
 	const { port } = await server.listen();
@@ -179,6 +179,53 @@ describe("a settle that states the provider's search count", () => {
 				ceilingToolUsesPerResponse: 10_000,
 				toolFee: "none",
 			});
+		}
+	});
+
+	it("a settle that sums two responses of 6,000 searches charges 12,000, and one response of 12,000 is refused", async () => {
+		const { base, stateDir } = await start(10_000_000);
+		const authorize = { ...AUTHORIZE, webSearch: { maxSearches: 12_000 } };
+		const two = await post(base, "/v1/authorize", authorize);
+		expect((two.json.estimatedCost as number) - 132).toBe(1_200_000);
+		const summed = await post(base, "/v1/settle", {
+			transferId: two.json.transferId,
+			...USAGE,
+			responses: 2,
+			webSearches: 12_000,
+		});
+		expect(summed.status).toBe(200);
+		expect(summed.json.cost).toBe(87 + 1_200_000);
+		expect(summed.json).not.toHaveProperty("postedCost");
+		expect(summed.json.toolFees).toEqual(fee(12_000, 100_000));
+		const one = await post(base, "/v1/authorize", authorize);
+		const single = await post(base, "/v1/settle", {
+			transferId: one.json.transferId,
+			...USAGE,
+			webSearches: 12_000,
+		});
+		expect(single.status).toBe(200);
+		expect(single.json.cost).toBe(87);
+		expect(single.json.toolFees).toBeUndefined();
+		const events = await chain(stateDir);
+		expect(events.map((e) => e.kind)).toEqual(["llm_call", "llm_call", "usage_implausible"]);
+		expect(events[2]?.data).toMatchObject({
+			toolUses: { web_search: 12_000 },
+			ceilingToolUsesPerResponse: 10_000,
+		});
+		expect(events[2]?.data).not.toHaveProperty("ceilingToolUses");
+	});
+
+	it("a `responses` the server cannot use is a 400: it never widens the bound", async () => {
+		const { base } = await start();
+		const auth = await post(base, "/v1/authorize", AUTHORIZE);
+		for (const responses of [0, -2, 2.5, 1_000_001, "2"]) {
+			const refused = await post(base, "/v1/settle", {
+				transferId: auth.json.transferId,
+				...USAGE,
+				responses,
+				webSearches: 12_000,
+			});
+			expect(refused.status, String(responses)).toBe(400);
 		}
 	});
 

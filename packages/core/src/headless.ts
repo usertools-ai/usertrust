@@ -134,6 +134,7 @@ import {
 	implausibleUsageData,
 	incompleteReportCost,
 	inputOutputUsable,
+	MAX_AGGREGATED_RESPONSES,
 	materializeMaxima,
 	materializeRefused,
 	publishableUsageFields,
@@ -623,8 +624,8 @@ export interface SettleParams {
 	 * is charged the provider's fee as one more term of the call's cost, and the receipt lists it in `toolFees`.
 	 *
 	 * Charged only when a complete report (`inputTokens` and `outputTokens`) prices the call, at a cloud endpoint,
-	 * for a model that is Anthropic's or OpenAI's own. A count that is not a whole number from 0 to 10,000 charges
-	 * no fee and is recorded on a `usage_implausible` event; it never throws, and the tokens are priced as usual.
+	 * for a model that is Anthropic's or OpenAI's own. A count that is not a whole number from 0 to 10,000,
+	 * or to 10,000 x `responses` when the settle sums several, charges no fee and is recorded on a `usage_implausible` event; it never throws, and the tokens are priced as usual.
 	 * Omitted: no fee, and the record is what it was. Do not state the searches of OpenAI's Chat Completions search
 	 * models here: OpenAI publishes no per-search fee for them.
 	 */
@@ -2635,7 +2636,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				const searchReading =
 					capture.searchPlan === undefined
 						? undefined
-						: statedWebSearches(input.webSearches, input.webSearchSource);
+						: statedWebSearches(input.webSearches, input.webSearchSource, responses);
 				const toolFees =
 					capture.searchPlan !== undefined && pricedFromCounts
 						? webSearchFees(searchReading, webSearchSettleRate(capture.searchPlan, searchReading))
@@ -2643,6 +2644,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				const implausibleRecord = withRefusedToolUse(implausibleData, searchReading, {
 					model,
 					transferId,
+					responses,
 				});
 				if (searchReading?.refused !== undefined) {
 					process.stderr.write(
@@ -3247,8 +3249,13 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 			// that answers differently on a second read cannot get unchecked text onto the chain.
 			const refusedTiers = materializeRefused(params.refused);
 			// The search count, by the settle's own rule (`statedWebSearches`): one that cannot be used is left out, as
-			// an unusable token count is above. Recorded, never priced.
-			const searches = statedWebSearches(params.webSearches, params.webSearchSource);
+			// an unusable token count is above. Recorded, never priced. This record does not say how many responses its
+			// counts sum, so the count is held to the most any settle can state.
+			const searches = statedWebSearches(
+				params.webSearches,
+				params.webSearchSource,
+				MAX_AGGREGATED_RESPONSES,
+			);
 			const rawComputeMs: unknown = params.computeMs;
 			const computeMs =
 				typeof rawComputeMs === "number" && Number.isFinite(rawComputeMs) && rawComputeMs >= 0
