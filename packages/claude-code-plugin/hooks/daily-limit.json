@@ -66,6 +66,17 @@
 					}
 				]
 			}
+		],
+		"SessionEnd": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/daily-limit.mjs\" session-end",
+						"timeout": 15
+					}
+				]
+			}
 		]
 	}
 }

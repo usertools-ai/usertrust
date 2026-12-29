@@ -29,7 +29,7 @@ const KEPT_DAYS = 7;
 /** A transcript is read this many bytes at a time; a longer line is read whole, up to MAX_LINE. */
 const BLOCK = 4 << 20;
 const MAX_LINE = 64 << 20;
-/** How long one hook reads before it saves its place and lets the next hook read on. */
+/** How long one hook reads before it saves its place and lets the next hook read on (SessionEnd: less). */
 const READ_MS = 4_000;
 
 /** The local calendar day of a time, `shift` days away: its name, and its first and last ms. */
@@ -233,12 +233,12 @@ async function readState(path) {
 
 /**
  * Read what the session's transcripts, its own and its subagents', gained since the last hook, and
- * save it: the session's state for `day`. Throws when a transcript cannot be read.
+ * save it: the session's state for `day`. Throws when a transcript cannot be read. At `deadline` it
+ * stops reading, and saves how far it came.
  */
-export async function countSession(input, day, dir) {
+export async function countSession(input, day, dir, deadline = Date.now() + READ_MS) {
 	const path = join(dir, `session-${hashOf(input.session_id)}.json`);
 	const state = (await readState(path)) ?? { v: 1, offsets: {}, prompt: 0, messages: new Map() };
-	const deadline = Date.now() + READ_MS;
 	let changed = false;
 	for (const agent of ["main", ...(await subagentIds(input))]) {
 		const transcript = transcriptPathFor(input, agent);

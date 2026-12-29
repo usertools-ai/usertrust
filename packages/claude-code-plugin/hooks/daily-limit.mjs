@@ -36,10 +36,12 @@ async function run() {
 		else if (hook === "post-tool-use") await answeredYes(dir, questionName(usage, input));
 		else if (hook === "subagent-start") await subagentStart({ lib, usage, dir, input });
 		else if (hook === "stop") await stop({ lib, usage, day, dir, input });
+		else if (hook === "session-end") await sessionEnd({ lib, usage, day, dir, input });
 	} catch (err) {
 		const why = err?.code ?? err?.message ?? "error";
 		lib.say(`usertrust: daily limit: ${hook} failed: ${why}`);
 		if (hook === "session-start") return start(lib, input, why);
+		if (hook === "session-end") return;
 		if (dir !== null && (await firstFailure({ lib, usage, dir, input }))) {
 			lib.announce(
 				`usertrust: today's cost could not be counted (${why}), so ${limit > 0 ? "the daily limit is not asking" : "it is not shown"}.`,
@@ -236,5 +238,16 @@ async function stop({ lib, usage, day, dir, input }) {
 	);
 }
 
-// Without a limit there is only the cost to show: every other hook ends here, with nothing loaded.
-if (hook === "session-start" || limit > 0 || (hook === "stop" && showCost)) await run();
+/**
+ * The session is over: count what no Stop did (an interrupted turn has none), since other sessions
+ * add only what this one saved. It says nothing. Claude Code gives SessionEnd far less time than
+ * any other hook (lib.mjs `sessionEndBudgetMs`), so this reads for that long and saves its place.
+ */
+async function sessionEnd({ lib, usage, day, dir, input }) {
+	await usage.countSession(input, day, dir, lib.hookStartedAt() + lib.sessionEndBudgetMs());
+}
+
+// Without a limit there is only the cost to count and show: the other hooks end here, with nothing
+// loaded.
+const counts = hook === "stop" || hook === "session-end";
+if (hook === "session-start" || limit > 0 || (counts && showCost)) await run();

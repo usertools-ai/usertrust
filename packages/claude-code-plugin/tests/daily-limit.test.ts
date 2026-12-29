@@ -213,6 +213,42 @@ describe("counting", () => {
 		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
 	});
 
+	it.each([
+		["a limit set", { ...LIMIT_20, CLAUDE_PLUGIN_OPTION_SHOW_COST: "false" }],
+		["the cost shown", {}],
+	])(
+		"SessionEnd counts what a session interrupted without a Stop left, and prints nothing (%s)",
+		async (_, env) => {
+			await append(transcript("s2"), response("m2", 1));
+			await append(transcript("s1"), prompt());
+			await fire("PreToolUse", call("s1"), env);
+			await append(transcript("s1"), response("m1", 20.14));
+			await append(subagentTranscript("s1", "a1"), response("m3", 2));
+			const ran = await fire("SessionEnd", { ...base("s1"), reason: "prompt_input_exit" }, env);
+			expect([ran.code, ran.stdout, ran.stderr]).toEqual([0, "", ""]);
+			expect(await today("s2")).toBe("$23.14");
+		},
+	);
+
+	it("SessionEnd over the limit asks nothing, and one that cannot count says nothing", async () => {
+		await append(transcript("s1"), response("m1", 99));
+		expect((await fire("SessionEnd", { ...base("s1"), reason: "other" })).stdout).toBe("");
+		const unreadable = await fire("SessionEnd", { ...base("s2"), reason: "other" });
+		expect([unreadable.code, unreadable.stdout]).toEqual([0, ""]);
+		// It did not use up the session's one notice.
+		expect((await fire("PreToolUse", call("s2"))).answer?.systemMessage).toContain("not asking");
+	});
+
+	it("SessionEnd keeps to the time Claude Code gives it, and the next hook reads what is left", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		await append(transcript("s2"), response("m2", 2));
+		// 300 ms are kept for node to start and exit, so this leaves none to read in.
+		const env = { ...LIMIT_20, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "300" };
+		await fire("SessionEnd", { ...base("s1"), reason: "other" }, env);
+		expect(await today("s2")).toBe("$2.00");
+		expect(await today("s1")).toBe("$3.00");
+	});
+
 	it("a transcript that shrank is read from its start, and nothing counts twice", async () => {
 		await append(transcript("s1"), response("m1", 1), response("m2", 2), response("m3", 3));
 		expect(await today()).toBe("$6.00");
