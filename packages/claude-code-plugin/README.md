@@ -617,6 +617,14 @@ transcripts under `<session>/subagents/agent-<agentId>.jsonl`, beside a
   (`hold-ttl` 5.2.0, `release` 4.0.0). It comes from the one health request SessionStart already
   makes, so there is no extra request. When the list cannot be read (the server is down, the breaker
   is open, or the answer is not a list of strings) the banner is as before.
+- **Web searches.** A response that states the web searches it made
+  (`usage.server_tool_use.web_search_requests`) has that count sent as `webSearches` on the settle that
+  carries its tokens, to a server that lists `web-search-fees`; the server charges the provider's fee for
+  each ($10 per 1,000) on the same receipt. One response's count is its largest reading, a settle of
+  several responses sends their sum, and a figure that is not a whole number from 1 to 10,000 is not sent.
+  An older server gets the settle it always got. The hold is not raised for searches. The searches of
+  Claude Code's own WebSearch tool are not sent: their request is not written to the transcript as a
+  response. The daily limit counts their fee; the server does not.
 - **Denied usage.** If the remainder's authorize is refused (402 budget, 403
   policy, 429 anomaly), those responses are marked `denied` and never retried, and
   a stderr note gives the token counts that could not be recorded.

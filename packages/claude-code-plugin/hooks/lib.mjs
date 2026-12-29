@@ -1281,6 +1281,8 @@ function transcriptHoldFields(entry) {
 			: [],
 	};
 	for (const key of COUNT_FIELDS) fields[key] = countOf(entry[key]);
+	// The web searches the hold's responses state, when there are any: its settle sends them again.
+	if (countOf(entry.webSearches) > 0) fields.webSearches = countOf(entry.webSearches);
 	// The largest single response per tier: a retry of the settle must send it again, or one absurd response hides in the sum.
 	const refused = refusedOf(entry.refused);
 	if (refused !== undefined) fields.refused = refused;
