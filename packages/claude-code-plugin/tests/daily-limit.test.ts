@@ -1056,6 +1056,129 @@ describe("what cannot be read or counted asks nothing and stops nothing", () => 
 		});
 	});
 
+	describe("a part of this session's own cost", () => {
+		const said = (why: string) =>
+			`usertrust: part of today's cost could not be read (${why}), so the total may be too low.`;
+		/** What another session is told at its next action. */
+		const other = async () => {
+			await append(transcript("s2"), response("m9", 1));
+			return (await fire("PreToolUse", call("s2"))).answer?.systemMessage;
+		};
+		const line = () => response("m2", 5);
+		const old = () => response("m2", 5, { at: now - 86_400_000 });
+
+		it.each([
+			["cut short, with the next one on it", () => `${line().slice(0, -20)}${line()}`],
+			[
+				"of a response with no time",
+				() => line().replace(/"timestamp":"[^"]*"/, '"timestamp":"soon"'),
+			],
+			["of a response with no id", () => line().replace('"id":"m2",', "")],
+			[
+				"with a token count that is none",
+				() => line().replace('"output_tokens":0', '"output_tokens":-1'),
+			],
+		])("a line %s: said once, here and in another session", async (_, bad) => {
+			await append(transcript("s1"), response("m1", 1), bad());
+			expect((await fire("PreToolUse", call())).answer).toEqual({
+				systemMessage: said("damaged line"),
+			});
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+			expect(await other()).toBe(said("damaged line"));
+		});
+
+		it.each([
+			["of another day", () => `${old().slice(0, -20)}${old()}`],
+			["that is no response", () => '{"type":"user","message":{"role":"user","content":"cut\n'],
+		])("a damaged line %s is not said", async (_, bad) => {
+			await append(transcript("s1"), response("m1", 1), bad());
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+		});
+
+		it.each([
+			[
+				"transcript",
+				async () => {
+					await append(subagentTranscript("s1", "a1"), response("m3", 2));
+					await chmod(subagentTranscript("s1", "a1"), 0o000);
+				},
+				"EACCES",
+			],
+			[
+				"directory, a link elsewhere",
+				async () => {
+					await mkdir(join(projects, "s1"), { recursive: true });
+					await symlink(home, join(projects, "s1", "subagents"));
+				},
+				"not a directory",
+			],
+		])(
+			"an unreadable subagent %s: the rest is counted and asked on, until it can be read",
+			async (_, spoil, why) => {
+				await append(transcript("s1"), response("m1", 20.14));
+				await spoil();
+				const asked = await fire("PreToolUse", call());
+				expect(reason(asked)).toBe(
+					`${FIRST_QUESTION} This total may be too low: part of today's cost could not be read (${why}).`,
+				);
+				expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+				await append(transcript("s2"), response("m9", 1));
+				expect(reason(await fire("PreToolUse", call("s2")))).toContain(
+					`could not be read (${why})`,
+				);
+			},
+		);
+
+		it("not read by the time the session ended: another session says it, until it has been read", async () => {
+			await append(transcript("s1"), response("m1", 1));
+			await append(transcript("s3"), response("m8", 1));
+			const none = { ...LIMIT_20, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "1" };
+			await fire("SessionEnd", { ...base(), reason: "other" }, none);
+			expect(await other()).toBe(said("out of time"));
+			await fire("Stop", base());
+			expect((await fire("PreToolUse", call("s3"))).stdout).toBe("");
+		});
+
+		it("its transcript unreadable as it ends: another session says it", async () => {
+			await append(transcript("s1"), response("m1", 1));
+			await chmod(transcript("s1"), 0o000);
+			await fire("SessionEnd", { ...base(), reason: "other" });
+			expect(await other()).toBe(said("EACCES"));
+		});
+
+		it("a session that ends with no transcript used nothing, and nothing is said", async () => {
+			await fire("SessionEnd", { ...base(), reason: "other" });
+			expect(await other()).toBeUndefined();
+		});
+	});
+
+	it("a limit changed in the session to what is no amount: said once, after the reply", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		await fire("Stop", base());
+		const env = { CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: "$20" };
+		const why = "the daily limit setting is not an amount in dollars, so no limit is set";
+		expect((await fire("Stop", base(), env)).answer?.systemMessage).toBe(
+			`usertrust: this reply $1.00 · today $1.00 · at API prices · ${why}`,
+		);
+		expect((await fire("Stop", base(), env)).answer?.systemMessage).not.toContain(why);
+		const quiet = { ...env, CLAUDE_PLUGIN_OPTION_SHOW_COST: "false" };
+		expect((await fire("Stop", base("s2"), quiet)).answer?.systemMessage).toBe(`usertrust: ${why}`);
+		expect((await fire("SessionStart", base("s3"), quiet)).answer?.systemMessage).toContain(why);
+		expect((await fire("Stop", base("s3"), quiet)).stdout).toBe("");
+	});
+
+	it("old state that cannot be removed does not stop the counting", async () => {
+		const old = join(stateDir(), "2020-01-01");
+		await mkdir(join(old, "kept"), { recursive: true, mode: 0o700 });
+		await chmod(stateDir(), 0o700);
+		await writeFile(join(old, "kept", "file"), "");
+		await chmod(join(old, "kept"), 0o500);
+		await append(transcript("s1"), response("m1", 20.14));
+		const ran = await fire("PreToolUse", call());
+		await chmod(join(old, "kept"), 0o700);
+		expect(reason(ran)).toBe(FIRST_QUESTION);
+	});
+
 	it.each([
 		["another shape", '{"v":1,"prompt":0,"messages":{"m":["9"]}}'],
 		["no offsets", '{"v":1,"prompt":0,"messages":{}}'],

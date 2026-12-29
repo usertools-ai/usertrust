@@ -13,7 +13,10 @@
 //
 // STATE: <passwd home>/.local/state/usertrust/daily-limit/<YYYY-MM-DD>/session-<hash>.json, 0600:
 //   { v: 1, offsets: { <transcript path>: <bytes read> }, earlier: { <transcript path>: <id> },
-//     prompt: <ms>, messages: { <id>: [cost, ms, estimated] } }
+//     prompt: <ms>, messages: { <id>: [cost, ms, estimated] }, unread?: <why>, lost?: <why> }
+// `unread` is why the last count did not get through every transcript, and goes when one does. `lost`
+// is a line of the day that held a cost and could not be read, and stays. Either makes the day's
+// total say, in every session, that it may be too low (`dayTotal`).
 // Costs are in usertokens ($0.0001). The offsets and the costs they produced are ONE file, replaced
 // by a rename: what reading its transcripts up to its offsets gives.
 //
@@ -29,7 +32,7 @@ import { existsSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { passwdHome } from "./config.mjs";
-import { openRegular, READ_BOUND, readRegular, writeFileAtomic } from "./lib.mjs";
+import { openRegular, READ_BOUND, readRegular, say, writeFileAtomic } from "./lib.mjs";
 import { FALLBACK, PRICES } from "./prices.mjs";
 import { privateDir, stateSubdir } from "./private-dir.mjs";
 import { acquireLock, providerFigure, subagentIds, transcriptPathFor } from "./transcript.mjs";
@@ -76,9 +79,11 @@ export async function dayDir(day) {
 	if (isNew) {
 		const oldest = dayOf(Date.now(), -KEPT_DAYS).name;
 		for (const name of await readdir(root.dir)) {
-			if (DAY_NAME.test(name) && name < oldest) {
-				await rm(join(root.dir, name), { recursive: true, force: true });
-			}
+			if (!DAY_NAME.test(name) || name >= oldest) continue;
+			// Nothing is counted from it: what cannot be removed must not stop today's count.
+			await rm(join(root.dir, name), { recursive: true, force: true }).catch((err) =>
+				say(`usertrust: daily limit: ${name} not removed: ${whyOf(err)}`),
+			);
 		}
 	}
 	return dir;
@@ -93,11 +98,17 @@ function rowOf(model) {
 /**
  * One response's cost in usertokens, as core prices it: `fromAnthropicUsage` for the counts and
  * `costFromRates` for the sum (exact, rounded up once, at least 1). `estimated` when the model has
- * no row and is priced at core's fallback, the dearest rates. tests/daily-prices.test.ts compares
+ * no row and is priced at core's fallback, the dearest rates; `refused` when a count is no plausible
+ * number, and counts nothing. tests/daily-prices.test.ts compares
  * both with core. Rates have at most three decimals, so the sum below is a whole number.
  */
 export function costOf(model, usage) {
-	const figure = (value) => providerFigure(value).count;
+	let refused = false;
+	const figure = (value) => {
+		const stated = providerFigure(value);
+		refused ||= stated.refused;
+		return stated.count;
+	};
 	const input = figure(usage.input_tokens);
 	const read = figure(usage.cache_read_input_tokens);
 	const flat = figure(usage.cache_creation_input_tokens);
@@ -118,6 +129,7 @@ export function costOf(model, usage) {
 	return {
 		cost: Math.max(1, Math.floor((sum + 999_999) / 1_000_000)),
 		estimated: row === undefined,
+		refused,
 	};
 }
 
@@ -135,8 +147,8 @@ function searchFee(count) {
 }
 
 /**
- * Give `onLine` each complete line of `path` from byte `from`, and return the offset after the last
- * one: a line with no newline yet is still being written, and is read next time. A file shorter
+ * Give `onLine` each complete line of `path` from byte `from` (null for one too long to read), and
+ * return the offset after the last one, `at`, and whether `deadline` came before the end, `cut`: a line with no newline yet is still being written, and is read next time. A file shorter
  * than `from` was replaced, and is read from its start.
  */
 async function readLines(path, from, deadline, onLine) {
@@ -144,6 +156,7 @@ async function readLines(path, from, deadline, onLine) {
 	try {
 		let at = info.size < from ? 0 : from;
 		let want = BLOCK;
+		let ended = false;
 		while (at < info.size && Date.now() < deadline) {
 			const block = Buffer.allocUnsafe(Math.min(want, info.size - at));
 			let got = 0;
@@ -155,10 +168,15 @@ async function readLines(path, from, deadline, onLine) {
 			const view = block.subarray(0, got);
 			const complete = view.lastIndexOf(0x0a) + 1;
 			if (complete === 0) {
-				if (got < want) break;
+				if (got < want) {
+					ended = true;
+					break;
+				}
 				// One line longer than the block: read more of it, or step over one no entry comes near.
-				if (want >= MAX_LINE) at += got;
-				else want *= 4;
+				if (want >= MAX_LINE) {
+					at += got;
+					onLine(null);
+				} else want *= 4;
 				continue;
 			}
 			for (let start = 0; start < complete; ) {
@@ -169,7 +187,7 @@ async function readLines(path, from, deadline, onLine) {
 			at += complete;
 			want = BLOCK;
 		}
-		return at;
+		return { at, cut: at < info.size && !ended };
 	} finally {
 		await handle.close().catch(() => {});
 	}
@@ -198,6 +216,18 @@ function isOfDay(state, day, at, id, transcript) {
 }
 
 /**
+ * Note that a line held a cost that could not be read, unless the times it states are all of other
+ * days: every day's state reads the whole transcript.
+ */
+function takeLost(state, day, line) {
+	const stated =
+		line === null ? [] : [...line.toString("utf-8").matchAll(/"timestamp":"([^"]+)"/g)];
+	const times = stated.map(([, time]) => Date.parse(time)).filter((at) => !Number.isNaN(at));
+	if (times.length > 0 && times.every((at) => at < day.start || at >= day.end)) return;
+	state.lost ??= "damaged line";
+}
+
+/**
  * Take one transcript line into a session's state: a response's cost, a web search's fee, or the
  * user's prompt.
  *
@@ -208,17 +238,24 @@ function isOfDay(state, day, at, id, transcript) {
  * wrote that response too, its searches would be here twice.
  */
 function takeLine(state, line, day, transcript, isMain) {
+	if (line === null) return takeLost(state, day, line);
 	const isResult = line.includes('"tool_result"');
 	const prompt = isMain && !isResult && line.includes('"user"');
 	const search = isResult && line.includes('"searchCount"');
-	if (!prompt && !search && !line.includes('"usage"')) return;
+	const usage = line.includes('"usage"');
+	if (!prompt && !search && !usage) return;
 	let entry;
 	try {
 		entry = JSON.parse(line.toString("utf-8"));
 	} catch {
+		if (search || usage) takeLost(state, day, line);
 		return;
 	}
 	const at = Date.parse(entry?.timestamp);
+	if (entry?.type === "assistant" && isObject(entry.message?.usage)) {
+		const { id } = entry.message;
+		if (Number.isNaN(at) || typeof id !== "string" || id === "") takeLost(state, day, line);
+	}
 	if (Number.isNaN(at)) return;
 	if (entry.type === "user") {
 		if (search) takeSearch(state, day, at, entry);
@@ -230,7 +267,8 @@ function takeLine(state, line, day, transcript, isMain) {
 	const message = entry.message;
 	if (!isObject(message?.usage) || typeof message.id !== "string" || message.id === "") return;
 	if (message.model === "<synthetic>" || !isOfDay(state, day, at, message.id, transcript)) return;
-	const { cost, estimated } = costOf(message.model, message.usage);
+	const { cost, estimated, refused } = costOf(message.model, message.usage);
+	if (refused) takeLost(state, day, line);
 	const fee = searchFee(message.usage.server_tool_use?.web_search_requests);
 	takeCost(state, at, message.id, { cost: cost + fee, estimated });
 }
@@ -257,6 +295,7 @@ function isState(value) {
 		isObject(value.earlier) &&
 		isObject(value.offsets) &&
 		Object.values(value.offsets).every(isCount) &&
+		[value.unread, value.lost].every((why) => why === undefined || typeof why === "string") &&
 		isObject(value.messages) &&
 		Object.values(value.messages).every((m) => Array.isArray(m) && isCount(m[0]) && isCount(m[1]))
 	);
@@ -282,8 +321,9 @@ const whyOf = (err) => String(err?.code ?? err?.message ?? "error");
 
 /**
  * Read what the session's transcripts, its own and its subagents', gained since the last hook, and
- * save it: the session's state for `day`. Throws when a transcript cannot be read. At `deadline` it
- * stops reading, and saves how far it came.
+ * save it: the session's state for `day`. At `deadline` it stops reading, and saves how far it came.
+ * What it did not read, then or because it could not, it notes as `unread`. Throws, once that is
+ * saved, when the session's own transcript is what could not be read.
  */
 export async function countSession(input, day, dir, deadline = Date.now() + READ_MS) {
 	const path = join(dir, `session-${hashOf(input.session_id)}.json`);
@@ -294,18 +334,32 @@ export async function countSession(input, day, dir, deadline = Date.now() + READ
 		prompt: 0,
 		messages: new Map(),
 	};
+	const before = state.unread;
+	state.unread = undefined;
+	const skip = (why) => {
+		state.unread ??= why;
+	};
 	let changed = false;
-	for (const agent of ["main", ...(await subagentIds(input))]) {
-		const transcript = transcriptPathFor(input, agent);
-		if (transcript === undefined) throw new Error("no transcript");
-		const from = state.offsets[transcript] ?? 0;
-		const to = await readLines(transcript, from, deadline, (line) =>
-			takeLine(state, line, day, transcript, agent === "main"),
-		);
-		if (to !== from) changed = true;
-		state.offsets[transcript] = to;
+	let failure = null;
+	for (const agent of ["main", ...(await subagentIds(input, skip))]) {
+		try {
+			const transcript = transcriptPathFor(input, agent);
+			if (transcript === undefined) throw new Error("no transcript");
+			const from = state.offsets[transcript] ?? 0;
+			const { at, cut } = await readLines(transcript, from, deadline, (line) =>
+				takeLine(state, line, day, transcript, agent === "main"),
+			);
+			if (at !== from) changed = true;
+			state.offsets[transcript] = at;
+			if (cut) skip("out of time");
+		} catch (err) {
+			if (agent === "main") failure = err;
+			// Not there: a session that has written nothing yet, or a subagent's file removed since.
+			if (err?.code !== "ENOENT") skip(whyOf(err));
+		}
 	}
-	if (changed) await save(path, state, deadline);
+	if (changed || state.unread !== before) await save(path, state, deadline);
+	if (failure !== null) throw failure;
 	return state;
 }
 
@@ -321,6 +375,7 @@ async function save(path, state, deadline) {
 		const saved = await ownState(path);
 		if (saved !== null) {
 			state.prompt = Math.max(state.prompt, saved.prompt);
+			state.lost ??= saved.lost;
 			for (const [id, [cost, at, estimated]] of saved.messages) {
 				takeCost(state, at, id, { cost, estimated });
 			}
@@ -353,16 +408,18 @@ function merge(all, more) {
 
 /**
  * The day's total: `state` (this session's, as just counted) and every other session's file. With
- * `gap`, it lacks what a file held that could not be read, and says why. A file that is gone by the
+ * `gap`, it lacks what a file or a transcript held that could not be read, and says why. A file that is gone by the
  * time it is read is no gap.
  */
 export async function dayTotal(state, dir) {
 	const all = new Map(state.messages);
-	let gap;
+	let gap = state.unread ?? state.lost;
 	const names = (await readdir(dir)).filter((name) => STATE_FILE.test(name));
 	const read = names.map(async (name) => {
 		try {
-			return (await readState(join(dir, name))).messages;
+			const other = await readState(join(dir, name));
+			gap ??= other.unread ?? other.lost;
+			return other.messages;
 		} catch (err) {
 			if (err?.code !== "ENOENT") gap ??= whyOf(err);
 			return [];

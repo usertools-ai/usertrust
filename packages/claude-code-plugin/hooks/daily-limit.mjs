@@ -25,6 +25,7 @@ import { limitOptions } from "./config.mjs";
 
 const { limit, malformed, showCost } = limitOptions();
 const hook = process.argv[2];
+const MALFORMED = "the daily limit setting is not an amount in dollars, so no limit is set";
 
 async function run() {
 	const lib = await import("./lib.mjs");
@@ -47,7 +48,7 @@ async function run() {
 	} catch (err) {
 		const why = err?.code ?? err?.message ?? "error";
 		lib.say(`usertrust: daily limit: ${hook} failed: ${why}`);
-		if (hook === "session-start") return start(lib, input, why);
+		if (hook === "session-start") return start({ lib, usage, dir, input }, why);
 		// The others say nothing: what one of them could not do, the next of these two meets as well. A
 		// Yes that PostToolUse could not record is asked for again.
 		if (hook !== "pre-tool-use" && hook !== "stop") return;
@@ -58,7 +59,7 @@ async function run() {
 		}
 		return;
 	}
-	if (hook === "session-start") await start(lib, input, null);
+	if (hook === "session-start") await start({ lib, usage, dir, input }, null);
 }
 
 /** Dollars, to the cent, with `~` when some of it is at the fallback rates. */
@@ -68,15 +69,17 @@ function money({ cost, estimated = false }) {
 	return `${about}$${(Math.round(cost / 100) / 100).toFixed(2)}`;
 }
 
-async function start(lib, input, failure) {
-	const line = await startLine(input, failure);
-	if (line !== null) lib.announce(line);
+async function start(context, failure) {
+	const line = await startLine(context.input, failure);
+	if (line !== null) context.lib.announce(line);
+	// So that Stop, which also says it, does not say it again.
+	if (malformed) await firstTime("malformed", context);
 }
 
 /** SessionStart's line, or null: with a server configured and no limit, there is nothing to say. */
 async function startLine(input, failure) {
 	if (malformed) {
-		return "usertrust: the daily limit setting is not an amount in dollars, so no limit is set.";
+		return `usertrust: ${MALFORMED}.`;
 	}
 	if (failure !== null && (limit > 0 || showCost)) {
 		return `usertrust: today's cost cannot be counted (${failure}), so ${limit > 0 ? "the daily limit is not asking" : "it is not shown"}.`;
@@ -228,8 +231,17 @@ async function answeredByAgent({ lib, usage, dir, input }) {
 	await answeredYes(dir, questionName(usage, { ...input, tool_use_id: launch }));
 }
 
-/** The reply is done: count it, and show what it cost. */
-async function stop({ lib, usage, day, dir, input }) {
+/**
+ * The reply is done: count it, and show what it cost. A limit that was changed in the session to
+ * something that is no amount is no limit, and this is the first hook that can say so.
+ */
+async function stop(context) {
+	const parts = limit > 0 || showCost ? await replyParts(context) : [];
+	if (malformed && (await firstTime("malformed", context))) parts.push(MALFORMED);
+	if (parts.length > 0) context.lib.announce(`usertrust: ${parts.join(" · ")}`);
+}
+
+async function replyParts({ lib, usage, day, dir, input }) {
 	const { awaitFinalResponse } = await import("./transcript.mjs");
 	await awaitFinalResponse(input.transcript_path, input.last_assistant_message);
 	const state = await usage.countSession(input, day, dir);
@@ -244,7 +256,7 @@ async function stop({ lib, usage, day, dir, input }) {
 	}
 	const notice = await gapNotice(total, { usage, dir, input });
 	if (notice !== null) parts.push(`${notice}, so the total may be too low`);
-	if (parts.length > 0) lib.announce(`usertrust: ${parts.join(" · ")}`);
+	return parts;
 }
 
 /**
@@ -275,4 +287,5 @@ async function sessionEnd({ lib, usage, day, dir, input }) {
 // Without a limit there is only the cost to count and show: the other hooks end here, with nothing
 // loaded.
 const counts = hook === "stop" || hook === "subagent-stop" || hook === "session-end";
-if (hook === "session-start" || limit > 0 || (counts && showCost)) await run();
+const says = hook === "session-start" || (hook === "stop" && malformed);
+if (says || limit > 0 || (counts && showCost)) await run();
