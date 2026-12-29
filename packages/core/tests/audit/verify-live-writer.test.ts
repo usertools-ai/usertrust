@@ -29,6 +29,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	verifyChain as pkgVerifyChain,
@@ -218,6 +219,14 @@ function put(recs: readonly Rec[], anchored: number): void {
 	anchorAt(recs, anchored);
 }
 
+/** Runs `then` in place of the reader's first wait for a line to finish. */
+function whileItWaits(then: () => void) {
+	return vi.spyOn(Atomics, "wait").mockImplementationOnce(() => {
+		then();
+		return "timed-out";
+	});
+}
+
 /** The alarm's two lines, as they have always read. */
 const cutLine = (expected: string, got: string): string =>
 	`anchor mismatch: expected last hash ${expected}, got ${got} (tail truncation)`;
@@ -241,8 +250,10 @@ function oldRuleAlarms(): boolean {
 		lastHash: string;
 		sequence: number;
 	};
-	const lines = readFileSync(logPath(), "utf-8")
-		.trim()
+	// Complete lines only: the writer may be halfway through the last one.
+	const text = readFileSync(logPath(), "utf-8");
+	const lines = text
+		.slice(0, text.lastIndexOf("\n") + 1)
 		.split("\n")
 		.filter((l) => l.trim());
 	const { hash } = JSON.parse(lines.at(-1) as string) as { hash: string };
@@ -279,6 +290,7 @@ describe("a second process appending while the vault is verified", () => {
 		// The rig can catch the bug, and the log really grew under the rounds.
 		expect(oldAlarms).toBeGreaterThan(0);
 		expect(lengths.size).toBeGreaterThan(50);
+		// timing: 180 s budget for a real writer process; CI took 1.3 s
 	}, 180_000);
 
 	it.each(FOUR)(
@@ -294,6 +306,7 @@ describe("a second process appending while the vault is verified", () => {
 			await sealed;
 			expect(judge(name)).toMatchObject({ ...VERIFIED, length: 4 });
 		},
+		// timing: 60 s budget for a real writer process; CI took 0.46 s
 		60_000,
 	);
 
@@ -310,6 +323,7 @@ describe("a second process appending while the vault is verified", () => {
 			expect(judge(name)).toMatchObject({ ...VERIFIED, length: 4 });
 			expect(io.metaReads).toBeGreaterThan(1);
 		},
+		// timing: 60 s budget for a real writer process; CI took 0.15 s
 		60_000,
 	);
 });
@@ -485,6 +499,26 @@ describe("a last line that is still being written", () => {
 		const recs = chainOf(2);
 		put(recs, 2);
 		appendFileSync(logPath(), cutInCharacter(record(at(recs, 2).hash, 3, "漢字😀"))[0]);
+		const v = judge(name);
+		expect(v.valid).toBe(false);
+		expect(v.unsealedTail).toBeUndefined();
+		expect(v.errors[0]).toContain("malformed JSON");
+	});
+
+	it.each(FOUR)("%s: two bytes seen, finished while it waits, no anchor yet: unsealed", (name) => {
+		const recs = chainOf(2);
+		const next = record(at(recs, 2).hash, 3);
+		put(recs, 2);
+		appendFileSync(logPath(), next.line.slice(0, 2));
+		const wait = whileItWaits(() => appendFileSync(logPath(), next.line.slice(2)));
+		expect(judge(name)).toMatchObject(unsealedAt(3));
+		expect(wait).toHaveBeenCalled();
+		wait.mockRestore();
+	});
+
+	it.each(FOUR)("%s: two bytes that stay: malformed JSON, as before", (name) => {
+		put(chainOf(2), 2);
+		appendFileSync(logPath(), '{"');
 		const v = judge(name);
 		expect(v.valid).toBe(false);
 		expect(v.unsealedTail).toBeUndefined();
@@ -696,7 +730,8 @@ describe("the unsealed state, where it is shown", () => {
 		put(chainOf(3), 2);
 		out = [];
 		vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-			out.push(args.map(String).join(" "));
+			// CI turns colour on; the assertions are about the words.
+			out.push(stripVTControlCharacters(args.map(String).join(" ")));
 		});
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 	});
@@ -766,6 +801,65 @@ describe("the unsealed state, where it is shown", () => {
 			);
 			expect(r.status, args.join(" ")).toBe(code);
 		}
+		// timing: 60 s budget for four CLI processes; CI's slower of 2 jobs took 2.6 s
+	}, 60_000);
+
+	/** Records 1 and 2 anchored, and two bytes of record 3. Returns the rest of record 3. */
+	function halfWritten(): string {
+		const recs = chainOf(3);
+		put(recs.slice(0, 2), 2);
+		appendFileSync(logPath(), at(recs, 3).line.slice(0, 2));
+		return at(recs, 3).line.slice(2);
+	}
+
+	it("usertrust verify, record 3 half written: it waits, then says not sealed yet", async () => {
+		const rest = halfWritten();
+		const wait = whileItWaits(() => appendFileSync(logPath(), rest));
+		await verifyRun(root, {}, []);
+		expect(wait).toHaveBeenCalled();
+		wait.mockRestore();
+		expect(process.exitCode).toBe(1);
+		expect(out.join("\n")).toContain(LINE);
+		expect(out.join("\n")).not.toMatch(/FAILED|malformed/);
+	});
+
+	it("usertrust verify, half a record that stays: FAILED, malformed JSON, as before", async () => {
+		halfWritten();
+		await verifyRun(root, { json: true }, []);
+		expect(process.exitCode).toBe(1);
+		expect(json()).toMatchObject({ success: false, data: { valid: false } });
+		expect(out.join("\n")).toContain("malformed JSON");
+		expect(json().data).not.toHaveProperty("unsealedTail");
+	});
+
+	it("usertrust-verify, record 3 half written and finished as it waits, or left so", () => {
+		const cli = (...preload: string[]) =>
+			spawnSync(
+				process.execPath,
+				[...TSX, ...preload, join(repoRoot, "packages", "verify", "src", "cli.ts"), vaultDir()],
+				{ encoding: "utf-8" },
+			);
+		const rest = halfWritten();
+		const stays = cli();
+		expect(stays.status).toBe(1);
+		expect(stays.stdout).toContain("malformed JSON");
+		expect(stays.stdout).not.toContain("NOT SEALED");
+
+		// In the command's own process, the rest of the record lands at its first 25 ms wait.
+		const finish = `import { appendFileSync } from "node:fs";
+			const wait = Atomics.wait;
+			let done = false;
+			Atomics.wait = (a, i, v, ms) => {
+				if (done || ms !== 25) return wait(a, i, v, ms);
+				done = true;
+				appendFileSync(${JSON.stringify(logPath())}, ${JSON.stringify(rest)});
+				return "timed-out";
+			};`;
+		const finished = cli("--import", `data:text/javascript,${encodeURIComponent(finish)}`);
+		expect(finished.stdout).toContain("NOT SEALED: record 3 is on the chain");
+		expect(finished.stdout).not.toMatch(/FAILED|malformed/);
+		expect(finished.status).toBe(1);
+		// timing: 60 s budget for two CLI processes; CI took 2.6 s for four
 	}, 60_000);
 
 	it("verifyTransaction: not valid, says so, and never claims an unfound transfer does not exist", () => {

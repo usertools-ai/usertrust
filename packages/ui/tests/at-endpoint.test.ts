@@ -718,11 +718,13 @@ describe("GET /api/at", () => {
 			await vi.waitFor(
 				async () =>
 					expect((await at("pos=3")).body.chain).toEqual({ valid: true, breakIndex: null }),
+				// timing: 10 s for a 200 ms re-check; the whole test took 0.64 s on CI
 				{ timeout: 10_000, interval: 50 },
 			);
 		} finally {
 			__tailTestSeam.failedReadRetryMs = retry;
 		}
+		// timing: 20 s budget; CI took 0.64 s
 	}, 20_000);
 
 	it("a real failure beside an unsealed last record, or a cut log, is broken at every position", async () => {

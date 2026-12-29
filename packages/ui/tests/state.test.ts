@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAuditWriter } from "../../core/src/audit/chain.js";
 import { recordEffectiveBudget } from "../../core/src/budget/effective-record.js";
 import { loadSeam, loadState, readRemoteSettings } from "../src/server/state.js";
@@ -82,6 +82,38 @@ describe("loadState", () => {
 		return sealed;
 	}
 
+	it("a record half written as the load starts, finished while it waits: not sealed yet, never an alarm", async () => {
+		await seed(3);
+		anchorOneBehind();
+		const whole = readFileSync(logPath, "utf-8");
+		const cut = whole.lastIndexOf("\n", whole.length - 2) + 3;
+		writeFileSync(logPath, whole.slice(0, cut));
+		const wait = vi.spyOn(Atomics, "wait").mockImplementationOnce(() => {
+			appendFileSync(logPath, whole.slice(cut));
+			return "timed-out";
+		});
+		const state = loadState(vaultPath);
+		expect(wait).toHaveBeenCalled();
+		wait.mockRestore();
+		expect(state.summary.chain).toMatchObject({
+			valid: false,
+			events: 3,
+			errors: [],
+			breakIndex: null,
+			unsealedTail: { sequence: 3 },
+		});
+		expect(chainStatus(state.summary.chain)).toBe("unsealed");
+	});
+
+	it("half a record that stays: the dashboard reads broken, malformed JSON", async () => {
+		await seed(2);
+		appendFileSync(logPath, '{"');
+		const state = loadState(vaultPath);
+		expect(chainStatus(state.summary.chain)).toBe("broken");
+		expect(state.summary.chain.errors.join()).toContain("malformed JSON");
+		expect(state.summary.chain).not.toHaveProperty("unsealedTail");
+	});
+
 	it("the last record not in the anchor yet: no verdict, no error, and not a failed read", async () => {
 		await seed(3);
 		const sealed = anchorOneBehind();
@@ -125,6 +157,7 @@ describe("loadState", () => {
 		} finally {
 			loadSeam.afterDescriptor = undefined;
 		}
+		// timing: 30 s budget; CI took 1.5 s
 	}, 30_000);
 
 	it("a changed record beside the unsealed one: broken, and the state is not offered", async () => {

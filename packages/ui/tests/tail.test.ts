@@ -104,6 +104,7 @@ describe("live tail", () => {
 	describe("a last record not in the anchor yet", () => {
 		const saved = { ...__tailTestSeam };
 		const FAR = 60 * 60 * 1000;
+		// timing: 200 to 1500 ms quiet windows that expect nothing; a slow machine cannot fail them
 		const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 		let logPath: string;
 		let metaPath: string;
@@ -151,6 +152,7 @@ describe("live tail", () => {
 		const unsealed = { valid: false, errors: [], unsealedTail: { sequence: 2 } };
 		const becomes = (want: Record<string, unknown>) =>
 			vi.waitFor(async () => expect(await chainNow()).toMatchObject(want), {
+				// timing: 10 s for a file-watch event; the slowest test using it took 1.5 s on CI
 				timeout: 10_000,
 				interval: 50,
 			});
@@ -168,6 +170,7 @@ describe("live tail", () => {
 			await wait(1500);
 			expect(await chainNow()).toMatchObject(unsealed);
 			expect(loads).toBe(0);
+			// timing: 30 s budget; CI took 1.9 s
 		}, 30_000);
 
 		it.each([
@@ -187,6 +190,7 @@ describe("live tail", () => {
 				await wait(300);
 				expect(loads).toBe(0);
 			},
+			// timing: 30 s budget; CI took 1.0 s
 			30_000,
 		);
 
@@ -217,6 +221,7 @@ describe("live tail", () => {
 				expect(loads).toBeGreaterThanOrEqual(2);
 				expect(loadSeam.afterReaders).toBeUndefined();
 			},
+			// timing: 30 s budget; CI took 1.0 s
 			30_000,
 		);
 
@@ -246,6 +251,7 @@ describe("live tail", () => {
 				await change();
 				await becomes(want);
 			},
+			// timing: 30 s budget; CI took 1.5 s
 			30_000,
 		);
 
@@ -255,9 +261,11 @@ describe("live tail", () => {
 			expect(await chainNow()).toMatchObject(unsealed);
 			writeFileSync(join(tempDir, ".usertrust", "audit", "2020-01.jsonl"), "not an event\n");
 			await vi.waitFor(async () => expect((await chainNow()).errors).not.toEqual([]), {
+				// timing: 10 s for a file-watch event; the whole test took 0.65 s on CI
 				timeout: 10_000,
 				interval: 50,
 			});
+			// timing: 30 s budget; CI took 0.65 s
 		}, 30_000);
 	});
 
