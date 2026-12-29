@@ -47,6 +47,7 @@ import { createHash } from "node:crypto";
 import { types } from "node:util";
 import type { PersistedAuditEvent } from "../audit/read.js";
 import { providerOfModel } from "../ledger/pricing.js";
+import { TOOL_FEES_CHARGE_FORMULA } from "../ledger/tool-fees.js";
 
 /** 1 usertoken = $0.0001 USD, everywhere (AGENTS.md). */
 export const UT_TO_USD = 0.0001;
@@ -223,9 +224,13 @@ export interface TierBreakdown {
 	cacheWriteUt: UsdUt;
 	/** Of which the 1-hour tokens. */
 	cacheWrite1hUt: UsdUt;
-	/** cacheWriteUt / Σ tiers, 0..1; `null` when there is nothing to divide. A cost DRIVER, never "avoidable". */
+	/** Web searches charged at the provider's fee (`data.toolFees`, on a call whose formula holds fees). */
+	webSearches: number;
+	/** Their fee: count × ratePer1k / 1000 per call, in the same sum as that call's tokens. */
+	webSearchUt: UsdUt;
+	/** cacheWriteUt / (Σ tiers + fees), 0..1; `null` when there is nothing to divide. A cost DRIVER, never "avoidable". */
 	cacheWriteShare: number | null;
-	/** Σ tiers − costUt: the rounding the per-call ceil introduces. Printed so the tiers visibly reconcile. */
+	/** Σ tiers + fees − costUt: the rounding the per-call ceil introduces. Printed so the tiers visibly reconcile. */
 	roundingUt: UsdUt;
 }
 
@@ -914,6 +919,8 @@ function buildPlain(
 		cacheReadUt: 0,
 		cacheWriteUt: 0,
 		cacheWrite1hUt: 0,
+		webSearches: 0,
+		webSearchUt: 0,
 		cacheWriteShare: null,
 		roundingUt: 0,
 	};
@@ -1211,6 +1218,30 @@ function buildPlain(
 					tiers.cacheReadUt += (cr * rcr) / 1000;
 					tiers.cacheWriteUt += ((cw - cw1h) * rcw + cw1h * r1h) / 1000;
 					tiers.cacheWrite1hUt += (cw1h * r1h) / 1000;
+					// A web search fee is a term of the cost only under the formula that holds fees. Left out, it would
+					// read as rounding. An entry that is not a whole count at a usable rate adds nothing.
+					const fees = e.data["toolFees"];
+					if (e.data["chargeFormula"] === TOOL_FEES_CHARGE_FORMULA && Array.isArray(fees)) {
+						for (const fee of fees as unknown[]) {
+							if (fee === null || typeof fee !== "object") continue;
+							const f = fee as Record<string, unknown>;
+							const searches = f["count"];
+							const feeRate = f["ratePer1k"];
+							if (
+								f["tool"] !== "web_search" ||
+								typeof searches !== "number" ||
+								!Number.isInteger(searches) ||
+								searches < 0 ||
+								typeof feeRate !== "number" ||
+								!Number.isFinite(feeRate) ||
+								feeRate < 0
+							) {
+								continue;
+							}
+							tiers.webSearches += searches;
+							tiers.webSearchUt += (searches * feeRate) / 1000;
+						}
+					}
 				}
 			}
 			// `id` and `hash` come from a vault that may be malformed: a missing or non-string one is an empty string,
@@ -1322,7 +1353,8 @@ function buildPlain(
 		}
 	}
 
-	const tierSum = tiers.inputUt + tiers.outputUt + tiers.cacheReadUt + tiers.cacheWriteUt;
+	const tierSum =
+		tiers.inputUt + tiers.outputUt + tiers.cacheReadUt + tiers.cacheWriteUt + tiers.webSearchUt;
 	tiers.cacheWriteShare = tierSum > 0 ? tiers.cacheWriteUt / tierSum : null;
 	tiers.roundingUt = tierSum - tiers.costUt;
 

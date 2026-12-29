@@ -55,6 +55,10 @@ function utStr(ut: number): string {
 	return `${Math.round(ut).toLocaleString("en-US")} UT`;
 }
 
+/** Said under the tiers only when a call in the window was charged for a web search. */
+const SEARCH_FEE_NOTE =
+	" Web searches are the provider's fee for each search, counted in searches and added to the same sum as that call's tokens.";
+
 function pct(f: number): string {
 	return `${(f * 100).toFixed(1)}%`;
 }
@@ -355,8 +359,11 @@ export function renderMarkdown(m: ReportModel): string {
 			`| Cache read | ${tokens(k.cacheReadTokens)} | ${usd(k.cacheReadUt)} |`,
 			`| Cache write (5 min) | ${tokens(k.cacheWriteTokens - k.cacheWrite1hTokens)} | ${usd(usdMinus(k.cacheWriteUt, k.cacheWrite1hUt))} |`,
 			`| Cache write (1 hour) | ${tokens(k.cacheWrite1hTokens)} | ${usd(k.cacheWrite1hUt)} |`,
+			...(k.webSearches > 0
+				? [`| Web searches (count) | ${tokens(k.webSearches)} | ${usd(k.webSearchUt)} |`]
+				: []),
 			"",
-			`Cache write is ${k.cacheWriteShare === null ? "n/a" : pct(k.cacheWriteShare)} of provider-reported cost. It is a cost driver, not avoidable spend. Tier costs are tokens times the rates applied on each call; per-call rounding makes them differ from the metered ${usd(k.costUt)} by ${utStr(k.roundingUt)}.`,
+			`Cache write is ${k.cacheWriteShare === null ? "n/a" : pct(k.cacheWriteShare)} of provider-reported cost. It is a cost driver, not avoidable spend. Tier costs are tokens times the rates applied on each call; per-call rounding makes them differ from the metered ${usd(k.costUt)} by ${utStr(k.roundingUt)}.${k.webSearches > 0 ? SEARCH_FEE_NOTE : ""}`,
 			"",
 		);
 	}
@@ -539,7 +546,7 @@ export function renderHtml(m: ReportModel): string {
 	if (k.calls === 0) body.push(`<p class="muted">No provider-reported usage in this window.</p>`);
 	else {
 		body.push(
-			`<table><thead><tr><th>Tier</th><th class="n">Tokens</th><th class="n">Cost</th></tr></thead><tbody><tr><td>Input</td><td class="n">${tokens(k.inputTokens)}</td><td class="n">${usd(k.inputUt)}</td></tr><tr><td>Output</td><td class="n">${tokens(k.outputTokens)}</td><td class="n">${usd(k.outputUt)}</td></tr><tr><td>Cache read</td><td class="n">${tokens(k.cacheReadTokens)}</td><td class="n">${usd(k.cacheReadUt)}</td></tr><tr><td>Cache write (5 min)</td><td class="n">${tokens(k.cacheWriteTokens - k.cacheWrite1hTokens)}</td><td class="n">${usd(usdMinus(k.cacheWriteUt, k.cacheWrite1hUt))}</td></tr><tr><td>Cache write (1 hour)</td><td class="n">${tokens(k.cacheWrite1hTokens)}</td><td class="n">${usd(k.cacheWrite1hUt)}</td></tr></tbody></table><p class="muted">Cache write is ${k.cacheWriteShare === null ? "n/a" : pct(k.cacheWriteShare)} of provider-reported cost: a cost driver, not avoidable spend. Tier costs are tokens times the rates applied on each call; per-call rounding makes them differ from the metered ${usd(k.costUt)} by ${utStr(k.roundingUt)}.</p>`,
+			`<table><thead><tr><th>Tier</th><th class="n">Tokens</th><th class="n">Cost</th></tr></thead><tbody><tr><td>Input</td><td class="n">${tokens(k.inputTokens)}</td><td class="n">${usd(k.inputUt)}</td></tr><tr><td>Output</td><td class="n">${tokens(k.outputTokens)}</td><td class="n">${usd(k.outputUt)}</td></tr><tr><td>Cache read</td><td class="n">${tokens(k.cacheReadTokens)}</td><td class="n">${usd(k.cacheReadUt)}</td></tr><tr><td>Cache write (5 min)</td><td class="n">${tokens(k.cacheWriteTokens - k.cacheWrite1hTokens)}</td><td class="n">${usd(usdMinus(k.cacheWriteUt, k.cacheWrite1hUt))}</td></tr><tr><td>Cache write (1 hour)</td><td class="n">${tokens(k.cacheWrite1hTokens)}</td><td class="n">${usd(k.cacheWrite1hUt)}</td></tr>${k.webSearches > 0 ? `<tr><td>Web searches (count)</td><td class="n">${tokens(k.webSearches)}</td><td class="n">${usd(k.webSearchUt)}</td></tr>` : ""}</tbody></table><p class="muted">Cache write is ${k.cacheWriteShare === null ? "n/a" : pct(k.cacheWriteShare)} of provider-reported cost: a cost driver, not avoidable spend. Tier costs are tokens times the rates applied on each call; per-call rounding makes them differ from the metered ${usd(k.costUt)} by ${utStr(k.roundingUt)}.${k.webSearches > 0 ? SEARCH_FEE_NOTE : ""}</p>`,
 		);
 	}
 	body.push(`<h3>Top costs</h3>`);

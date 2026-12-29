@@ -889,6 +889,89 @@ describe("weekly report model", () => {
 		expect(m.tiers.cacheWrite1hUt).toBe(400);
 	});
 
+	describe("a web search fee", () => {
+		// 1,000 input at 100 and 100 output at 500 are 150 UT of tokens; three searches at 100,000 per 1,000 are 300.
+		const searched = (over: Record<string, unknown> = {}) =>
+			call("2026-10-08T01:00:00Z", 450, {
+				toolFees: [{ tool: "web_search", count: 3, ratePer1k: 100_000, source: "provider" }],
+				chargeFormula: "exact-ceil-1+tool-fees",
+				...over,
+			});
+
+		it("is its own line of the cost drivers, not folded into 'rounding'", () => {
+			const m = build([searched()]);
+			expect(m.tiers.webSearches).toBe(3);
+			expect(m.tiers.webSearchUt).toBe(300);
+			expect(m.tiers.inputUt + m.tiers.outputUt).toBe(150);
+			expect(m.tiers.roundingUt).toBe(0);
+			expect(m.tiers.costUt).toBe(450);
+			const md = render(m, "md");
+			expect(md).toContain("| Web searches (count) | 3 | $0.03 |");
+			expect(md).toContain("by 0 UT. Web searches are the provider's fee for each search");
+			const html = render(m, "html");
+			expect(html).toContain(
+				'<tr><td>Web searches (count)</td><td class="n">3</td><td class="n">$0.03</td></tr>',
+			);
+		});
+
+		it("fees add up over calls, beside calls that searched nothing", () => {
+			const m = build([
+				searched(),
+				call("2026-10-08T02:00:00Z", 150),
+				searched({
+					toolFees: [{ tool: "web_search", count: 2, ratePer1k: 250_000, source: "counted" }],
+					cost: 650,
+				}),
+			]);
+			expect(m.tiers.webSearches).toBe(5);
+			expect(m.tiers.webSearchUt).toBe(800);
+			expect(m.tiers.roundingUt).toBe(0);
+		});
+
+		it("the cache-write share is of the whole cost, fees included", () => {
+			const m = build([
+				searched({
+					cost: 400,
+					usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 800 },
+				}),
+			]);
+			// 800 writes at 125 are 100 UT; with 300 UT of fees the write is a quarter of the cost.
+			expect(m.tiers.cacheWriteShare).toBe(0.25);
+		});
+
+		it("a week with no search prints no such line and no such sentence", () => {
+			const m = build([call("2026-10-08T01:00:00Z", 150)]);
+			expect(m.tiers.webSearches).toBe(0);
+			expect(m.tiers.webSearchUt).toBe(0);
+			for (const format of ["md", "html"] as const) {
+				expect(render(m, format)).not.toContain("Web search");
+			}
+		});
+
+		it("a fee the record does not charge by its formula, or cannot be read, adds nothing", () => {
+			for (const over of [
+				{ chargeFormula: "exact-ceil-1" },
+				{ chargeFormula: undefined },
+				{ toolFees: "web_search" },
+				{ toolFees: [null, 7, "x"] },
+				{ toolFees: [{ tool: "web_search", count: 2.5, ratePer1k: 100_000 }] },
+				{ toolFees: [{ tool: "web_search", count: -1, ratePer1k: 100_000 }] },
+				{ toolFees: [{ tool: "web_search", count: 3, ratePer1k: Number.NaN }] },
+				{ toolFees: [{ tool: "web_search", count: 3, ratePer1k: "100000" }] },
+				{ toolFees: [{ tool: "other", count: 3, ratePer1k: 100_000 }] },
+			]) {
+				const m = build([searched(over)]);
+				expect(m.tiers.webSearches, JSON.stringify(over)).toBe(0);
+				expect(m.tiers.webSearchUt, JSON.stringify(over)).toBe(0);
+			}
+		});
+
+		it("an estimated call adds no fee line", () => {
+			const m = build([searched({ usageSource: "estimated" })]);
+			expect(m.tiers.webSearches).toBe(0);
+		});
+	});
+
 	it("a 1-hour share larger than the write total is clamped, never a negative remainder", () => {
 		const m = build([
 			call("2026-10-08T01:00:00Z", 10, {
