@@ -244,12 +244,13 @@ describe("a request that shows a web search tool states it at authorize", () => 
 
 	it("a completed call states it too, and settles with no count of its own", async () => {
 		const { governor, authorized, settled } = recordingGovernor();
-		const complete = vi.fn(async () => makeAssistantMessage({ usage: makeUsage(100, 50) }));
+		const complete = vi.fn(async () => makeAssistantMessage(makeUsage(100, 50)));
 		await wrapCompleteWithGovernance(complete as never, governor)(
 			{ ...makeModel(), id: "claude-sonnet-4-6" },
 			withTools([{ type: "web_search_20250305", name: "web_search", max_uses: 2 }]),
 		);
 		expect(authorized[0]?.webSearch).toEqual({ maxSearches: 2 });
+		expect(settled[0]).toMatchObject({ inputTokens: 100, outputTokens: 50 });
 		expect(settled[0]).not.toHaveProperty("webSearches");
 	});
 });
