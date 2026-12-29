@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Verifying a vault while a process writes to it no longer reports tampering.** A record is appended first and the head sidecar (`events.jsonl.meta`) is updated second, so a check that landed between the two, or that read a record appended after it had read the sidecar, reported `anchor mismatch` (truncation) on an honest log. `usertrust verify`, `usertrust-verify`, `health`, `inspect`, the markdown export and the dashboard now read the sidecar first and the log up to its size at that moment, and look again for a moment when the last record is not in the sidecar yet. If it still is not, the result is a state of its own, `NOT SEALED`: not verified (`valid: false`, and exit 1 from `usertrust verify` and `usertrust-verify`), with no error listed and the record named in `unsealedTail: { sequence }`. A script that takes an empty `errors` list for a pass must read `valid` instead. Two or more records ahead, a different hash, or a log shorter than its sidecar fail with the same errors as before. What the state cannot tell apart is in [LIMITATIONS.md](LIMITATIONS.md), section 8.
+
 ## [6.2.0] - 2026-12-29
 
 ### Read before upgrading
@@ -30,7 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The error for a missing ledger no longer gives `npx usertrust tb start` as the whole fix.** That command starts nothing: it prints the two TigerBeetle commands to run. At the default address the error now says to start TigerBeetle 0.17.x there, that `tb start` prints the commands, and that `{ dryRun: true }` skips the ledger.
-- **Verifying a vault while a process writes to it no longer reports tampering.** A record is appended first and the head sidecar (`events.jsonl.meta`) is updated second, so a check that landed between the two, or that read a record appended after it had read the sidecar, reported `anchor mismatch` (truncation) on an honest log. `usertrust verify`, `usertrust-verify`, `health`, `inspect`, the markdown export and the dashboard now read the sidecar first and the log up to its size at that moment, and look again for a moment when the last record is not in the sidecar yet. If it still is not, the result is a state of its own, `NOT SEALED`: not verified (`valid: false`, and exit 1 from `usertrust verify` and `usertrust-verify`), with no error listed and the record named in `unsealedTail: { sequence }`. A script that takes an empty `errors` list for a pass must read `valid` instead. Two or more records ahead, a different hash, or a log shorter than its sidecar fail with the same errors as before. What the state cannot tell apart is in [LIMITATIONS.md](LIMITATIONS.md), section 8.
 
 ## [6.1.2] - 2026-12-28
 
