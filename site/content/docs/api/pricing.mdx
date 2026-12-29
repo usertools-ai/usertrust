@@ -532,6 +532,19 @@ per-model rates by design, except `claude-haiku-5-5` and the xAI rows, which are
 Opus 4.8 fast $10 / $50; `speed` is a usage field, not a model id); per-call `ceil` + 1-UT floor
 differs from provider-side aggregation. Estimates never model cache state.
 
+## Provider tool fees are not metered
+
+usertrust prices tokens only. Some tools run on the provider's side and carry a fee of their own on
+top of the tokens: web search, file search, code execution and containers, for example. Those fees
+are not in a receipt's `cost`, and they do not count against a budget. The tokens such a call uses
+are priced as usual.
+
+Anthropic and OpenAI each list web search at $10 per 1,000 searches (checked 2026-12-28; OpenAI's
+older `web_search_preview` tool is $25 with models that do not reason). So 1,000 searches add about
+$10 to the provider's bill that usertrust does not show. If your agents search a lot, cap the searches
+in the request (`max_uses` on Anthropic's web search tool, `max_tool_calls` on OpenAI's Responses API)
+and watch the provider's own usage page.
+
 ## Cost Estimation Flow
 
 During the [two-phase spend lifecycle](/docs/concepts/two-phase-spend), costs are estimated twice:
