@@ -591,8 +591,9 @@ hold; the earlier "overstatement is fail-safe" reasoning held for money and not 
 takes the fee as extra terms of the same `exactSum`, so tokens and fee are rounded up once. A record that was charged a fee carries a ROOT
 `toolFees: [{ tool, count, ratePer1k, source }]` and names `chargeFormula: "exact-ceil-1+tool-fees"`; a record with no fee carries
 neither and stays byte for byte what it was (`tests/govern/no-search-records.test.ts` holds a fixture written before the change). Only
-`trust()` charges it, at a cloud endpoint, for an Anthropic client and for OpenAI's Responses API, and only when a complete provider
-usage report priced the call. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
+`trust()` charges it, at a cloud endpoint, for an Anthropic client and for OpenAI's Responses API, only for a model that is that
+provider's own (`providerOwnsModel`: the fee follows the model's maker, and any other id is neither held nor charged), and only when
+a complete provider usage report priced the call. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
 whole number `>= 0`, or is above `MAX_TOOL_USES_PER_RESPONSE` (10,000), charges no fee and is recorded on a `usage_implausible` event
 with `toolFee: "none"` (and no `charged`, unless the token counts were refused too); the raw figure never reaches `canonicalize()`.
 The hold grows only when the REQUEST declares a web search tool; the metered pre-call estimate, which is what a call with no usage

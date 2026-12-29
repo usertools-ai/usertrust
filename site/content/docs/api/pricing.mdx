@@ -550,14 +550,32 @@ is 100 usertokens ($0.01).
 | Anthropic | `web_search_20250305` and later dated versions | $10 | 100000 |
 | OpenAI Responses | `web_search` | $10 | 100000 |
 | OpenAI Responses | `web_search_preview` with a reasoning model | $10 | 100000 |
-| OpenAI Responses | `web_search_preview` with any other model | $25 | 250000 |
+| OpenAI Responses | `web_search_preview` with an older model that does not reason | $25 | 250000 |
 
-Prices are the providers' list prices, read on 2026-12-28. For `web_search_preview`, a model usertrust
-does not know to be a reasoning model is charged the $25 rate.
+Prices are the providers' list prices, read on 2026-12-28. For `web_search_preview`, the $25 rate
+applies to OpenAI's older models that do not reason: an id that starts with `gpt-3.5`, `gpt-4` (which
+covers `gpt-4o`, `gpt-4.1`, `gpt-4.5` and `gpt-4-turbo`) or `chatgpt-`, a `gpt-*-chat-latest` alias, and
+`chat-latest`. Every other OpenAI model is charged the $10 rate. A dated snapshot and a fine-tune
+(`ft:`) are priced as their base model. No setting changes these rates: `customRates` sets token rates
+only.
 
 **Which calls.** `messages.create`, `messages.stream`, `messages.parse` and their `beta` forms on an
 Anthropic client, and `responses.create` (plain or streamed) on an OpenAI client, at a cloud endpoint.
 A local endpoint is charged no fee.
+
+**The fee follows the model's maker.** The fee, and the hold for it, apply only when the model is the
+provider's own:
+
+- On an Anthropic client: an id that starts with `claude-`.
+- On OpenAI's Responses API: an id that starts with `gpt-` (but not `gpt-oss-`), with `o` and a digit,
+  with `chatgpt-` or with `codex-`, the `chat-latest` alias, or a fine-tune (`ft:`) of one of these.
+
+Any other id is charged no search fee and reserves nothing for searches, so its receipt and audit
+event are what they were before. That covers another maker's model reached through the same client
+(Grok, DeepSeek or Kimi through an OpenAI client, for example), an open-weight `gpt-oss-` model, and an
+id written the way a gateway writes it, such as `openai/gpt-5.4`. What such a host charges for a search
+is not in the receipt. usertrust does not look at the host: a provider's own model on another base URL
+is charged that provider's list fee, as its tokens are priced at the maker's list price.
 
 **How searches are counted.** On Anthropic, the count is `usage.server_tool_use.web_search_requests`.
 A stream reports it as a running total, so the largest figure seen is the count; it is never added
@@ -587,6 +605,11 @@ rules like the rest of it. A request with no web search tool reserves exactly wh
 When a call searches more than its hold covers, the ledger posts the hold, the receipt's `cost` is the
 true cost, and a `settlement_shortfall` event records the difference, as for tokens.
 
+**Searches the request did not declare.** A response can report searches when the request declared no
+web search tool (a stored prompt can carry one). They are charged, with nothing reserved for them. An
+OpenAI response repeats the tools it ran with, so the rate is that of the dearest web search tool in
+the response's own `tools`; when it lists none, the rate is the dearest one for the model.
+
 **A count that cannot be used.** A count that is not a whole number of at least 0, or is above 10,000
 for one response, is charged no fee. The call's tokens are priced as usual, and a `usage_implausible`
 event records the refused figure with `toolFee: "none"`. `usertrust health` lists such calls.
@@ -596,8 +619,9 @@ event records the refused figure with `toolFee: "none"`. `usertrust health` list
 - Any other tool fee: code execution, file search and containers are not in a receipt's `cost` and do
   not count against a budget.
 - A web search through OpenAI's Chat Completions API, a Google client, or the headless controller.
-- The fixed block of input tokens OpenAI adds per search with `gpt-4o-mini` and `gpt-4.1-mini`, when
-  the response's usage does not already include it.
+- A web search by a model that is not the provider's own (see above).
+- The fixed block of 8,000 input tokens OpenAI bills per call with `gpt-4o-mini` and `gpt-4.1-mini`
+  through the `web_search` tool, when the response's usage does not already include it.
 - A search made by a call that is charged its estimate: one with no usage report, an incomplete one, or
   one whose token counts were refused.
 - A search the provider had not yet reported when a stream was stopped. Anthropic reports the count
