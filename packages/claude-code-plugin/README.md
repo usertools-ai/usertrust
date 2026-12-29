@@ -85,7 +85,8 @@ usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is 
 
 - **Yes** raises the limit for the rest of the day, in every session. It adds your daily limit once, or
   as many times as it takes to be above the total. The raise ends at midnight.
-- **No** stops that one action. The next one asks again.
+- **No** stops that action, and Claude Code waits for you to say what to do instead. The limit stays as it
+  was, so the next action asks again.
 - A new amount in `/config` applies to the next action.
 - It asks in every permission mode, `bypassPermissions` included.
 
