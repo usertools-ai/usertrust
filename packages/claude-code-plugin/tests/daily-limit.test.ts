@@ -969,6 +969,12 @@ describe("what cannot be read or counted asks nothing and stops nothing", () => 
 		expect(ran.slice(1).map((r) => r.stdout)).toEqual(["", ""]);
 	});
 
+	it("a session that goes on the next day is not told again", async () => {
+		expect((await fire("PreToolUse", call())).stdout).not.toBe("");
+		now += 86_400_000;
+		expect((await fire("PreToolUse", call())).stdout).toBe("");
+	});
+
 	it("a damaged state file is made again from the transcript", async () => {
 		await append(transcript("s1"), response("m1", 20.14));
 		await fire("Stop", base());
@@ -1064,21 +1070,79 @@ describe("what cannot be read or counted asks nothing and stops nothing", () => 
 		expect((await dayTotal({ messages: new Map() }, dir)).cost).toBe(10_000);
 	});
 
-	it("a state directory others can write to is not used: no question, and SessionStart says so", async () => {
-		await append(transcript("s1"), response("m1", 99));
-		await fire("Stop", base());
-		await chmod(stateDir(), 0o777);
-		const ran = await fire("PreToolUse", call());
-		expect([ran.code, ran.stdout]).toEqual([0, ""]);
-		expect(ran.stderr).toContain("state dir refused (mode)");
-		expect((await fire("SessionStart", base())).answer?.systemMessage).toContain(
-			"cannot be counted (state dir refused (mode)), so the daily limit is not asking.",
-		);
+	describe("where nothing can be written down, it is said when the session starts and after each reply, and never at an action", () => {
+		const day = () => join(stateDir(), dayOf(now).name);
+		afterEach(async () => {
+			await chmod(stateDir(), 0o700);
+			if (existsSync(day())) await chmod(day(), 0o700);
+		});
+
+		it.each([
+			[
+				"a state directory others can write to",
+				() => chmod(stateDir(), 0o777),
+				"state dir refused (mode)",
+			],
+			[
+				"a file where the state directory should be",
+				async () => {
+					await rm(stateDir(), { recursive: true });
+					await writeFile(stateDir(), "");
+				},
+				"state dir refused (missing)",
+			],
+			["a day's directory that takes no new file", () => chmod(day(), 0o500), "EACCES"],
+		])("%s", async (_, spoil, why) => {
+			await append(transcript("s1"), response("m1", 1));
+			await fire("Stop", base());
+			await append(transcript("s1"), response("m2", 98));
+			await spoil();
+			for (let action = 0; action < 3; action += 1) {
+				for (const event of ["PreToolUse", "PostToolUse"]) {
+					const ran = await fire(event, call());
+					expect([ran.code, ran.stdout]).toEqual([0, ""]);
+					if (event === "PreToolUse") expect(ran.stderr).toContain(why);
+				}
+			}
+			for (let reply = 0; reply < 2; reply += 1) {
+				expect((await fire("Stop", base())).answer).toEqual({
+					systemMessage: `usertrust: today's cost could not be counted (${why}), so the daily limit is not asking.`,
+				});
+			}
+			expect((await fire("Stop", base(), {})).answer?.systemMessage).toContain(
+				"so it is not shown.",
+			);
+			expect((await fire("SessionStart", base())).answer?.systemMessage).toBe(
+				`usertrust: today's cost cannot be counted (${why}), so the daily limit is not asking.`,
+			);
+			for (const event of ["SubagentStop", "SessionEnd"]) {
+				expect((await fire(event, { ...base(), agent_id: "a1" })).stdout).toBe("");
+			}
+		});
+
+		it("only the note that it was said cannot be written", async () => {
+			await append(transcript("s2"), response("m2", 5));
+			await fire("Stop", base("s2"));
+			await writeFile(join(day(), (await readdir(day()))[0] as string), "");
+			await append(transcript("s1"), response("m1", 1));
+			// Counts and says nothing, so this session has not been told of the damaged file yet.
+			await fire("SessionEnd", { ...base("s1"), reason: "other" });
+			await chmod(day(), 0o500);
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+			for (let reply = 0; reply < 2; reply += 1) {
+				expect((await fire("Stop", base())).answer?.systemMessage).toContain(
+					"part of today's cost could not be read (damaged)",
+				);
+			}
+		});
 	});
 
-	it("input that is not JSON: exit 0, nothing on stdout", async () => {
+	it("input that names no session: it is said after a reply, and not at an action", async () => {
 		const ran = await fire("PreToolUse", { session_id: "" });
 		expect([ran.code, ran.stdout]).toEqual([0, ""]);
+		expect((await fire("Stop", { session_id: "" })).answer?.systemMessage).toContain(
+			"could not be counted (no session id)",
+		);
 	});
 });
 

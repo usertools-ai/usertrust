@@ -104,7 +104,7 @@ usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is 
 - With nobody there to answer (`claude -p`), Claude Code refuses an action that asks.
 - When part of today's cost cannot be read, it counts and asks on the rest, and says once in the session
   that the total may be too low. When it cannot count at all, it asks nothing and stops nothing, and
-  says that once in the session.
+  says that once in the session. If it cannot write its own files either, it says so after each reply.
 - It does not ask about Claude's own questions to you, or about a subagent handing its report back.
 
 **What it counts.** The tokens Claude Code wrote in its transcripts today, in your local time, for every

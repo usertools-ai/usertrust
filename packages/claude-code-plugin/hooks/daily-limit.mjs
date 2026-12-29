@@ -14,7 +14,12 @@
 // question's file is then renamed to a raise. The day's raise is the LARGEST `extra` of them, not
 // their sum: two questions asked at once name the same new limit, and two Yeses give it once. A No
 // leaves a question nothing can answer, since no other call has its id.
-import { readdir, rename } from "node:fs/promises";
+//
+// WHAT IT CANNOT COUNT it says once in the session, and a file in the state directory notes that it
+// did (`firstTime`). Where that file cannot be written, only Stop says it: once a reply, whatever
+// failed, and never once an action. SessionStart says it by itself, each time.
+import { constants } from "node:fs";
+import { access, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { limitOptions } from "./config.mjs";
 
@@ -33,6 +38,7 @@ async function run() {
 			throw new Error("no session id");
 		}
 		dir = await usage.dayDir(day);
+		if (hook === "session-start") await access(dir, constants.W_OK | constants.X_OK);
 		if (hook === "pre-tool-use") await preToolUse({ lib, usage, day, dir, input });
 		else if (hook === "post-tool-use") await answeredYes(dir, questionName(usage, input));
 		else if (hook === "stop") await stop({ lib, usage, day, dir, input });
@@ -42,8 +48,10 @@ async function run() {
 		const why = err?.code ?? err?.message ?? "error";
 		lib.say(`usertrust: daily limit: ${hook} failed: ${why}`);
 		if (hook === "session-start") return start(lib, input, why);
-		if (hook === "subagent-stop" || hook === "session-end") return;
-		if (dir !== null && (await firstTime("failed", { lib, usage, dir, input }))) {
+		// The others say nothing: what one of them could not do, the next of these two meets as well. A
+		// Yes that PostToolUse could not record is asked for again.
+		if (hook !== "pre-tool-use" && hook !== "stop") return;
+		if (await firstTime("failed", { usage, dir, input })) {
 			lib.announce(
 				`usertrust: today's cost could not be counted (${why}), so ${limit > 0 ? "the daily limit is not asking" : "it is not shown"}.`,
 			);
@@ -84,18 +92,25 @@ async function startLine(input, failure) {
 		: null;
 }
 
-/** Whether the session is told this `kind` of thing for the first time, on whichever day it was. */
-async function firstTime(kind, { lib, usage, dir, input }) {
-	const name = `${kind}-${usage.hashOf(String(input?.session_id))}`;
+/**
+ * Whether to tell the user this `kind` of thing now: the session's first time, on whichever day it
+ * was. When that cannot be told, because the state directory or the session's id is what failed, it
+ * is yes at Stop and no at an action (see the top of this file).
+ */
+async function firstTime(kind, { usage, dir, input }) {
+	const session = input?.session_id;
 	try {
-		const days = await readdir(join(dir, ".."));
-		for (const day of days) {
-			if ((await readdir(join(dir, "..", day))).includes(name)) return false;
+		if (dir === null || typeof session !== "string" || session === "") throw new Error("no note");
+		const name = `${kind}-${usage.hashOf(session)}`;
+		for (const day of await readdir(join(dir, ".."))) {
+			const names = await readdir(join(dir, "..", day)).catch(() => []);
+			if (names.includes(name)) return false;
 		}
-		await lib.writeFileAtomic(join(dir, name), "");
+		await writeFile(join(dir, name), "", { flag: "wx", mode: 0o600 });
 		return true;
-	} catch {
-		return false;
+	} catch (err) {
+		// EEXIST: another hook of the session, at the same moment, says it.
+		return hook === "stop" && err?.code !== "EEXIST";
 	}
 }
 
@@ -157,7 +172,7 @@ async function preToolUse({ lib, usage, day, dir, input }) {
 	const total = await usage.dayTotal(state, dir);
 	const allowance = await allowanceToday(lib, dir);
 	if (total.cost < allowance) {
-		const notice = await gapNotice(total, { lib, usage, dir, input });
+		const notice = await gapNotice(total, { usage, dir, input });
 		if (notice !== null) lib.announce(`usertrust: ${notice}, so the total may be too low.`);
 		return;
 	}
@@ -165,7 +180,7 @@ async function preToolUse({ lib, usage, day, dir, input }) {
 	const next = allowance + (Math.floor((total.cost - allowance) / limit) + 1) * limit;
 	const question = JSON.stringify({ extra: next - limit });
 	await lib.writeFileAtomic(join(dir, questionName(usage, input)), question);
-	const notice = await gapNotice(total, { lib, usage, dir, input });
+	const notice = await gapNotice(total, { usage, dir, input });
 	const tooLow = notice === null ? "" : ` This total may be too low: ${notice}.`;
 	const current =
 		allowance === limit
@@ -227,7 +242,7 @@ async function stop({ lib, usage, day, dir, input }) {
 			parts.push(`this reply ${money(reply)} · today ${money(total)}${of} · at API prices`);
 		}
 	}
-	const notice = await gapNotice(total, { lib, usage, dir, input });
+	const notice = await gapNotice(total, { usage, dir, input });
 	if (notice !== null) parts.push(`${notice}, so the total may be too low`);
 	if (parts.length > 0) lib.announce(`usertrust: ${parts.join(" · ")}`);
 }

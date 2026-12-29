@@ -65,7 +65,7 @@ Nothing leaves your computer.
 - It checks between actions, so the total can pass the limit. The check can also run one action behind, because Claude Code may write down a reply's cost after that reply's action was checked.
 - A reply that uses no tool is not asked about.
 - With nobody there to answer, as in `claude -p`, Claude Code refuses an action that asks.
-- When part of today's cost cannot be read, the plugin counts and asks on the rest, and says once in the session that the total may be too low. When it cannot count at all, it asks nothing and stops nothing, and says that once in the session.
+- When part of today's cost cannot be read, the plugin counts and asks on the rest, and says once in the session that the total may be too low. When it cannot count at all, it asks nothing and stops nothing, and says that once in the session, or after each reply if it cannot write its own files either.
 
 ## Meter against your own server
 
