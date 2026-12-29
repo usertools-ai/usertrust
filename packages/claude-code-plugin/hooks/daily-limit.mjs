@@ -36,12 +36,13 @@ async function run() {
 		else if (hook === "post-tool-use") await answeredYes(dir, questionName(usage, input));
 		else if (hook === "subagent-start") await subagentStart({ lib, usage, dir, input });
 		else if (hook === "stop") await stop({ lib, usage, day, dir, input });
+		else if (hook === "subagent-stop") await subagentStop({ usage, day, dir, input });
 		else if (hook === "session-end") await sessionEnd({ lib, usage, day, dir, input });
 	} catch (err) {
 		const why = err?.code ?? err?.message ?? "error";
 		lib.say(`usertrust: daily limit: ${hook} failed: ${why}`);
 		if (hook === "session-start") return start(lib, input, why);
-		if (hook === "session-end") return;
+		if (hook === "subagent-stop" || hook === "session-end") return;
 		if (dir !== null && (await firstFailure({ lib, usage, dir, input }))) {
 			lib.announce(
 				`usertrust: today's cost could not be counted (${why}), so ${limit > 0 ? "the daily limit is not asking" : "it is not shown"}.`,
@@ -239,6 +240,21 @@ async function stop({ lib, usage, day, dir, input }) {
 }
 
 /**
+ * A subagent is done: count its last response, which no hook of the session may follow (one in the
+ * background can end after its parent's Stop). It says nothing. Claude Code's own small agents, such
+ * as the one that suggests a prompt, end here too, with an empty `agent_type`: no one waits for those
+ * (https://code.claude.com/docs/en/hooks#subagentstop-input).
+ */
+async function subagentStop({ usage, day, dir, input }) {
+	const { awaitFinalResponse, transcriptPathFor } = await import("./transcript.mjs");
+	if (input.agent_type !== "") {
+		const transcript = transcriptPathFor(input, input.agent_id);
+		await awaitFinalResponse(transcript, input.last_assistant_message);
+	}
+	await usage.countSession(input, day, dir);
+}
+
+/**
  * The session is over: count what no Stop did (an interrupted turn has none), since other sessions
  * add only what this one saved. It says nothing. Claude Code gives SessionEnd far less time than
  * any other hook (lib.mjs `sessionEndBudgetMs`), so this reads for that long and saves its place.
@@ -249,5 +265,5 @@ async function sessionEnd({ lib, usage, day, dir, input }) {
 
 // Without a limit there is only the cost to count and show: the other hooks end here, with nothing
 // loaded.
-const counts = hook === "stop" || hook === "session-end";
+const counts = hook === "stop" || hook === "subagent-stop" || hook === "session-end";
 if (hook === "session-start" || limit > 0 || (counts && showCost)) await run();

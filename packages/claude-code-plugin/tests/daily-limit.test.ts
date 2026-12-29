@@ -236,6 +236,37 @@ describe("counting", () => {
 		},
 	);
 
+	it.each([
+		["a limit set", { ...LIMIT_20, CLAUDE_PLUGIN_OPTION_SHOW_COST: "false" }],
+		["the cost shown", {}],
+	])(
+		"SubagentStop counts a background subagent that ends after its parent's Stop, once its last response is written, and prints nothing (%s)",
+		async (_, env) => {
+			await append(transcript("s2"), response("m2", 1));
+			await append(transcript("s1"), prompt(), response("m1", 1));
+			await append(subagentTranscript("s1", "a1"), response("m3", 1));
+			await fire("Stop", base("s1"), env);
+			const last = "the final words";
+			const ran = fire(
+				"SubagentStop",
+				{ ...base("s1"), agent_id: "a1", agent_type: "Explore", last_assistant_message: last },
+				env,
+			);
+			// timing: written while the hook waits up to 2 s for it; before it starts is also correct
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			const final = response("m4", 20, { stop: "end_turn", text: last });
+			await append(subagentTranscript("s1", "a1"), final);
+			const { code, stdout, stderr } = await ran;
+			expect([code, stdout, stderr]).toEqual([0, "", ""]);
+			expect(await today("s2")).toBe("$23.00");
+		},
+	);
+
+	it("SubagentStop that cannot count says nothing on stdout", async () => {
+		const ran = await fire("SubagentStop", { ...base("s1"), agent_id: "a1", agent_type: "" });
+		expect([ran.code, ran.stdout]).toEqual([0, ""]);
+	});
+
 	it("SessionEnd over the limit asks nothing, and one that cannot count says nothing", async () => {
 		await append(transcript("s1"), response("m1", 99));
 		expect((await fire("SessionEnd", { ...base("s1"), reason: "other" })).stdout).toBe("");
