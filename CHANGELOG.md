@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-29
+
 ### Read before upgrading
 
 - **Recorded costs go up for calls that search the web.** A call through `trust()` whose provider ran web searches was charged for its tokens only. It is now also charged the provider's fee for each search (see Added), so its receipt's `cost`, its `llm_call` event and the budget spent are higher than before by that fee: 100 usertokens ($0.01) per search at the $10 rate. A request that declares a web search tool also reserves more before the call, so a budget that only just covered such a call can now refuse it. A call that searches nothing is recorded exactly as before. The headless controller, usertrust-server and the integrations on them charge the same fee once their caller states the searches (see Added): a caller that states none is held, charged and recorded exactly as before.
