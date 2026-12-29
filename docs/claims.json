@@ -1356,7 +1356,7 @@
 		},
 		{
 			"file": "packages/claude-code-plugin/README.md",
-			"text": "**In no mode does it approve a call:** it can only deny, so Claude Code's own permission settings decide every call it lets through, exactly as they would without it.",
+			"text": "**In no mode does it approve a call:** it can only deny, or ask you when you set a daily limit, so Claude Code's own permission settings decide every call it lets through, exactly as they would without it.",
 			"why": "the plugin's permission and metering behaviour, not the audit chain"
 		},
 		{

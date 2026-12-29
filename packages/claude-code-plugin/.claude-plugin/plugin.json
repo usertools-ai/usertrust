@@ -1,9 +1,27 @@
 {
 	"name": "usertrust",
 	"description": "Spend governance for Claude Code: a spend hold on every tool call, and real per-model and per-subagent usage settled from Claude Code transcripts, with a remainder scan at Stop, SubagentStop and SessionEnd. Watch-only by default: nothing is blocked unless you opt in to enforcement (UT_CC_MODE=enforce).",
-	"version": "3.2.1",
+	"version": "3.3.0",
 	"author": { "name": "usertrust" },
 	"repository": "https://github.com/usertools-ai/usertrust",
 	"license": "Apache-2.0",
-	"hooks": ["./hooks/model-switch.json", "./hooks/post-tool-use-failure.json"]
+	"hooks": [
+		"./hooks/model-switch.json",
+		"./hooks/post-tool-use-failure.json",
+		"./hooks/daily-limit.json"
+	],
+	"userConfig": {
+		"daily_limit": {
+			"type": "number",
+			"title": "Daily limit in US dollars",
+			"description": "Claude Code asks you when today's total, at API prices, reaches this amount. Leave it empty or 0 for no limit.",
+			"min": 0
+		},
+		"show_cost": {
+			"type": "boolean",
+			"title": "Show the cost after each reply",
+			"description": "One line after each reply: what it cost and today's total, at API prices.",
+			"default": true
+		}
+	}
 }

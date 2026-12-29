@@ -1,6 +1,13 @@
 # usertrust
 
-Spend governance for Claude Code: every tool call gets a two-phase spend
+Spend governance for Claude Code, in two parts that work alone or together:
+
+- **[A daily limit](#daily-limit-no-server-needed), with no server, account or key.** Type one
+  number. Claude Code shows what each reply cost, and asks you when today's total reaches it.
+- **Metering against a server you run.** The rest of this page. It does nothing until you
+  [configure it](#quickstart-against-usertrust-server).
+
+With a server configured, every tool call gets a two-phase spend
 authorization against a [usertrust-server](../server) you host, and the session's
 REAL token usage — per model, per subagent — is settled from Claude Code's own
 transcripts. PreToolUse reserves a hold that covers the usage recorded since the
@@ -9,14 +16,14 @@ and Stop/SubagentStop — and SessionEnd, when the session ends — post
 whatever no hold carried and terminate anything left hanging. Nothing is routed
 through usertrust: it only reads what Claude Code already recorded.
 
-**Watch-only by default.** Installed, the plugin never blocks a tool call. A call
+**Watch-only by default.** With a server configured, the plugin still blocks no tool call. A call
 the server refuses (over budget, denied by policy, or cut off as an anomaly) is
 written down as one that would have been blocked, and a call that could not be
 metered (the server is unreachable, say) as a gap. Set `"mode": "enforce"` in the
 [configuration file](#configuration-file) (or `UT_CC_MODE=enforce` when you run without
 one) to block — see [Modes](#modes-watch-only-by-default). **In no mode does it approve a
-call:** it can only deny, so Claude Code's own permission settings decide every
-call it lets through, exactly as they would without it.
+call:** it can only deny, or ask you when you set a daily limit, so Claude Code's own permission
+settings decide every call it lets through, exactly as they would without it.
 
 ## Install
 
@@ -47,13 +54,73 @@ Uninstall the old one, then install the new one:
 
 (`/plugin uninstall usertrust-claude-code@usertrust` if that is the name you have.) With both
 installed, every tool call reserves budget twice, and some versions of `usertrust-claude-code` can
-charge twice, until you remove the old one. `usertrust` always meters, and when an older copy looks
+charge twice, until you remove the old one. With a server configured, `usertrust` always meters, and when an older copy looks
 ENABLED in your settings (or it cannot tell), SessionStart opens with a warning naming the settings
 file. Your configuration file, state directory (`~/.claude/usertrust-cc`, or `UT_CC_STATE_DIR`) and
 server settings are unchanged by the rename: none of them is keyed by the plugin's name, so pending
 holds and cursors stay where they are.
 
 Already on `usertrust`? See [Updating](#updating) below.
+
+## Daily limit (no server needed)
+
+Claude Code asks for the plugin's two settings when you enable it in a session, and keeps them as rows
+in `/config`. An install from a shell does not ask, so give the limit there (Claude Code v2.1.292 or
+later):
+
+```
+claude plugin install usertrust --marketplace usertools-ai/usertrust --config daily_limit=20
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Daily limit in US dollars | empty | Claude Code asks you when today's total reaches this amount. Empty or 0 is no limit, and it never asks. |
+| Show the cost after each reply | on | One line after each reply. |
+
+After a reply:
+
+```
+usertrust: this reply $0.03 · today $4.12 of $20.00 · at API prices
+```
+
+When today's total has reached the limit, the next action shows this in Claude Code's permission prompt:
+
+```
+usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is $20.00. Yes allows this action and raises today's limit to $40.00. No stops this action.
+```
+
+- **Yes** raises the limit for the rest of the day, in every session. It adds your daily limit once, or
+  as many times as it takes to be above the total. The raise ends at midnight.
+- **No** stops that action, and Claude Code waits for you to say what to do instead. The limit stays as it
+  was, so the next action asks again.
+- A new amount in `/config` applies to the next action.
+- It asks in every permission mode, `bypassPermissions` included.
+
+**It is a reminder, not a security control.** It checks between actions, so the total can pass the limit:
+
+- The check can run one action behind. Claude Code may write down what a reply cost only after that
+  reply's action was checked. The cost then counts from the next check on.
+- A reply that uses no tool is not asked about.
+- With nobody there to answer (`claude -p`), Claude Code refuses an action that asks.
+- When part of today's cost cannot be read, it counts and asks on the rest, and says once in the session
+  that the total may be too low. When it cannot count at all, it asks nothing and stops nothing, and
+  says that once in the session. If it cannot write its own files either, it says so after each reply.
+- It does not ask about Claude's own questions to you, or about a subagent handing its report back.
+
+**What it counts.** The tokens Claude Code wrote in its transcripts today, in your local time, for every
+session on this computer that ran with this plugin while a limit was set or the cost line was on,
+subagents included. A response counts once, however many lines or sessions hold it, on the day it began. The dollars are API list prices from a table in the
+plugin. They are not a bill, and on a subscription they are not what you pay. A model the table does not know is counted at the
+highest price in it, and every figure it is part of starts with `~`. Each web search adds its fee, $10 per
+1,000 searches. Not counted: the extra price of fast speed, a service tier or an inference region, and any
+request Claude Code does not write to a transcript. The request its WebSearch tool makes is one of those:
+the search's fee is counted, but not the tokens that request used.
+
+Nothing leaves your computer. Costs, message and tool call ids, and transcript paths are kept for seven
+days, readable only by you, in `~/.local/state/usertrust/daily-limit/`.
+
+With a server configured as well, both parts work. If the server refuses an action that the daily limit
+also asks about, the refusal wins.
 
 ## Updating
 
@@ -187,7 +254,9 @@ The first of these that applies decides, for a new session:
 2. **Anything is at `~/.config/usertrust/claude-code.json`** in your account's home
    (the conventional file; only "no such file" means nothing is there, so a dangling
    link or an unreadable entry counts): that file.
-3. **Otherwise:** the `UT_*` variables.
+3. **Any `UT_*` variable is set:** the `UT_*` variables, with the defaults above for the others.
+4. **Otherwise nothing is configured:** the plugin contacts no server and records nothing for one, and only the
+   [daily limit](#daily-limit-no-server-needed) works. A session that began with a server keeps it.
 
 A configuration file that fails its checks is **refused**, the conventional file
 included: the session runs watch-only and key-less, and the `UT_*` variables are never
@@ -818,8 +887,8 @@ Code reads as "no decision": the call goes through its normal permission flow.
 The plugin never answers `allow`, in either mode, because a hook's `allow` skips
 the permission prompt
 ([PreToolUse decision control](https://code.claude.com/docs/en/hooks#pretooluse-decision-control))
-— a power a budget tool was never given. The only decision it ever makes is
-`deny`. What it would have said goes to stderr, which Claude Code keeps in its
+— a power a budget tool was never given. The only decision it ever makes from a server's answer is
+`deny` (the [daily limit](#daily-limit-no-server-needed) can also ask you). What it would have said goes to stderr, which Claude Code keeps in its
 [debug log](https://code.claude.com/docs/en/hooks#debug-hooks). **Upgrading from
 v1.3.0 or earlier:** those releases answered `allow` on every call they let
 through, so nearly every call no permission rule covers ran without the prompt

@@ -7,6 +7,28 @@ npm, and its version is its own: the `usertrust` packages and their
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-28
+
+### Added
+
+- **A daily limit, with no server, account, key or network.** Set "Daily limit in US dollars" when you enable
+  the plugin or in `/config`, and Claude Code asks you when today's total, at API prices, reaches it. Yes
+  allows the action and raises today's limit; No stops that action. It is a reminder, not a security
+  control: it checks between actions, can run one action behind, and when it cannot count some or all of the cost it says so.
+  It counts the tokens in Claude Code's transcripts and the fee for each web search, for the sessions that
+  run while a limit is set or the cost line is on.
+- **The cost of each reply.** One line after a reply: `usertrust: this reply $0.03 · today $4.12 of $20.00 · at
+  API prices`. It is on by default, with a server configured too; "Show the cost after each reply" turns it off.
+
+### Changed
+
+- **With nothing configured, the server hooks do nothing.** With no configuration file and no `UT_*` variable, the
+  plugin used to try `http://127.0.0.1:4519` before each tool call, record a gap for each one, and open every
+  session with a watch-only line. It now sends and records nothing, and SessionStart says one line about
+  the daily limit. If you relied on that default address, set `UT_SERVER_URL=http://127.0.0.1:4519`. With
+  a configuration file, or any `UT_*` variable set, nothing changes, and a session that began with a
+  server keeps it.
+
 ### Fixed
 
 - **The README now says how to update the plugin.** Under its new "Updating" heading: `claude plugin marketplace update usertrust`, then `claude plugin update usertrust@usertrust`, then restart Claude Code. It also says that `claude plugin update usertools@usertrust` (or the `usertrust-claude-code` name) does not work after the rename, and points an install still on an old name to the rename note. Before, the README gave only the install and the rename steps, so a user had to guess the update command.

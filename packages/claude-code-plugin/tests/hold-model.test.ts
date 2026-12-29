@@ -1064,6 +1064,7 @@ describe("the model a hold names is the session's own", () => {
 		expect(plugin.hooks).toEqual([
 			"./hooks/model-switch.json",
 			"./hooks/post-tool-use-failure.json",
+			"./hooks/daily-limit.json",
 		]);
 	});
 

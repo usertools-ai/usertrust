@@ -68,6 +68,7 @@ import {
 	setSessionNote,
 	sweep,
 	touchPin,
+	withoutServer,
 } from "./session.mjs";
 
 const STARTED = Date.now();
@@ -350,8 +351,10 @@ async function parent(hook) {
 	const input = parsePayload(text);
 	known.input = input;
 	const home = passwdHome();
-	if (hook === "session-start") await warnOfPeer(input);
 	const uid = currentUid();
+	// No server is configured at all: nothing to ask, record or announce (daily-limit.mjs speaks then).
+	if (withoutServer({ payload: input, passwdHome: home, uid })) return;
+	if (hook === "session-start") await warnOfPeer(input);
 	// Only SessionStart may re-pin a dead environment pin (session.mjs `deadPin`), and say so.
 	const starting = hook === "session-start";
 	const session = sessionSettings({ payload: input, passwdHome: home, uid, repin: starting });

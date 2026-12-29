@@ -782,16 +782,21 @@ function entryKind(path) {
  * is never followed: not at the run, nor at workflows/ or subagents/ above it), by a name safe
  * in a path, sorted, and at most MAX_WORKFLOW_DIRS of them.
  */
-function workflowDirs(dir) {
-	if (entryKind(dir) !== "dir" || entryKind(join(dir, "workflows")) !== "dir") return [];
+function workflowDirs(dir, onSkip = () => {}) {
+	if (entryKind(dir) !== "dir") return [];
+	const kind = entryKind(join(dir, "workflows"));
+	if (kind === "other") onSkip("not a directory");
+	if (kind !== "dir") return [];
 	let entries;
 	try {
 		entries = readdirSync(join(dir, "workflows"), { withFileTypes: true });
-	} catch {
+	} catch (err) {
+		onSkip(err?.code ?? "error");
 		return [];
 	}
-	return entries
-		.filter((e) => e.isDirectory() && WORKFLOW_DIR.test(e.name))
+	const runs = entries.filter((e) => e.isDirectory() && WORKFLOW_DIR.test(e.name));
+	if (runs.length > MAX_WORKFLOW_DIRS) onSkip("too many workflows");
+	return runs
 		.map((e) => join(dir, "workflows", e.name))
 		.sort()
 		.slice(0, MAX_WORKFLOW_DIRS);
@@ -833,25 +838,32 @@ export function transcriptPathFor(input, agentId) {
 	return direct;
 }
 
-/** Every subagent of the session with a transcript, Workflow agents included, as agent ids safe to use in a path. */
-export async function subagentIds(input) {
+/**
+ * Every subagent of the session with a transcript, Workflow agents included, as agent ids safe to use
+ * in a path. `onSkip` is told why whenever there is something here that this does not list.
+ */
+export async function subagentIds(input, onSkip = () => {}) {
 	const main = input.transcript_path;
 	if (typeof main !== "string" || main === "") return [];
 	const dir = subagentsDir(main);
 	// Never through a symlink: subagents/ itself is a real directory, or no subagent is listed.
-	if (entryKind(dir) !== "dir") return [];
+	const kind = entryKind(dir);
+	if (kind === "other") onSkip("not a directory");
+	if (kind !== "dir") return [];
 	const ids = new Set();
-	for (const where of [dir, ...workflowDirs(dir)]) {
+	for (const where of [dir, ...workflowDirs(dir, onSkip)]) {
 		let names;
 		try {
 			names = await readdir(where);
-		} catch {
+		} catch (err) {
+			onSkip(err?.code ?? "error");
 			continue;
 		}
 		for (const name of names) {
 			if (!name.startsWith("agent-") || !name.endsWith(".jsonl")) continue;
 			const id = name.slice("agent-".length, -".jsonl".length);
 			if (AGENT_ID.test(id)) ids.add(id);
+			else onSkip("unknown name");
 		}
 	}
 	return [...ids];
@@ -1239,7 +1251,7 @@ function denyIds(cursor, ids) {
  * reclaimed (`replaceStaleLock`); a lock is released only by the holder whose
  * token is still inside. Any failure reads as busy. Returns a release fn or null.
  */
-async function acquireLock(path, { waitMs = 0 } = {}) {
+export async function acquireLock(path, { waitMs = 0 } = {}) {
 	const lock = `${path}.lock`;
 	const token = `${process.pid}.${randomBytes(8).toString("hex")}`;
 	const until = Date.now() + waitMs;
