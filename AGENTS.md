@@ -590,10 +590,14 @@ hold; the earlier "overstatement is fail-safe" reasoning held for money and not 
 `ledger/tool-fees.ts` holds the web search rates (usertokens per 1,000 searches), reads the count and sizes the hold; `costFromRates`
 takes the fee as extra terms of the same `exactSum`, so tokens and fee are rounded up once. A record that was charged a fee carries a ROOT
 `toolFees: [{ tool, count, ratePer1k, source }]` and names `chargeFormula: "exact-ceil-1+tool-fees"`; a record with no fee carries
-neither and stays byte for byte what it was (`tests/govern/no-search-records.test.ts` holds a fixture written before the change). Only
-`trust()` charges it, at a cloud endpoint, for an Anthropic client and for OpenAI's Responses API, only for a model that is that
-provider's own (`providerOwnsModel`: the fee follows the model's maker, and any other id is neither held nor charged), and only when
-a complete provider usage report priced the call. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
+neither and stays byte for byte what it was (`tests/govern/no-search-records.test.ts` and `tests/headless/no-search-records.test.ts`
+hold fixtures written before each change). `trust()` charges it at a cloud endpoint, for an Anthropic client and for OpenAI's Responses
+API, only for a model that is that provider's own (`providerOwnsModel`: the fee follows the model's maker, and any other id is neither
+held nor charged), and only when a complete provider usage report priced the call. The headless controller charges it by the same
+functions from what its caller STATES (`AuthorizeParams.webSearch`, `SettleParams.webSearches`): the provider is the model's maker
+(`webSearchProviderOf`), the plan is fixed at authorize and kept on the capture, and the server, openclaw and the Claude Code plugin
+only pass the two fields on (the server behind the `web-search-fees` capability). A new caller reuses `planStatedWebSearch` and
+`statedWebSearches`; it never writes a second copy of a rate or a bound. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
 whole number `>= 0`, or is above `MAX_TOOL_USES_PER_RESPONSE` (10,000), charges no fee and is recorded on a `usage_implausible` event
 with `toolFee: "none"` (and no `charged`, unless the token counts were refused too); the raw figure never reaches `canonicalize()`.
 The hold grows only when the REQUEST declares a web search tool; the metered pre-call estimate, which is what a call with no usage

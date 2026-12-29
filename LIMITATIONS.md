@@ -69,6 +69,9 @@ directly).
 A call through `trust()` that searches the web is charged the provider's fee for
 each search on top of its tokens, on an Anthropic client and on OpenAI's
 Responses API, at a cloud endpoint ("Web search fees" at `/docs/api/pricing`).
+The headless controller charges the same fee from what its caller states: a
+`webSearch` at `authorize()` and a `webSearches` count at `settle()`. It reads
+the provider from the model id and cannot check the count against a response.
 The fee follows the model's maker. It applies only to a model of the provider's
 own: a `claude-` id on an Anthropic client; a `gpt-`, o-series, `chatgpt-` or
 `codex-` id, or a fine-tune of one, on OpenAI's Responses API. Another maker's
@@ -80,10 +83,30 @@ fee. The fee rates are fixed in the package: no setting changes them, and
 `customRates` sets token rates only.
 No other server-side tool fee is metered: code execution, file search and
 containers are not in a receipt's `cost`. Nor is a web search made through
-OpenAI's Chat Completions API, a Google client or the headless controller, or by
-a call that is charged its estimate (no usable usage report). A stream stopped
-before the provider reports its searches is charged for the searches it had
-reported by then, which can be none.
+OpenAI's Chat Completions API or a Google client, or by a call that is charged
+its estimate (no usable usage report). A stream stopped before the provider
+reports its searches is charged for the searches it had reported by then, which
+can be none.
+
+What the integrations on the headless controller cover:
+
+- `usertrust-server` passes `webSearch` and `webSearches` through, and lists
+  `web-search-fees` in its capabilities. An older server strips both and
+  charges no fee.
+- The Claude Code plugin, with a server, sends the count a transcript response
+  states and does not raise the hold for it, so a settle with many searches can
+  be posted at its hold with a `settlement_shortfall` record. The searches of
+  Claude Code's own WebSearch tool are not in any transcript response and are
+  not sent. The plugin's daily limit counts their fee, so its total and the
+  server's can differ.
+- The openclaw integration charges a fee only when the host hands a provider's
+  own stream chunk through. The pinned host's events carry no search count and
+  its tools no provider tool type, so through it no fee is charged or reserved.
+- The OpenShell integration reports no searches.
+
+The anomaly detector's spend rate is worked out from a stream's token counts
+at the token rates. It leaves web search fees out: a stream that runs many
+searches does not move it.
 
 A Google client (`@google/genai` 1.52.0 or later) has the same default-deny
 boundary. Its free methods are the reads, lists and deletes (`models.list`,
