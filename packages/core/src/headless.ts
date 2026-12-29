@@ -624,8 +624,9 @@ export interface SettleParams {
 	 * is charged the provider's fee as one more term of the call's cost, and the receipt lists it in `toolFees`.
 	 *
 	 * Charged only when a complete report (`inputTokens` and `outputTokens`) prices the call, at a cloud endpoint,
-	 * for a model that is Anthropic's or OpenAI's own. A count that is not a whole number from 0 to 10,000,
-	 * or to 10,000 x `responses` when the settle sums several, charges no fee and is recorded on a `usage_implausible` event; it never throws, and the tokens are priced as usual.
+	 * for a model that is Anthropic's or OpenAI's own. A count that is not a whole number from 0 to 10,000, or to
+	 * 10,000 x `responses` when the settle sums several, charges no fee and is recorded on a `usage_implausible`
+	 * event; it never throws, and the tokens are priced as usual.
 	 * Omitted: no fee, and the record is what it was. Do not state the searches of OpenAI's Chat Completions search
 	 * models here: OpenAI publishes no per-search fee for them.
 	 */
