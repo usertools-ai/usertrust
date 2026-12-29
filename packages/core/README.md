@@ -2,6 +2,10 @@
 
 Financial governance for AI agents. Every governed LLM call becomes a tamper-evident, auditable transaction.
 
+An open source TypeScript package that puts a budget limit on AI calls. Set a spending limit, wrap the Anthropic, OpenAI or Google SDK you already use, and usertrust estimates each call before it is sent. A call whose estimate is over what is left is refused and never reaches the provider. It runs inside your program, with no gateway between you and the provider.
+
+It works from an estimate, so the provider can bill more than was held. It does not stop a call already under way for passing the budget. `dryRun` needs no ledger server. The limit holds for calls made at the same time through one `trust()` client; separate clients and processes each count on their own.
+
 ```typescript
 import { trust } from "usertrust";
 import Anthropic from "@anthropic-ai/sdk";
