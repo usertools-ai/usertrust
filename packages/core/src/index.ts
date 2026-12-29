@@ -179,6 +179,15 @@ export {
 } from "./ledger/pricing.js";
 // Usage normalization (spec D2/D5): the one place provider usage becomes the
 // four-tier disjoint snapshot that both cost and record emission derive from.
+// The web search fee's own rules, for an integration that reads a provider's chunks itself and settles through the
+// headless controller: which tool of a request is a search tool for a model, and the one count a stream reports.
+export type { ToolFeeProvider, WebSearchReading } from "./ledger/tool-fees.js";
+export {
+	largerWebSearchReading,
+	readStreamWebSearches,
+	webSearchProviderOf,
+	webSearchToolRate,
+} from "./ledger/tool-fees.js";
 export type { NormalizedUsage, RawUsageCandidate, UsageWireShape } from "./ledger/usage.js";
 export {
 	fromAnthropicUsage,

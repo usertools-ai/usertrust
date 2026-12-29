@@ -58,7 +58,7 @@ import type {
 	SettleParams,
 	TrustReceipt,
 } from "usertrust";
-import { withCostCenter } from "usertrust";
+import { webSearchProviderOf, webSearchToolRate, withCostCenter } from "usertrust";
 import { deriveAttribution } from "./attribution.js";
 import {
 	envelopeDescriptorsFrom,
@@ -522,6 +522,7 @@ async function authorizeGoverned(
 		// the stream call is about to actually send.
 		messages: estimationMessages(forwardedContext),
 		...(options?.maxTokens != null ? { maxOutputTokens: options.maxTokens } : {}),
+		...declaredWebSearch(model.id, forwardedContext),
 		params: {
 			...(options?.temperature != null ? { temperature: options.temperature } : {}),
 		},
@@ -600,6 +601,51 @@ function fireOnReceipt(opts: GovernanceOptions | undefined, receipt: TrustReceip
  * consumer walked away immediately after that event, where the estimate (sized
  * above expected actuals) would overcharge a fully served call.
  */
+/**
+ * A provider web search tool the request shows, stated to `authorize()` so the hold reserves the fee for its
+ * searches. Which entry is a search tool, for which model, is core's rule (`webSearchToolRate`); the host's own
+ * function tools carry no `type` and state nothing. Anthropic's tool carries its own cap (`max_uses`); with
+ * several, or with OpenAI's (whose cap is the request's, which the context does not show), none is stated and
+ * the hold reserves the flat amount. Of OpenAI's two tools the preview one, the dearer, is named when present.
+ */
+function declaredWebSearch(modelId: string, context: Context): Pick<AuthorizeParams, "webSearch"> {
+	const provider = webSearchProviderOf(modelId);
+	if (provider === undefined || !Array.isArray(context.tools)) return {};
+	const searching: { type: string; max_uses?: unknown }[] = [];
+	for (const tool of context.tools as readonly unknown[]) {
+		const type = (tool as { type?: unknown } | null)?.type;
+		if (typeof type === "string" && webSearchToolRate(provider, type, modelId) !== undefined) {
+			searching.push(tool as { type: string; max_uses?: unknown });
+		}
+	}
+	const [first] = searching;
+	if (first === undefined) return {};
+	if (provider === "anthropic") {
+		const cap = searching.length === 1 ? first.max_uses : undefined;
+		return { webSearch: typeof cap === "number" ? { maxSearches: cap } : {} };
+	}
+	const preview = searching.some((tool) => tool.type.startsWith("web_search_preview"));
+	return { webSearch: { tool: preview ? "web_search_preview" : "web_search" } };
+}
+
+/**
+ * The search count of a stream, as `settle()` takes it. No reading, or a count of zero, states nothing. A refused
+ * reading is passed on as a figure the governor refuses again (its own figure, or -1 when it has none), so the
+ * refusal is the governor's to record and no fee is charged.
+ */
+function searchSettleFields(
+	reading: AccumulatedUsage["webSearches"],
+): Pick<SettleParams, "webSearches" | "webSearchSource"> {
+	if (reading === undefined) return {};
+	if (reading.refused === undefined) {
+		return reading.count > 0 ? { webSearches: reading.count, webSearchSource: reading.source } : {};
+	}
+	return {
+		webSearches: reading.refused > 0 ? reading.refused : -1,
+		webSearchSource: reading.source,
+	};
+}
+
 function settleParamsFor(usage: AccumulatedUsage): SettleParams {
 	return {
 		...(usage.usageReported
@@ -621,6 +667,7 @@ function settleParamsFor(usage: AccumulatedUsage): SettleParams {
 		// receipt.meter.computeMs. Spread keeps the key OMITTED when absent —
 		// never `computeMs: undefined` (plan A6).
 		...(usage.computeMs != null ? { computeMs: usage.computeMs } : {}),
+		...searchSettleFields(usage.webSearches),
 	};
 }
 
