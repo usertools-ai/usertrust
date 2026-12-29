@@ -614,7 +614,9 @@ the response's own `tools`; when it lists none, the rate is the dearest one for 
 
 **A count that cannot be used.** A count that is not a whole number of at least 0, or is above 10,000
 for one response, is charged no fee. The call's tokens are priced as usual, and a `usage_implausible`
-event records the refused figure with `toolFee: "none"`. `usertrust health` lists such calls.
+event records the refused figure with `toolFee: "none"`. `usertrust health` lists such calls. A settle
+through the headless controller that sums several responses (`responses`) is held to 10,000 for each of
+them, so a `toolFees` count can be above 10,000 on such a record.
 
 ### Through the headless controller
 

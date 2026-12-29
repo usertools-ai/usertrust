@@ -152,7 +152,9 @@ a sum), and `webSearchSource` (`"provider"`, the default, or `"counted"`). The f
 the call's cost, and the receipt lists it in `toolFees` with `chargeFormula: "exact-ceil-1+tool-fees"`.
 It applies to a model that is Anthropic's or OpenAI's own, at a cloud endpoint, when the settle reports
 complete token counts. A count that is not a whole number from 0 to 10,000 still settles the tokens: no
-fee is charged and a `usage_implausible` record says so. A settle with `webSearches` and no `webSearch`
+fee is charged and a `usage_implausible` record says so. The bound is per response: a settle that states
+`responses` is held to 10,000 times that many, and `maxSearches` at authorize is held as stated, so a
+client that settles several responses at once states the sum in both. A settle with `webSearches` and no `webSearch`
 at authorize is charged the fee from a hold that reserved nothing for it, so its post may be capped at
 the hold (`postedCost`, with a `settlement_shortfall` record). A server that honours these lists
 `"web-search-fees"` in `capabilities`; an older one strips them in silence, reserves nothing and

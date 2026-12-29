@@ -600,6 +600,9 @@ only pass the two fields on (the server behind the `web-search-fees` capability)
 `statedWebSearches`; it never writes a second copy of a rate or a bound. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
 whole number `>= 0`, or is above `MAX_TOOL_USES_PER_RESPONSE` (10,000), charges no fee and is recorded on a `usage_implausible` event
 with `toolFee: "none"` (and no `charged`, unless the token counts were refused too); the raw figure never reaches `canonicalize()`.
+The bound is per response: a headless settle that states `responses` sums that many, so its count is held to `toolUseCeiling(responses)`,
+which scales by the rule the token ceilings scale by (`aggregatedResponses`), and a refused one records that bound as `ceilingToolUses`.
+`trust()` reads one response. An authorize does not know the settle's `responses`, so a stated `maxSearches` is held as stated.
 The hold grows only when the REQUEST declares a web search tool; the metered pre-call estimate, which is what a call with no usage
 report is charged, never includes it. `packages/verify`'s printout, `packages/ui`'s charge and the weekly report each read `toolFees`
 on their own: change the record and all three change with it.

@@ -16,7 +16,8 @@ npm, and its version is its own: the `usertrust` packages and their
   tokens also carries `webSearches`, and a server that lists `web-search-fees` charges the provider's fee for
   each, $10 per 1,000, on the same receipt. The count of one response is its largest reading, never a sum of
   the lines that repeat it; a settle of several responses sends the sum of theirs; a retried settle sends the
-  same count under the same key. A figure that is not a whole number from 1 to 10,000 is not sent. A server
+  same count under the same key. One response's figure that is not a whole number from 1 to 10,000 is not
+  sent; the sum of several can be above 10,000, and the server holds it to 10,000 for each response. A server
   that does not list the capability gets the settle it got before, and one whose capabilities cannot be read
   has that settle deferred, as for the 1-hour cache-write share.
 
