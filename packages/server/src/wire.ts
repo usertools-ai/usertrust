@@ -81,6 +81,17 @@ export const AuthorizeRequestSchema = z
 		// server strips the key, and the hold keeps the default life: a client sends it only to a
 		// server that lists `hold-ttl`.
 		holdTtlMs: z.number().int().positive().optional(),
+		// Capability `web-search-fees`: the request declares a provider web search tool, so the hold reserves the
+		// fee for its searches. `tool` is OpenAI's tool type. `maxSearches` is the request's own cap, as stated: one
+		// that cannot be used is not refused here, the controller reserves its flat amount for it. An older server
+		// strips the key, and the hold reserves nothing for searches: a client sends it only to a server that
+		// lists `web-search-fees`.
+		webSearch: z
+			.object({
+				tool: z.enum(["web_search", "web_search_preview"]).optional(),
+				maxSearches: z.number().optional(),
+			})
+			.optional(),
 	})
 	.refine((r) => r.job === undefined || r.jobState === undefined, {
 		message: "jobState cannot accompany a job",
@@ -134,6 +145,13 @@ export const SettleRequestSchema = z.object({
 		})
 		.strict()
 		.optional(),
+	// Capability `web-search-fees`: the billable web searches the provider reports for the call, and where the
+	// count came from. Any number is accepted on purpose: the controller charges a whole number from 0 to 10,000
+	// and refuses, records and charges nothing for any other, without failing the settle of the tokens. An older
+	// server strips both keys and charges no fee: a client sends them only to a server that lists
+	// `web-search-fees`.
+	webSearches: z.number().optional(),
+	webSearchSource: z.enum(["provider", "counted"]).optional(),
 	chunksDelivered: z.number().int().nonnegative().optional(),
 	usageSource: z.enum(["provider", "estimated"]).optional(),
 	// Same silent-strip as the D4 cache tiers: computeMs is already a
