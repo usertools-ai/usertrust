@@ -76,6 +76,8 @@ export interface FleetChainEvent {
 		cacheWrite1h?: { tokens: number; ratePer1k: number };
 		rateSource?: string;
 		pricingTableVersion?: string;
+		/** The provider tool fees in `cost`, each a count and a rate; present only on a call that was charged one. */
+		toolFees?: { tool: string; count: number; ratePer1k: number; source: string }[];
 		/** The arithmetic `cost` was added up with; absent on a chain written before exact charges (`float-ceil-0`). */
 		chargeFormula?: string;
 		usageSource?: string;
@@ -212,6 +214,16 @@ export function receiptJson(event: FleetChainEvent): JsonObject {
 	}
 	if (d.rateSource !== undefined) json.rateSource = d.rateSource;
 	if (d.pricingTableVersion !== undefined) json.pricingTableVersion = d.pricingTableVersion;
+	// The fees the formula below adds to the tokens: without them the counts and rates shown add up to less than
+	// the cost shown. Copied key by key like everything else.
+	if (Array.isArray(d.toolFees)) {
+		json.toolFees = d.toolFees.map((fee) => ({
+			tool: fee.tool,
+			count: fee.count,
+			ratePer1k: fee.ratePer1k,
+			source: fee.source,
+		}));
+	}
 	// The arithmetic the recompute must use: a receipt that names none was priced the earlier way, so dropping this
 	// field would make an exact receipt read as `float-ceil-0` and recompute one usertoken high.
 	if (d.chargeFormula !== undefined) json.chargeFormula = d.chargeFormula;

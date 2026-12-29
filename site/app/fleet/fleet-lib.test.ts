@@ -204,6 +204,26 @@ test("receiptJson: the formula a record names is kept, and a record that names n
 	assert.ok(!("chargeFormula" in receiptJson(bare as FleetChainEvent)));
 });
 
+test("receiptJson: the fees a record lists are kept beside the formula that names them, and a record with none gains none", () => {
+	const toolFees = [{ tool: "web_search", count: 3, ratePer1k: 100000, source: "provider" }];
+	const [charged] = parseChainJsonl(
+		event(9, "llm_call", { toolFees, chargeFormula: "exact-ceil-1+tool-fees" }),
+	);
+	const json = receiptJson(charged as FleetChainEvent);
+	assert.deepEqual(json.toolFees, toolFees);
+	assert.equal(json.chargeFormula, "exact-ceil-1+tool-fees");
+	assert.deepEqual(Object.keys(json).slice(-3), ["toolFees", "chargeFormula", "auditHash"]);
+	// A copy, key by key: nothing else an entry carries reaches the page.
+	const [extra] = parseChainJsonl(
+		event(9, "llm_call", {
+			toolFees: [{ ...toolFees[0], receiptUrl: "https://usertrust.ai/r/x" }],
+		}),
+	);
+	assert.deepEqual(receiptJson(extra as FleetChainEvent).toolFees, toolFees);
+	const [bare] = parseChainJsonl(event(9, "llm_call", { chargeFormula: "exact-ceil-1" }));
+	assert.ok(!("toolFees" in receiptJson(bare as FleetChainEvent)));
+});
+
 test("receiptJson: budgetRemaining/receiptUrl NEVER render, even when present", () => {
 	const [e] = parseChainJsonl(
 		event(9, "llm_call", { budgetRemaining: 9999999, receiptUrl: "https://usertrust.ai/r/x" }),
