@@ -121,9 +121,20 @@ import {
 	warnUnknownModel,
 } from "./ledger/pricing.js";
 import {
+	planStatedWebSearch,
+	statedWebSearches,
+	TOOL_FEES_CHARGE_FORMULA,
+	type WebSearchPlan,
+	webSearchFees,
+	webSearchProviderOf,
+	webSearchSettleRate,
+	withRefusedToolUse,
+} from "./ledger/tool-fees.js";
+import {
 	implausibleUsageData,
 	incompleteReportCost,
 	inputOutputUsable,
+	MAX_AGGREGATED_RESPONSES,
 	materializeMaxima,
 	materializeRefused,
 	publishableUsageFields,
@@ -416,6 +427,13 @@ interface AuthorizationCapture {
 	 * estimate publishes the tier THIS selected, so its rates match its cost.
 	 */
 	readonly meteredEstimatePromptTokens: number;
+	/**
+	 * What the call's web searches cost (`ledger/tool-fees.ts`), fixed at authorize from the model, the endpoint
+	 * and what the caller stated in `AuthorizeParams.webSearch`: the rate a reported search settles at.
+	 * `undefined` for a call no search fee applies to (a local endpoint, or a model that is neither Anthropic's nor
+	 * OpenAI's own): its settle charges none and records none, whatever count it states.
+	 */
+	readonly searchPlan: WebSearchPlan | undefined;
 }
 
 /** Parameters for authorizing an LLM call. */
@@ -489,6 +507,24 @@ export interface AuthorizeParams {
 	 * before any I/O.
 	 */
 	holdTtlMs?: number | undefined;
+	/**
+	 * The request declares a provider web search tool. The hold then reserves the fee for its searches, on top of
+	 * the tokens: `maxSearches` (the request's own cap: Anthropic's `max_uses`, OpenAI's `max_tool_calls`) times the
+	 * rate, or a flat 1,000 usertokens ($0.10) when it states no cap that can be used (a whole number of at least
+	 * 1). `tool` is OpenAI's tool type, which sets the rate; left out, an OpenAI call is held and settled at the
+	 * dearer of the two. Anthropic has one tool and one rate. Omitted: the hold is what it was, and a search the
+	 * settle reports is still charged, from a hold that reserved nothing for it.
+	 *
+	 * The fee follows the model's maker, read from the model id (a `claude-` id, or one of OpenAI's own), and
+	 * applies at a cloud endpoint only: for any other call this field reserves nothing. Read once, at authorize.
+	 * Nothing in it is refused.
+	 */
+	webSearch?:
+		| {
+				tool?: "web_search" | "web_search_preview" | undefined;
+				maxSearches?: number | undefined;
+		  }
+		| undefined;
 	/**
 	 * Per-call endpoint scope override — wins over the governor-wide default
 	 * (A3). The effective scope is captured on the Authorization and governs
@@ -581,6 +617,33 @@ export interface SettleParams {
 				cacheWrite1hTokens?: number | undefined;
 		  }
 		| undefined;
+	/**
+	 * The billable web searches the provider reports for the call: Anthropic's
+	 * `usage.server_tool_use.web_search_requests`, or the `tool_usage.web_search.num_requests` of OpenAI's Responses
+	 * API. A provider's count in a stream is a running total: state the LAST (largest) one, never a sum. Each search
+	 * is charged the provider's fee as one more term of the call's cost, and the receipt lists it in `toolFees`.
+	 *
+	 * Charged only when a complete report (`inputTokens` and `outputTokens`) prices the call, at a cloud endpoint,
+	 * for a model that is Anthropic's or OpenAI's own. A count that is not a whole number from 0 to 10,000, or to
+	 * 10,000 x `responses` when the settle sums several, charges no fee and is recorded on a `usage_implausible`
+	 * event; it never throws, and the tokens are priced as usual.
+	 * Omitted: no fee, and the record is what it was. Do not state the searches of OpenAI's Chat Completions search
+	 * models here: OpenAI publishes no per-search fee for them.
+	 */
+	webSearches?: number | undefined;
+	/**
+	 * Where `webSearches` came from: `"provider"` (the default) is the provider's own count; `"counted"` says the
+	 * caller counted the response's completed search items because the provider reported none. Recorded with the fee.
+	 */
+	webSearchSource?: "provider" | "counted" | undefined;
+	/**
+	 * The OpenAI web search tool the response itself lists among its `tools` (a Response repeats the tools it ran
+	 * with, a stored prompt's included): `"web_search"` or `"web_search_preview"`, the preview one when it lists
+	 * both. It sets the rate of `webSearches` only for a call whose `authorize()` named no `webSearch.tool`: a tool
+	 * named there wins. With neither, the searches are charged at the dearest rate for the model. Any other value
+	 * is ignored. Anthropic has one tool and one rate, so it changes nothing there.
+	 */
+	webSearchTool?: "web_search" | "web_search_preview" | undefined;
 	/** Number of streaming chunks delivered (for streaming calls). */
 	chunksDelivered?: number | undefined;
 	/**
@@ -772,6 +835,12 @@ export interface UnheldSettlementParams {
 				cacheWrite1hTokens?: number | undefined;
 		  }
 		| undefined;
+	/**
+	 * The web searches the caller reported (see `SettleParams.webSearches`): recorded as stated when it is a count
+	 * that can be used, with `webSearchSource` when that is `"counted"`. Never priced: this record carries no cost.
+	 */
+	webSearches?: number | undefined;
+	webSearchSource?: "provider" | "counted" | undefined;
 	chunksDelivered?: number | undefined;
 	usageSource?: "provider" | "estimated" | undefined;
 	computeMs?: number | undefined;
@@ -1932,6 +2001,9 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 			);
 			// The hold's life, validated before any I/O like the tiers above.
 			const holdTimeoutMs = holdLifeMs(params.holdTtlMs, maxHoldTtlMs);
+			// What the caller states about the request's web search tool, read ONCE like the estimates above. Nothing
+			// in it is refused: a cap that cannot be used reserves the flat amount, as for a request `trust()` reads.
+			const statedSearch = params.webSearch;
 			const messages = params.messages ?? [];
 
 			// Per-invocation denial evidence, filled by the throw sites and read by
@@ -2023,6 +2095,19 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 			// REAL input rate here, not the inflated hold rate. Tiers omitted → 0, so an
 			// old client's hold is exactly what it was.
 			const appliedForHold = resolveAppliedRates(holdRates);
+			// A provider's web search fee (`ledger/tool-fees.ts`) applies only to a CLOUD call for a model that is
+			// Anthropic's or OpenAI's OWN. This governor has no client to tell the provider from, so the model's maker
+			// is read from its id. `searchPlan` is undefined for every other call, which is then neither held nor
+			// charged for searches. It is fixed here and kept on the capture: the rate a reported search settles at,
+			// and what the hold reserves for searches, which is nothing unless the caller stated a search tool.
+			const searchProvider = endpoint.class === "cloud" ? webSearchProviderOf(model) : undefined;
+			const searchPlan =
+				searchProvider === undefined
+					? undefined
+					: planStatedWebSearch(searchProvider, model, statedSearch);
+			// The search reservation is a term of the hold's own sum, so the hold is still rounded once. It is in the
+			// HOLD only: the policy gate, the budget and the ledger see it (they all read `estCost`), and
+			// `meteredEstimate` below, which prices a settle that reports no usage, does not.
 			const estCost = costFromRates(
 				{
 					...holdRates,
@@ -2034,6 +2119,11 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				maxOutputTokens,
 				estCacheReadTokens,
 				estCacheWriteTokens,
+				0,
+				0,
+				searchPlan !== undefined && searchPlan.hold > 0
+					? [{ count: searchPlan.hold, ratePer1k: 1000 }]
+					: [],
 			);
 			// FIX (review finding, D3 scope): `estCost` above is the
 			// write-premium-INFLATED HOLD — correct for the PENDING reservation
@@ -2364,6 +2454,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 						estCacheReadTokens,
 						estCacheWriteTokens,
 					),
+					searchPlan,
 				}),
 			);
 			return auth;
@@ -2396,6 +2487,9 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				maxima: materializeMaxima(params?.maxima),
 				// A refused tier is kept whatever its value (presence is the flag), never dropped like an unusable maximum.
 				refused: materializeRefused(params?.refused),
+				webSearches: params?.webSearches,
+				webSearchSource: params?.webSearchSource,
+				webSearchTool: params?.webSearchTool,
 				usageSource: params?.usageSource,
 				chunksDelivered: params?.chunksDelivered,
 				computeMs: params?.computeMs,
@@ -2545,6 +2639,33 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				const countsTierPrompt = pricedFromCounts
 					? countsPrompt
 					: Math.max(countsPrompt, capture.meteredEstimatePromptTokens);
+				// The web search fee, by `trust()`'s rule: charged only when a complete report's counts priced the call, so
+				// a record that carries a fee always carries the counts and rates the rest of its cost adds up from. The
+				// plan is the AUTHORIZE capture's; a call it is undefined for states its count to no effect. A count that
+				// cannot be used charges nothing and is recorded after the `llm_call`; the tokens are priced as usual.
+				const searchReading =
+					capture.searchPlan === undefined
+						? undefined
+						: statedWebSearches(
+								input.webSearches,
+								input.webSearchSource,
+								responses,
+								input.webSearchTool,
+							);
+				const toolFees =
+					capture.searchPlan !== undefined && pricedFromCounts
+						? webSearchFees(searchReading, webSearchSettleRate(capture.searchPlan, searchReading))
+						: undefined;
+				const implausibleRecord = withRefusedToolUse(implausibleData, searchReading, {
+					model,
+					transferId,
+					responses,
+				});
+				if (searchReading?.refused !== undefined) {
+					process.stderr.write(
+						`[usertrust] web search count refused for ${transferId}: no search fee charged\n`,
+					);
+				}
 				const countsCost = costFromRates(
 					rateInfo.rates,
 					usageSnapshot.inputTokens,
@@ -2553,6 +2674,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 					usageSnapshot.cacheWriteTokens,
 					usageSnapshot.cacheWrite1hTokens ?? 0,
 					countsTierPrompt,
+					toolFees,
 				);
 				const incomplete = pricedFromCounts
 					? undefined
@@ -2727,6 +2849,9 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 							// trust, not a reconciliation surface. Mirrors the receipt
 							// exactly: same snapshot, same resolution.
 							...usageAudit,
+							// Present only when a fee was charged, and then the formula names it: every other record is
+							// the bytes it always was.
+							...(toolFees !== undefined ? { toolFees } : {}),
 							// P1-1: the chain event keeps its FLAT shape — audit-event.v1
 							// documents `data` as open and it already flattens the receipt's
 							// meter. The receipt-side relocation was forced by receipt.v1's
@@ -2734,7 +2859,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 							// P1-2: its own frozen copy.
 							appliedRates: copyAppliedRates(appliedRates),
 							pricingTableVersion: PRICING_TABLE_VERSION,
-							chargeFormula: CHARGE_FORMULA,
+							chargeFormula: toolFees !== undefined ? TOOL_FEES_CHARGE_FORMULA : CHARGE_FORMULA,
 							...(input.chunksDelivered != null ? { chunksDelivered: input.chunksDelivered } : {}),
 							source: "headless",
 							// The denomination, on the record: a local call is NOMINAL units, and a reader must not
@@ -2763,12 +2888,12 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				// annotates: `verifyTransaction` resolves a transfer by the FIRST event carrying its transferId, so a report
 				// written ahead of its `llm_call` would render the settled call as PENDING with no cost. Only after a
 				// SUCCESSFUL append, for the same reason: a failed `llm_call` must not leave the annotation as the first event.
-				if (implausibleData !== undefined && llmAppended) {
+				if (implausibleRecord !== undefined && llmAppended) {
 					await audit
 						.appendEvent({
 							kind: "usage_implausible",
 							actor: capture.actor,
-							data: { ...implausibleData, ...costCenterAudit, ...principalAudit, ...jobAudit },
+							data: { ...implausibleRecord, ...costCenterAudit, ...principalAudit, ...jobAudit },
 						})
 						.catch(() => {
 							callAuditDegraded = true;
@@ -2870,6 +2995,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 					// D5: present exactly when a complete report's counts priced the call (see
 					// `usageAudit`): the same snapshot the cost came from.
 					...usageAudit,
+					...(toolFees !== undefined ? { toolFees } : {}),
 					// M2: endpoint classification + metering provenance (A6: computeMs is
 					// OMITTED, never undefined, when absent/invalid).
 					endpoint: { class: endpoint.class, runtime: endpoint.runtime },
@@ -2888,7 +3014,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 						appliedRates: copyAppliedRates(appliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
-					chargeFormula: CHARGE_FORMULA,
+					chargeFormula: toolFees !== undefined ? TOOL_FEES_CHARGE_FORMULA : CHARGE_FORMULA,
 					...(input.chunksDelivered != null ? { chunksDelivered: input.chunksDelivered } : {}),
 					...(postedCost !== undefined ? { postedCost } : {}),
 					...(settledBudget !== undefined ? { budget: settledBudget } : {}),
@@ -3137,6 +3263,14 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 			// Every remaining field is read ONCE into a local and validated from that local: a getter
 			// that answers differently on a second read cannot get unchecked text onto the chain.
 			const refusedTiers = materializeRefused(params.refused);
+			// The search count, by the settle's own rule (`statedWebSearches`): one that cannot be used is left out, as
+			// an unusable token count is above. Recorded, never priced. This record does not say how many responses its
+			// counts sum, so the count is held to the most any settle can state.
+			const searches = statedWebSearches(
+				params.webSearches,
+				params.webSearchSource,
+				MAX_AGGREGATED_RESPONSES,
+			);
 			const rawComputeMs: unknown = params.computeMs;
 			const computeMs =
 				typeof rawComputeMs === "number" && Number.isFinite(rawComputeMs) && rawComputeMs >= 0
@@ -3171,6 +3305,12 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				reason: "no hold for this transferId: swept, restarted or already settled",
 				source: "headless",
 				...(Object.keys(usage).length === 0 ? {} : { usage }),
+				...(searches === undefined || searches.refused !== undefined
+					? {}
+					: {
+							webSearches: searches.count,
+							...(searches.source === "counted" ? { webSearchSource: searches.source } : {}),
+						}),
 				// A refused tier is NOT zero usage: it is recorded as a flag with the raw figure when representable.
 				...(refusedTiers === undefined || Object.keys(refusedTiers).length === 0
 					? {}

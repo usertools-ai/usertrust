@@ -10,12 +10,13 @@ import type { CapturedReceipt, ChainSlice } from "../evidence/types";
  *
  * Line keys: "root" / "root.close" for the outer braces; a scalar field is
  * its path ("transferId", "cost.estimated"); a nested object opens at its
- * path ("cost") and closes at `${path}.close`.
+ * path ("cost") and closes at `${path}.close`; a list opens and closes the same
+ * way, and each object in it at `${path}.${position}`.
  */
 
 export type JsonScalar = string | number | boolean | null;
 export interface JsonObject {
-	[key: string]: JsonScalar | JsonObject;
+	[key: string]: JsonScalar | JsonObject | JsonObject[];
 }
 
 export interface JsonToken {
@@ -56,7 +57,23 @@ function emit(obj: JsonObject, prefix: string, indent: number, lines: JsonLine[]
 	entries.forEach(([name, value], i) => {
 		const path = prefix === "" ? name : `${prefix}.${name}`;
 		const comma = i < entries.length - 1;
-		if (value !== null && typeof value === "object") {
+		if (Array.isArray(value)) {
+			lines.push(
+				toLine(path, indent, [
+					{ text: `"${name}"`, role: "key" },
+					{ text: ": ", role: "punct" },
+					{ text: "[", role: "punct" },
+				]),
+			);
+			value.forEach((item, position) => {
+				const itemPath = `${path}.${position}`;
+				lines.push(toLine(itemPath, indent + 1, [{ text: "{", role: "punct" }]));
+				emit(item, itemPath, indent + 2, lines);
+				const text = position < value.length - 1 ? "}," : "}";
+				lines.push(toLine(`${itemPath}.close`, indent + 1, [{ text, role: "punct" }]));
+			});
+			lines.push(toLine(`${path}.close`, indent, [{ text: comma ? "]," : "]", role: "punct" }]));
+		} else if (value !== null && typeof value === "object") {
 			lines.push(
 				toLine(path, indent, [
 					{ text: `"${name}"`, role: "key" },

@@ -18,17 +18,23 @@ import {
 import {
 	largerWebSearchReading,
 	MAX_TOOL_USES_PER_RESPONSE,
+	planStatedWebSearch,
 	planWebSearch,
 	providerOwnsModel,
 	readStreamWebSearches,
 	readWebSearches,
 	refusedToolUseData,
+	statedWebSearches,
 	TOOL_FEES_CHARGE_FORMULA,
+	toolUseCeiling,
 	UNCAPPED_SEARCH_HOLD,
 	webSearchFees,
+	webSearchProviderOf,
 	webSearchSettleRate,
 	webSearchToolRate,
+	withRefusedToolUse,
 } from "../../src/ledger/tool-fees.js";
+import { MAX_AGGREGATED_RESPONSES, usageCeiling } from "../../src/ledger/usage.js";
 
 const SONNET = "claude-sonnet-4-6";
 
@@ -652,6 +658,243 @@ describe("web search fee: reading a response's count", () => {
 	});
 });
 
+describe("web search fee: a call whose caller states its tool and its count", () => {
+	it("the provider is the model's maker, read from the id", () => {
+		for (const model of modelsForProvider("anthropic")) {
+			expect(webSearchProviderOf(model), model).toBe("anthropic");
+		}
+		for (const model of Object.keys(PRICING_TABLE)) {
+			const expected = providerOwnsModel("anthropic", model)
+				? "anthropic"
+				: providerOwnsModel("openai", model)
+					? "openai"
+					: undefined;
+			expect(webSearchProviderOf(model), model).toBe(expected);
+		}
+		expect(webSearchProviderOf("gpt-4o")).toBe("openai");
+		expect(webSearchProviderOf("gpt-5.4-2026-03-05")).toBe("openai");
+		for (const model of ["gemini-2.5-pro", "mistral-large", "openai/gpt-5.4", "gpt-oss-120b", ""]) {
+			expect(webSearchProviderOf(model), model).toBeUndefined();
+		}
+	});
+
+	it("a stated tool is planned as the request that declares it", () => {
+		const cases: [Parameters<typeof planStatedWebSearch>[2], Record<string, unknown>][] = [
+			[{ maxSearches: 5 }, { tools: [{ type: "web_search_20250305", max_uses: 5 }] }],
+			[{}, { tools: [{ type: "web_search_20250305" }] }],
+			[
+				{ tool: "web_search_preview", maxSearches: 0 },
+				{ tools: [{ type: "web_search_20250305" }] },
+			],
+			[undefined, {}],
+			[null, {}],
+		];
+		for (const [stated, request] of cases) {
+			// Anthropic has one tool at one rate, so a stated plan's rate is fixed even when no tool is stated.
+			expect(planStatedWebSearch("anthropic", SONNET, stated)).toEqual({
+				...planWebSearch("anthropic", SONNET, request),
+				declared: true,
+			});
+		}
+		const openai: [Parameters<typeof planStatedWebSearch>[2], Record<string, unknown>][] = [
+			[
+				{ tool: "web_search", maxSearches: 4 },
+				{ tools: [{ type: "web_search" }], max_tool_calls: 4 },
+			],
+			[
+				{ tool: "web_search_preview", maxSearches: 4 },
+				{ tools: [{ type: "web_search_preview" }], max_tool_calls: 4 },
+			],
+			[{ tool: "web_search" }, { tools: [{ type: "web_search" }] }],
+			[undefined, {}],
+		];
+		for (const model of ["gpt-4o", "gpt-5.4"]) {
+			for (const [stated, request] of openai) {
+				expect(planStatedWebSearch("openai", model, stated), model).toEqual(
+					planWebSearch("openai", model, request),
+				);
+			}
+		}
+	});
+
+	it("worked by hand: cap x rate, a flat 1,000 with no usable cap, and a cap above one response's held as stated", () => {
+		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 5 })).toEqual({
+			declared: true,
+			hold: 500,
+			ratePer1k: 100_000,
+		});
+		for (const maxSearches of [undefined, 0, -1, 2.5, Number.NaN, "5", null]) {
+			expect(planStatedWebSearch("anthropic", SONNET, { maxSearches }).hold).toBe(1000);
+		}
+		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 1e9 }).hold).toBe(
+			100_000_000_000,
+		);
+		expect(planStatedWebSearch("openai", "gpt-4o", { tool: "web_search", maxSearches: 4 })).toEqual(
+			{
+				declared: true,
+				hold: 400,
+				ratePer1k: 100_000,
+			},
+		);
+		// 4 x 250.
+		expect(
+			planStatedWebSearch("openai", "gpt-4o", { tool: "web_search_preview", maxSearches: 4 }).hold,
+		).toBe(1000);
+		expect(planStatedWebSearch("anthropic", SONNET, undefined)).toEqual({
+			declared: true,
+			hold: 0,
+			ratePer1k: 100_000,
+		});
+	});
+
+	it("OpenAI: a call that names neither tool is held at the dearer of the two, and its rate is not fixed", () => {
+		for (const tool of [undefined, null, "file_search", "web_search_20250305", 7, {}]) {
+			expect(planStatedWebSearch("openai", "gpt-4o", { tool, maxSearches: 4 })).toEqual({
+				declared: false,
+				hold: 1000,
+				ratePer1k: 250_000,
+			});
+			expect(planStatedWebSearch("openai", "gpt-5.4", { tool, maxSearches: 4 }).ratePer1k).toBe(
+				100_000,
+			);
+		}
+	});
+
+	it("the rate is fixed at authorize only when the caller names its tool; else the tool the response lists sets it", () => {
+		const plan = (stated: Parameters<typeof planStatedWebSearch>[2], model = "gpt-4o") =>
+			planStatedWebSearch("openai", model, stated);
+		expect(plan({ tool: "web_search" }).declared).toBe(true);
+		expect(plan({ tool: "web_search_preview" }).declared).toBe(true);
+		// A search stated without its tool is held at the dearest and names none; so does no statement at all.
+		expect(plan({ maxSearches: 4 })).toEqual({ declared: false, hold: 1000, ratePer1k: 250_000 });
+		expect(plan({})).toEqual({ declared: false, hold: 1000, ratePer1k: 250_000 });
+		expect(plan({ tool: "web_search_20250305" }).declared).toBe(false);
+		expect(plan(undefined)).toEqual({ declared: false, hold: 0, ratePer1k: 250_000 });
+		// Anthropic has one tool and one rate: it is always fixed, whatever a settle names.
+		for (const stated of [undefined, null, {}, { maxSearches: 5 }]) {
+			expect(planStatedWebSearch("anthropic", SONNET, stated).declared).toBe(true);
+		}
+
+		// The tool a caller says the response lists is the reading's `listed`, as when the response is read.
+		expect(statedWebSearches(3, undefined, undefined, "web_search")).toEqual({
+			count: 3,
+			source: "provider",
+			listed: "web_search",
+		});
+		for (const raw of [undefined, null, "", "web_search_20250305", "WEB_SEARCH", 7, {}]) {
+			expect(statedWebSearches(3, undefined, undefined, raw), String(raw)).toEqual({
+				count: 3,
+				source: "provider",
+			});
+		}
+		for (const tools of [
+			[{ type: "web_search" }],
+			[{ type: "web_search_preview" }],
+			[{ type: "web_search" }, { type: "web_search_preview" }],
+			[{ type: "web_search_preview_2025_03_11" }, { type: "web_search" }],
+		]) {
+			const read = readWebSearches("openai", {
+				tools,
+				tool_usage: { web_search: { num_requests: 3 } },
+			});
+			expect(read?.listed).toBeDefined();
+			expect(statedWebSearches(3, undefined, undefined, read?.listed)).toEqual(read);
+			// The same rate as `trust()` gives the response, under every plan a caller can state.
+			for (const stated of [
+				undefined,
+				{},
+				{ tool: "web_search" },
+				{ tool: "web_search_preview" },
+			]) {
+				for (const model of ["gpt-4o", "gpt-5.4"]) {
+					const named = (stated as { tool?: string } | undefined)?.tool;
+					const request = named === undefined ? {} : { tools: [{ type: named }] };
+					expect(
+						webSearchSettleRate(
+							plan(stated as never, model),
+							statedWebSearches(3, undefined, undefined, read?.listed),
+						),
+						JSON.stringify([tools, stated, model]),
+					).toBe(webSearchSettleRate(planWebSearch("openai", model, request), read));
+				}
+			}
+		}
+		expect(
+			webSearchSettleRate(
+				plan({ maxSearches: 4 }),
+				statedWebSearches(3, undefined, undefined, "web_search"),
+			),
+		).toBe(100_000);
+		expect(webSearchSettleRate(plan({ maxSearches: 4 }), statedWebSearches(3))).toBe(250_000);
+	});
+
+	it("a stated count is held to the rule of a count read from a response", () => {
+		expect(statedWebSearches(undefined)).toBeUndefined();
+		expect(statedWebSearches(null, "counted")).toBeUndefined();
+		expect(statedWebSearches(3)).toEqual({ count: 3, source: "provider" });
+		expect(statedWebSearches(3, "counted")).toEqual({ count: 3, source: "counted" });
+		expect(statedWebSearches(3, "guessed")).toEqual({ count: 3, source: "provider" });
+		expect(statedWebSearches(0)).toEqual({ count: 0, source: "provider" });
+		expect(statedWebSearches(10_000)?.refused).toBeUndefined();
+		const refused: [unknown, number][] = [
+			[10_001, 10_001],
+			[-1, 0],
+			[2.5, 2.5],
+			[Number.NaN, 0],
+			[Number.POSITIVE_INFINITY, Number.MAX_VALUE],
+			["3", 0],
+			[{}, 0],
+		];
+		for (const [raw, figure] of refused) {
+			expect(statedWebSearches(raw), String(raw)).toEqual({
+				count: 0,
+				source: "provider",
+				refused: figure,
+			});
+		}
+		// A count that sums several responses is held to the bound of that many, by the rule the token ceilings scale by.
+		expect(statedWebSearches(12_000, undefined, 2)).toEqual({ count: 12_000, source: "provider" });
+		expect(statedWebSearches(20_001, "counted", 2)).toEqual({
+			count: 0,
+			source: "counted",
+			refused: 20_001,
+		});
+		for (const responses of [undefined, 1, 0, -2, 2.5, Number.NaN, 2 ** 53, "2"]) {
+			expect(statedWebSearches(12_000, undefined, responses), String(responses)).toEqual({
+				count: 0,
+				source: "provider",
+				refused: 12_000,
+			});
+			expect(toolUseCeiling(responses), String(responses)).toBe(10_000);
+		}
+		expect(toolUseCeiling(3)).toBe(30_000);
+		expect(toolUseCeiling(MAX_AGGREGATED_RESPONSES + 1)).toBe(10_000 * MAX_AGGREGATED_RESPONSES);
+		expect(toolUseCeiling(7)).toBe((usageCeiling(7) / usageCeiling(1)) * 10_000);
+		// A stated cap is held as stated, up to the most any settle can be charged; a request `trust()` reads is one
+		// response.
+		expect(planStatedWebSearch("anthropic", SONNET, { maxSearches: 12_000 }).hold).toBe(1_200_000);
+		expect(
+			planStatedWebSearch("openai", "gpt-5.4", { tool: "web_search", maxSearches: 12_000 }).hold,
+		).toBe(1_200_000);
+		expect(
+			planStatedWebSearch("anthropic", SONNET, {
+				maxSearches: 10_000 * MAX_AGGREGATED_RESPONSES + 1,
+			}).hold,
+		).toBe(1_000_000 * MAX_AGGREGATED_RESPONSES);
+		expect(
+			planWebSearch("anthropic", SONNET, {
+				tools: [{ type: "web_search_20250305", max_uses: 12_000 }],
+			}).hold,
+		).toBe(1_000_000);
+		// The same answer as the provider's own field holding the same value.
+		for (const raw of [3, 0, 10_001, -1, 2.5, "3"]) {
+			expect(statedWebSearches(raw)).toEqual(
+				readWebSearches("anthropic", { usage: { server_tool_use: { web_search_requests: raw } } }),
+			);
+		}
+	});
+});
+
 describe("web search fee: one count per call", () => {
 	const reading = (count: number) => ({ count, source: "provider" as const });
 
@@ -700,6 +943,36 @@ describe("web search fee: the record and the charge", () => {
 		expect(refusedToolUseData({ count: 0, source: "provider", refused: 10_001 })).toEqual({
 			toolUses: { web_search: 10_001 },
 			ceilingToolUsesPerResponse: 10_000,
+			toolFee: "none",
+		});
+		// A count held to the bound of several responses states that bound too.
+		expect(refusedToolUseData({ count: 0, source: "provider", refused: 20_001 }, 2)).toEqual({
+			toolUses: { web_search: 20_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			ceilingToolUses: 20_000,
+			toolFee: "none",
+		});
+		expect(refusedToolUseData({ count: 0, source: "provider", refused: 10_001 }, 1)).toEqual({
+			toolUses: { web_search: 10_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			toolFee: "none",
+		});
+		expect(
+			withRefusedToolUse(
+				undefined,
+				{ count: 0, source: "provider", refused: 20_001 },
+				{
+					model: "m",
+					transferId: "tx",
+					responses: 2,
+				},
+			),
+		).toEqual({
+			model: "m",
+			transferId: "tx",
+			toolUses: { web_search: 20_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			ceilingToolUses: 20_000,
 			toolFee: "none",
 		});
 		expect(refusedToolUseData({ count: 3, source: "provider" })).toBeUndefined();

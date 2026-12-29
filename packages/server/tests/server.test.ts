@@ -120,6 +120,7 @@ describe("HTTP control plane", () => {
 				"settle-unrecoverable",
 				"refused",
 				"hold-ttl",
+				"web-search-fees",
 			]);
 			await server?.close();
 			server = undefined;

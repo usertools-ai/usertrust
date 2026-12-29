@@ -253,11 +253,17 @@ function disjointInput(promptTokens: number, cacheReadTokens: number, cacheWrite
  * summed, and the bound scales with it; a malformed value is one response.
  */
 export function usageCeiling(responses: number | undefined): number {
-	const n =
-		typeof responses === "number" && Number.isSafeInteger(responses) && responses > 1
-			? Math.min(responses, MAX_AGGREGATED_RESPONSES)
-			: 1;
-	return MAX_PLAUSIBLE_TOKENS_PER_TIER * n;
+	return MAX_PLAUSIBLE_TOKENS_PER_TIER * aggregatedResponses(responses);
+}
+
+/**
+ * How many provider responses a settle's counts sum, as every per-response bound scales by it: `responses` when it is a
+ * whole number above 1, capped at `MAX_AGGREGATED_RESPONSES`; anything else is one response.
+ */
+export function aggregatedResponses(responses: unknown): number {
+	return typeof responses === "number" && Number.isSafeInteger(responses) && responses > 1
+		? Math.min(responses, MAX_AGGREGATED_RESPONSES)
+		: 1;
 }
 
 /** The most responses one settle may claim to aggregate: keeps the scaled ceiling a safe integer. */

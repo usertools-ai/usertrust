@@ -96,6 +96,12 @@ const SERVER_CAPABILITIES = Object.freeze([
 	// own sweep life for it alike. /v1/health also states `maxHoldTtlMs`, the ceiling. An older server
 	// strips the key, and the hold keeps the default life.
 	"hold-ttl",
+	// `web-search-fees`: `POST /v1/authorize` accepts `webSearch` (the request declares a provider web search
+	// tool: the hold reserves the fee for its searches) and `POST /v1/settle` accepts `webSearches` (the
+	// provider's count), `webSearchSource` and `webSearchTool` (the tool the response lists, which sets the rate
+	// when the authorize named none). The count is charged as one more term of the call's cost and listed
+	// in the receipt's `toolFees`. An older server strips the keys: nothing is reserved and no fee is charged.
+	"web-search-fees",
 ]);
 /**
  * A dryRun server has no ledger, so it writes no `user_data` tags — but it records
@@ -1978,6 +1984,8 @@ export function createUsertrustServer(opts: {
 					cacheWriteTokens: usage.cacheWriteTokens,
 					cacheWrite1hTokens: usage.cacheWrite1hTokens,
 					refused: usage.refused,
+					webSearches: usage.webSearches,
+					webSearchSource: usage.webSearchSource,
 					chunksDelivered: usage.chunksDelivered,
 					usageSource: usage.usageSource,
 					computeMs: usage.computeMs,

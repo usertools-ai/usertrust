@@ -142,6 +142,28 @@ and states the ceiling as `maxHoldTtlMs` on `/v1/health`; an older one strips th
 the default life. The trade: a hold whose client crashes keeps its budget reserved for up to its life
 before the ledger voids it, so a longer ceiling holds a crashed client's reservation longer.
 
+A call whose request declares a provider web search tool is charged the provider's fee for each search,
+on top of its tokens. `/v1/authorize` takes `webSearch`: `{ "tool": "web_search" | "web_search_preview",
+"maxSearches": <the request's own cap> }`, both optional. The hold then reserves `maxSearches` x the rate,
+or a flat 1,000 usertokens ($0.10) when no usable cap is stated. `/v1/settle` takes `webSearches`, the
+count the provider reports (Anthropic's `usage.server_tool_use.web_search_requests`, or
+`tool_usage.web_search.num_requests` on OpenAI's Responses API; in a stream the last, largest one, never
+a sum), `webSearchSource` (`"provider"`, the default, or `"counted"`) and `webSearchTool`, the OpenAI
+web search tool the response lists in its own `tools` (`"web_search"` or `"web_search_preview"`, the
+preview one when it lists both; any other value is a `400`). A tool named at authorize sets the rate;
+when none was named there, `webSearchTool` does, and with neither the searches are charged at the
+dearest rate for the model. The fee is one more term of
+the call's cost, and the receipt lists it in `toolFees` with `chargeFormula: "exact-ceil-1+tool-fees"`.
+It applies to a model that is Anthropic's or OpenAI's own, at a cloud endpoint, when the settle reports
+complete token counts. A count that is not a whole number from 0 to 10,000 still settles the tokens: no
+fee is charged and a `usage_implausible` record says so. The bound is per response: a settle that states
+`responses` is held to 10,000 times that many, and `maxSearches` at authorize is held as stated, so a
+client that settles several responses at once states the sum in both. A settle with `webSearches` and no `webSearch`
+at authorize is charged the fee from a hold that reserved nothing for it, so its post may be capped at
+the hold (`postedCost`, with a `settlement_shortfall` record). A server that honours these lists
+`"web-search-fees"` in `capabilities`; an older one strips them in silence, reserves nothing and
+charges no fee, so a client checks the list first. Rates: [LIMITATIONS.md](../../LIMITATIONS.md).
+
 ## Endpoints
 
 | Method | Path            | Auth   | Purpose                                               |

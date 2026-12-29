@@ -16,6 +16,9 @@ const probe = vi.hoisted(() => ({
 	calls: 0,
 	/** Runs as the body's capability read starts: after the claim, before the hand-back. */
 	beforeBody: null as null | (() => Promise<void>),
+	/** The capabilities cannot be read at all: every read answers unknown, and `onRead` runs first. */
+	unknown: false,
+	onRead: null as null | (() => Promise<void>),
 }));
 
 vi.mock("../hooks/lib.mjs", async (importOriginal) => {
@@ -25,6 +28,10 @@ vi.mock("../hooks/lib.mjs", async (importOriginal) => {
 		// Known (the server prices the 1-hour share) for the preflight; unknown for the body.
 		refreshUnknownServerCapabilities: async () => {
 			probe.calls += 1;
+			if (probe.unknown) {
+				await probe.onRead?.();
+				return null;
+			}
 			if (probe.calls === 1) return new Set(["cache-write-1h"]);
 			await probe.beforeBody?.();
 			return null;
@@ -60,6 +67,8 @@ beforeEach(async () => {
 	process.env.UT_CC_STATE_DIR = stateDir;
 	probe.calls = 0;
 	probe.beforeBody = null;
+	probe.unknown = false;
+	probe.onRead = null;
 	stderr = [];
 	vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
 		stderr.push(String(chunk));
@@ -198,5 +207,32 @@ describe("a claimed transcript hold whose settle was not sent", () => {
 		expect(String(records[0]?.reason)).toContain("could not be handed back");
 		expect(String(records[0]?.reason)).not.toContain("untouched");
 		expect((await stat(settlingPath())).isFile()).toBe(true);
+	});
+});
+
+describe("a transcript hold with web searches, when the server's capabilities cannot be read", () => {
+	it("is left unclaimed: the question is asked before the claim, so no hand-back is needed or can fail", async () => {
+		// No 1-hour share and no refused figure: the searches alone need the capability.
+		const body = await seedHold({ cacheWriteTokens: 0, cacheWrite1hTokens: 0, webSearches: 3 });
+		const claimedAtRead: boolean[] = [];
+		probe.unknown = true;
+		probe.onRead = async () => {
+			claimedAtRead.push(
+				await stat(settlingPath()).then(
+					() => true,
+					() => false,
+				),
+			);
+		};
+		const { settleTranscriptHold } = await import(TRANSCRIPT);
+		const { listPending } = await import(LIB);
+		const [entry] = await listPending(SESSION, "main");
+		const result = await settleTranscriptHold(SESSION, entry);
+		expect(result.outcome).toBe("deferred");
+		expect(result.handBack).toBeUndefined();
+		// Asked once, while the hold file was still the live one.
+		expect(claimedAtRead).toEqual([false]);
+		expect(await holdFiles()).toEqual([livePath.split("/").at(-1)]);
+		expect(await readFile(livePath, "utf-8")).toBe(body);
 	});
 });

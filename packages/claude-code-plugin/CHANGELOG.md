@@ -7,6 +7,32 @@ npm, and its version is its own: the `usertrust` packages and their
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-29
+
+### Added
+
+- **With a server, a response's web searches are sent with its usage.** When a response in the transcript
+  states the web searches it made (`usage.server_tool_use.web_search_requests`), the settle that carries its
+  tokens also carries `webSearches`, and a server that lists `web-search-fees` charges the provider's fee for
+  each, $10 per 1,000, on the same receipt. The count of one response is its largest reading, never a sum of
+  the lines that repeat it; a settle of several responses sends the sum of theirs; a retried settle sends the
+  same count under the same key. One response's figure that is not a whole number from 1 to 10,000 is not
+  sent; the sum of several can be above 10,000, and the server holds it to 10,000 for each response. A server
+  that does not list the capability gets the settle it got before, and one whose capabilities cannot be read
+  has that settle deferred, as for the 1-hour cache-write share.
+
+  Not sent: the searches of Claude Code's own WebSearch tool. Claude Code makes them in a request it does not
+  write to the transcript as a response, so no settle carries its usage. The daily limit counts their fee; the
+  server is not told of them. The daily limit is unchanged.
+
+  The hold covers the fee. The authorize of such a settle states `webSearch: { maxSearches }` with exactly the
+  count the settle will send, to the same server, so the hold reserves the whole fee. A response that arrives
+  after a hold was placed is not added to that hold: it is held and settled on its own. A retry authorizes
+  under the same key for the same count. The fee never depends on the hold: the settle states the count
+  whatever was reserved. When the capabilities could not be read at the authorize, or the server handed back a
+  hold it sized before it listed the capability, nothing was reserved for the searches, and a fee above that
+  hold is posted at the hold with the gap on record (`settlement_shortfall`).
+
 ## [3.3.0] - 2026-12-28
 
 ### Added

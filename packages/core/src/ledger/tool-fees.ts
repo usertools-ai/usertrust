@@ -17,6 +17,7 @@
 
 import type { ToolFee } from "../shared/types.js";
 import { canonicalModelId } from "./pricing.js";
+import { aggregatedResponses, MAX_AGGREGATED_RESPONSES } from "./usage.js";
 
 /**
  * The `chargeFormula` of a record that carries `toolFees`:
@@ -90,6 +91,15 @@ export function providerOwnsModel(provider: ToolFeeProvider, model: string): boo
 }
 
 /**
+ * The provider whose web search fee applies to `model`, read from the id alone: the model's maker, or `undefined` for
+ * an id that is neither's own. For a caller with no client to tell the provider from (the headless controller).
+ */
+export function webSearchProviderOf(model: string): ToolFeeProvider | undefined {
+	if (providerOwnsModel("anthropic", model)) return "anthropic";
+	return providerOwnsModel("openai", model) ? "openai" : undefined;
+}
+
+/**
  * The rate of `web_search_preview` for `model`, the dearest a search by that model can cost: $25 per 1,000 for the
  * models that do not reason, $10 for every other of OpenAI's own, an id this file has not seen included.
  */
@@ -119,18 +129,31 @@ export function webSearchToolRate(
 
 /** What a request's web search tools mean for the call: fixed when the call is authorized. */
 export interface WebSearchPlan {
-	/** The request declares a web search tool. Only then is anything reserved. */
+	/**
+	 * The request declares a web search tool, so the rate is fixed here. For a request that is read, only then is
+	 * anything reserved. A caller that states a search without naming its tool (`planStatedWebSearch`) reserves at
+	 * the dearest rate and declares none: the tool its response lists sets the rate (`webSearchSettleRate`).
+	 */
 	readonly declared: boolean;
-	/** Whole usertokens the hold reserves for searches, on top of the tokens. 0 when none is declared. */
+	/** Whole usertokens the hold reserves for searches, on top of the tokens. 0 when no search is declared or stated. */
 	readonly hold: number;
 	/** The rate each search the response reports is charged at. */
 	readonly ratePer1k: number;
 }
 
-/** A cap a request states on its own searches: a whole number of at least 1, held as no more than the bound. */
-function usableCap(value: unknown): number | undefined {
+/**
+ * The most searches a count that sums `responses` provider responses can be charged (default 1): the bound holds per
+ * response, so it scales by the rule the token ceilings scale by (`aggregatedResponses`). A `responses` that cannot be
+ * used is one response.
+ */
+export function toolUseCeiling(responses?: unknown): number {
+	return MAX_TOOL_USES_PER_RESPONSE * aggregatedResponses(responses);
+}
+
+/** A cap a request states on its own searches: a whole number of at least 1, held as no more than `most`. */
+function usableCap(value: unknown, most: number): number | undefined {
 	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) return undefined;
-	return Math.min(value, MAX_TOOL_USES_PER_RESPONSE);
+	return Math.min(value, most);
 }
 
 /**
@@ -151,6 +174,16 @@ export function planWebSearch(
 	model: string,
 	request: Record<string, unknown>,
 ): WebSearchPlan {
+	return planSearches(provider, model, request, MAX_TOOL_USES_PER_RESPONSE);
+}
+
+/** `planWebSearch`, with the most searches the hold may reserve: one response's for a request that is read. */
+function planSearches(
+	provider: ToolFeeProvider,
+	model: string,
+	request: Record<string, unknown>,
+	mostSearches: number,
+): WebSearchPlan {
 	const tools = Array.isArray(request.tools) ? request.tools : [];
 	let declaredRate: number | undefined;
 	let perToolHold = 0;
@@ -159,18 +192,18 @@ export function planWebSearch(
 		const rate = webSearchToolRate(provider, (tool as Record<string, unknown>).type, model);
 		if (rate === undefined) continue;
 		declaredRate = Math.max(declaredRate ?? 0, rate);
-		const cap = usableCap((tool as Record<string, unknown>).max_uses);
+		const cap = usableCap((tool as Record<string, unknown>).max_uses, mostSearches);
 		perToolHold += cap === undefined ? UNCAPPED_SEARCH_HOLD : (cap * rate) / 1000;
 	}
 	if (declaredRate === undefined) {
 		const dearest = provider === "anthropic" ? WEB_SEARCH_RATES.anthropic : previewRate(model);
 		return { declared: false, hold: 0, ratePer1k: dearest };
 	}
-	const most = (MAX_TOOL_USES_PER_RESPONSE * declaredRate) / 1000;
+	const most = (mostSearches * declaredRate) / 1000;
 	if (provider === "anthropic") {
 		return { declared: true, hold: Math.min(perToolHold, most), ratePer1k: declaredRate };
 	}
-	const cap = usableCap(request.max_tool_calls);
+	const cap = usableCap(request.max_tool_calls, mostSearches);
 	return {
 		declared: true,
 		hold: cap === undefined ? UNCAPPED_SEARCH_HOLD : (cap * declaredRate) / 1000,
@@ -178,9 +211,59 @@ export function planWebSearch(
 	};
 }
 
+// Any dated version of Anthropic's tool: they are one tool at one rate.
+const ANTHROPIC_WEB_SEARCH_TOOL = "web_search_20250305";
+
+/**
+ * The plan of a call whose caller STATES its request's web search tool, in place of the request (the headless
+ * controller's `webSearch`): `tool` is OpenAI's tool type and `maxSearches` the request's own cap. It is
+ * `planWebSearch` of a request that declares that one tool with that cap, so the hold and the rate follow the same
+ * rule as a request `trust()` reads. An OpenAI call that names neither tool is held at the dearest, the preview
+ * tool; Anthropic has one tool. `undefined` or `null` states no tool: the plan of a request that declares none.
+ *
+ * The rate is fixed here (`declared`) only when it is known here: the caller named its OpenAI tool, or the model is
+ * Anthropic's, which has one tool at one rate. A call that names none leaves it to the tool its response lists, as
+ * a request that declares none does.
+ *
+ * An authorize does not say how many responses its settle will sum, so the stated cap is held as stated, up to the most
+ * any settle can be charged (`toolUseCeiling` of the most responses one may sum): a caller that settles a window of
+ * responses states their sum, and the hold covers its whole fee.
+ */
+export function planStatedWebSearch(
+	provider: ToolFeeProvider,
+	model: string,
+	stated: { readonly tool?: unknown; readonly maxSearches?: unknown } | null | undefined,
+): WebSearchPlan {
+	const most = toolUseCeiling(MAX_AGGREGATED_RESPONSES);
+	if (stated == null) {
+		return { ...planSearches(provider, model, {}, most), declared: provider === "anthropic" };
+	}
+	// Each field is read once: the caller's object is not trusted to answer the same twice.
+	const { tool, maxSearches } = stated;
+	const type =
+		provider === "anthropic"
+			? ANTHROPIC_WEB_SEARCH_TOOL
+			: tool === "web_search"
+				? "web_search"
+				: "web_search_preview";
+	const plan = planSearches(
+		provider,
+		model,
+		{ tools: [{ type, max_uses: maxSearches }], max_tool_calls: maxSearches },
+		most,
+	);
+	return {
+		...plan,
+		declared: provider === "anthropic" || tool === "web_search" || tool === "web_search_preview",
+	};
+}
+
 /** What one response says about the web searches it made. */
 export interface WebSearchReading {
-	/** Billable searches: a whole number from 0 to `MAX_TOOL_USES_PER_RESPONSE`. 0 when the figure was refused. */
+	/**
+	 * Billable searches: a whole number from 0 to `MAX_TOOL_USES_PER_RESPONSE`, or to `toolUseCeiling` of the responses
+	 * a stated count sums. 0 when the figure was refused.
+	 */
 	readonly count: number;
 	/** `"provider"`: the provider's own count. `"counted"`: the response's completed search items, counted here. */
 	readonly source: "provider" | "counted";
@@ -209,13 +292,12 @@ export function webSearchSettleRate(
 }
 
 /** One figure as a reading: a whole number in bounds is the count; anything else is refused. */
-function reading(raw: unknown, source: WebSearchReading["source"]): WebSearchReading {
-	if (
-		typeof raw === "number" &&
-		Number.isInteger(raw) &&
-		raw >= 0 &&
-		raw <= MAX_TOOL_USES_PER_RESPONSE
-	) {
+function reading(
+	raw: unknown,
+	source: WebSearchReading["source"],
+	ceiling = MAX_TOOL_USES_PER_RESPONSE,
+): WebSearchReading {
+	if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw <= ceiling) {
 		// `+ 0` turns a reported -0 into 0.
 		return { count: raw + 0, source };
 	}
@@ -228,6 +310,29 @@ function reading(raw: unknown, source: WebSearchReading["source"]): WebSearchRea
 				? Number.MAX_VALUE
 				: 0;
 	return { count: 0, source, refused: figure };
+}
+
+/**
+ * A count a caller STATES, as a reading (the headless controller's `webSearches`): held to the same rule as a count
+ * read from a response. `undefined` or `null` states none. A `source` other than `"counted"` is the provider's.
+ * `responses` is how many provider responses the count sums (the settle's own `responses`): the bound is
+ * `toolUseCeiling(responses)`, one response's unless the settle says it sums more. `listed` is the OpenAI web search
+ * tool the caller says the response lists (the dearest, when it lists both): the reading's `listed`, as when the
+ * response is read. Any other value states none.
+ */
+export function statedWebSearches(
+	count: unknown,
+	source?: unknown,
+	responses?: unknown,
+	listed?: unknown,
+): WebSearchReading | undefined {
+	if (count == null) return undefined;
+	const read = reading(
+		count,
+		source === "counted" ? "counted" : "provider",
+		toolUseCeiling(responses),
+	);
+	return listed === "web_search" || listed === "web_search_preview" ? { ...read, listed } : read;
 }
 
 const asObject = (value: unknown): Record<string, unknown> | undefined =>
@@ -357,14 +462,19 @@ export function webSearchFees(
 /**
  * What a `usage_implausible` chain event records for a refused web search count: the figure, the bound, and that no
  * fee was charged for it. `undefined` when the reading was not refused. The call's tokens are priced as usual.
+ * A count that was held to the bound of several responses (`responses`, as `statedWebSearches` took it) states that
+ * bound too, as `ceilingToolUses`; the record of one response is what it always was.
  */
 export function refusedToolUseData(
 	read: WebSearchReading | undefined,
+	responses?: unknown,
 ): Record<string, unknown> | undefined {
 	if (read?.refused === undefined) return undefined;
+	const ceiling = toolUseCeiling(responses);
 	return {
 		toolUses: { web_search: read.refused },
 		ceilingToolUsesPerResponse: MAX_TOOL_USES_PER_RESPONSE,
+		...(ceiling > MAX_TOOL_USES_PER_RESPONSE ? { ceilingToolUses: ceiling } : {}),
 		toolFee: "none",
 	};
 }
@@ -377,9 +487,10 @@ export function refusedToolUseData(
 export function withRefusedToolUse(
 	implausible: Record<string, unknown> | undefined,
 	read: WebSearchReading | undefined,
-	fields: { model: string; transferId: string },
+	fields: { model: string; transferId: string; responses?: unknown },
 ): Record<string, unknown> | undefined {
-	const refused = refusedToolUseData(read);
+	const refused = refusedToolUseData(read, fields.responses);
 	if (refused === undefined) return implausible;
-	return { ...(implausible ?? fields), ...refused };
+	const { model, transferId } = fields;
+	return { ...(implausible ?? { model, transferId }), ...refused };
 }

@@ -73,3 +73,28 @@ test("chainSeqFor: exact auditHash match wins; a miss is null, never the newest 
 	// receipt from another vault entirely.
 	assert.equal(chainSeqFor(slice, "not-there"), null);
 });
+
+test("jsonLines: a list of objects is written as a list, never as an object keyed by position", () => {
+	const root = {
+		toolFees: [
+			{ tool: "web_search", count: 3 },
+			{ tool: "web_search", count: 1 },
+		],
+		none: [],
+		cost: 415,
+	};
+	const lines = jsonLines(root);
+	const text = lines.map((line) => line.tokens.map((token) => token.text).join("")).join("");
+	assert.deepEqual(JSON.parse(text), root);
+	assert.ok(!text.includes('"0"'));
+	const keys = lines.map((line) => line.key);
+	assert.equal(new Set(keys).size, keys.length, "every line key is unique");
+	assert.deepEqual(keys.slice(1, 6), [
+		"toolFees",
+		"toolFees.0",
+		"toolFees.0.tool",
+		"toolFees.0.count",
+		"toolFees.0.close",
+	]);
+	assert.ok(keys.includes("toolFees.close"));
+});

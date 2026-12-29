@@ -209,6 +209,10 @@ const CACHE_TIERS = "authorize-cache-tiers";
 const CACHE_WRITE_1H = "cache-write-1h";
 /** The capability of a server that reads a per-tier `refused` flag and charges the estimate for it. */
 const REFUSED_FLAG = "refused";
+/** The capability of a server that charges the provider's fee for the `webSearches` a settle states. */
+const WEB_SEARCH_FEES = "web-search-fees";
+/** The most web searches one response can state: the server's own bound for a count it will charge. */
+const MAX_SEARCHES_PER_RESPONSE = 10_000;
 
 const CURSOR_VERSION = 2;
 /** v1 cursors (no `unresolved`) are read as v2 with nothing unresolved. */
@@ -388,6 +392,20 @@ export function providerFigure(value) {
 	return { count: 0, refused: true, raw: 0 };
 }
 
+/**
+ * The web searches one response states (`usage.server_tool_use.web_search_requests`): a whole number up to the
+ * bound, or 0 for anything else. A figure that cannot be used is never sent, so it is never charged.
+ */
+function searchCount(value) {
+	return Number.isSafeInteger(value) && value > 0 && value <= MAX_SEARCHES_PER_RESPONSE ? value : 0;
+}
+
+/** A stored `webSearches` field, present only when there are searches: a record with none is the record it was. */
+function searchField(value) {
+	const searches = count(value);
+	return searches > 0 ? { webSearches: searches } : {};
+}
+
 /** Records a refused tier on a message (sticky: it only ever accumulates). */
 function noteRefused(m, key, figure) {
 	if (!figure.refused) return;
@@ -408,6 +426,10 @@ function sumCounts(messages) {
 	for (const m of messages) {
 		for (const key of COUNT_KEYS) sum[key] = Math.min(sum[key] + m[key], Number.MAX_SAFE_INTEGER);
 	}
+	// The web searches the responses state, summed: each message's own count is already its largest reading.
+	let searches = 0;
+	for (const m of messages) searches += count(m.webSearches);
+	if (searches > 0) sum.webSearches = searches;
 	// How many provider responses the sum spans: the server's plausibility ceiling is per response, so a window of many
 	// messages is not mistaken for one absurd one.
 	sum.responses = messages.length;
@@ -750,6 +772,26 @@ export function holdEstimate(counts, capabilities, { toolInput = 0, toolOutput =
 	};
 }
 
+/**
+ * The authorize field that sizes a hold for the web searches its settle will state: `webSearch.maxSearches` is
+ * exactly `counts.webSearches`, the count the settle sends, so the hold reserves the whole fee. Stated only to a
+ * server known to list `web-search-fees` (the one the settle sends the count to), and only for a count the server
+ * will charge: its bound is per response, times the responses the settle says it sums (`counts.responses`, read as
+ * `settleBody` sends it), and a count above that is refused at the settle, so it reserves nothing here. With no
+ * searches the authorize is the one it always was. The fee itself never depends on this: the settle states the count
+ * whatever the hold reserved.
+ */
+export function holdSearches(counts, capabilities) {
+	const searches = count(counts?.webSearches);
+	const responses =
+		Number.isSafeInteger(counts?.responses) && counts.responses > 1 ? counts.responses : 1;
+	return capabilities?.has(WEB_SEARCH_FEES) &&
+		searches > 0 &&
+		searches <= MAX_SEARCHES_PER_RESPONSE * responses
+		? { webSearch: { maxSearches: searches } }
+		: {};
+}
+
 function isAgentId(agentId) {
 	return agentId === "main" || (typeof agentId === "string" && AGENT_ID.test(agentId));
 }
@@ -1066,6 +1108,7 @@ function parseCursor(raw) {
 			cacheReadTokens: count(m.cacheReadTokens),
 			cacheWriteTokens: count(m.cacheWriteTokens),
 			cacheWrite1hTokens: count(m.cacheWrite1hTokens),
+			...searchField(searchCount(m.webSearches)),
 			...refusedOnRead(m),
 		});
 	}
@@ -1123,6 +1166,7 @@ function parseVehicle(key, v) {
 			: {}),
 	};
 	for (const k of COUNT_KEYS) vehicle[k] = count(v[k]);
+	Object.assign(vehicle, searchField(v.webSearches));
 	const refused = readRefused(v.refused);
 	if (refused !== undefined) vehicle.refused = refused;
 	// The job labels the vehicle was first sent with: a retry is the SAME charge, so it
@@ -1150,6 +1194,7 @@ function holdVehicle(body) {
 		cacheReadTokens: body.cacheReadTokens,
 		cacheWriteTokens: body.cacheWriteTokens,
 		cacheWrite1hTokens: body.cacheWrite1hTokens,
+		webSearches: body.webSearches,
 		refused: body.refused,
 		labels: body,
 	});
@@ -1710,6 +1755,13 @@ function foldLine(cursor, bytes, since, seen) {
 		Math.max(m.cacheWrite1hTokens, named1h + unattributed),
 		m.cacheWriteTokens,
 	);
+	// The response's own web searches. One response is written as several entries and its count is a running total,
+	// so like every counter here it only rises: the largest reading, never a sum. Kept only when there are any.
+	const searches = Math.max(
+		searchCount(m.webSearches),
+		searchCount(usage.server_tool_use?.web_search_requests),
+	);
+	if (searches > 0) m.webSearches = searches;
 	if (message.stop_reason != null) m.complete = true;
 	return true;
 }
@@ -3371,7 +3423,20 @@ async function settleCapabilitiesKnown(counts) {
 	if ((await oneHourSupport(counts.cacheWrite1hTokens)) === null) return null;
 	if (counts.refused !== undefined && (await refreshUnknownServerCapabilities()) === null)
 		return null;
+	if ((await searchFeeSupport(counts.webSearches)) === null) return null;
 	return true;
+}
+
+/**
+ * Whether the server charges the web search fee, for a settle that states `searches` of them: true or false when
+ * the capabilities are known; null when they are UNKNOWN and there ARE searches (the caller defers, as for the
+ * 1-hour share: an older server would strip the key and the fee would never be charged).
+ */
+async function searchFeeSupport(searches) {
+	if (!(searches > 0)) return true;
+	const capabilities = await refreshUnknownServerCapabilities();
+	if (capabilities === null) return null;
+	return capabilities.has(WEB_SEARCH_FEES);
 }
 
 /**
@@ -3381,7 +3446,7 @@ async function settleCapabilitiesKnown(counts) {
  * worst case against an old server is the 5-minute price, never a dropped count.
  */
 async function settleBody(transferId, counts, labels) {
-	const { cacheWrite1hTokens, responses, refused, ...rest } = counts;
+	const { cacheWrite1hTokens, responses, refused, webSearches, ...rest } = counts;
 	if (refused !== undefined) {
 		// A refused tier is a FLAG the server must understand. An older server strips the unknown key and would price the
 		// zeroed counts at the floor, so for it the counts are WITHHELD: with none the settle falls back to the held estimate
@@ -3397,10 +3462,15 @@ async function settleBody(transferId, counts, labels) {
 	// 1-hour tokens at the 5-minute rate for good, so no body is built; the caller defers.
 	if (support === null) return null;
 	const sendShare = cacheWrite1hTokens > 0 && support;
+	// The searches go only to a server that charges for them (`web-search-fees`): to any other the body is the one
+	// of a settle with none. Support UNKNOWN with searches to state: no body is built; the caller defers.
+	const searchSupport = await searchFeeSupport(webSearches);
+	if (searchSupport === null) return null;
 	return {
 		transferId,
 		...rest,
 		...(sendShare ? { cacheWrite1hTokens } : {}),
+		...(webSearches > 0 && searchSupport ? { webSearches } : {}),
 		...(Number.isSafeInteger(responses) && responses > 1 ? { responses } : {}),
 		// A flag per refused tier (invalid or above the per-response ceiling): the server charges the estimate.
 		...(refused !== undefined ? { refused } : {}),
@@ -3564,6 +3634,7 @@ export async function settleTranscriptHold(sessionId, entry, { keepUnendedClaim 
 	}
 	const counts = {};
 	for (const key of COUNT_KEYS) counts[key] = count(entry[key]);
+	Object.assign(counts, searchField(entry.webSearches));
 	counts.responses = ids.length;
 	const entryRefused = readRefused(entry.refused);
 	if (entryRefused !== undefined) counts.refused = entryRefused;
@@ -4149,6 +4220,7 @@ async function remainderOf(
 function vehicleCounts(vehicle) {
 	const counts = {};
 	for (const key of COUNT_KEYS) counts[key] = count(vehicle[key]);
+	Object.assign(counts, searchField(vehicle.webSearches));
 	counts.responses = Array.isArray(vehicle.ids) ? vehicle.ids.length : 1;
 	const vehicleRefused = readRefused(vehicle.refused);
 	if (vehicleRefused !== undefined) counts.refused = vehicleRefused;
@@ -4235,6 +4307,9 @@ async function postGroup({
 			{
 				model,
 				...holdEstimate(counts, capabilities),
+				// Read as the settle below reads it (one cached answer per hook), so the hold is sized for the
+				// count that settle sends.
+				...holdSearches(counts, await serverCapabilities()),
 				params: {
 					hook,
 					usageOrigin: "transcript",

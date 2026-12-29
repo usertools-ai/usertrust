@@ -13,6 +13,7 @@
  * each one. Everything normalizes into `StreamUsage`.
  */
 
+import { largerWebSearchReading, readStreamWebSearches, type WebSearchReading } from "usertrust";
 import type { StreamEvent, StreamUsage, Usage } from "./types.js";
 
 /** Accumulated usage from a host stream. */
@@ -38,6 +39,13 @@ export interface AccumulatedUsage {
 	 */
 	cacheReadTokens?: number | undefined;
 	cacheWriteTokens?: number | undefined;
+	/**
+	 * The web searches a provider's own chunk reported: Anthropic's `message_start` / `message_delta`, or the
+	 * terminal event of an OpenAI Responses stream, handed through un-normalized. A provider's count is a running
+	 * total and the final chunk repeats it, so this is the LARGEST reading, never a sum. Omitted when no chunk
+	 * reported one: the host's own events carry no search count.
+	 */
+	webSearches?: WebSearchReading | undefined;
 }
 
 /** Max tokens to accept from a provider (prevents Infinity/overflow in cost math). */
@@ -297,6 +305,7 @@ export function createAccumulator(): {
 	let computeMs: number | undefined;
 	let cacheReadTokens: number | undefined;
 	let cacheWriteTokens: number | undefined;
+	let webSearches: WebSearchReading | undefined;
 
 	return {
 		update(event: StreamEvent): void {
@@ -324,6 +333,13 @@ export function createAccumulator(): {
 			if (ms != null) {
 				computeMs = ms;
 			}
+
+			// A raw provider chunk's search count, read by core's own rule for each provider's events (their event
+			// types are disjoint). Kept as the larger of the readings so far: never added.
+			webSearches = largerWebSearchReading(
+				webSearches,
+				readStreamWebSearches("anthropic", event) ?? readStreamWebSearches("openai", event),
+			);
 		},
 
 		result(): AccumulatedUsage {
@@ -336,6 +352,7 @@ export function createAccumulator(): {
 				...(computeMs != null ? { computeMs } : {}),
 				...(cacheReadTokens != null ? { cacheReadTokens } : {}),
 				...(cacheWriteTokens != null ? { cacheWriteTokens } : {}),
+				...(webSearches !== undefined ? { webSearches } : {}),
 			};
 		},
 	};

@@ -99,6 +99,7 @@ After `destroy()`, `authorize()` throws `Governor has been destroyed`. Settling 
 | `params` | Extra fields for policy rules to match on. Not scanned for PII, even with `pii: "block"`. |
 | `actor`, `principal`, `job`, `jobType`, `typeSource`, `usageFrom` | Labels recorded on the call's audit records. They pick no account and price nothing. |
 | `holdTtlMs` | How long the hold should live. See below. |
+| `webSearch` | The request declares a provider web search tool: `{ tool?, maxSearches? }`. The hold then reserves the fee for its searches. See [Web searches](#web-searches). |
 | `endpoint` | Endpoint scope for this call, overriding the controller's. |
 
 Call `authorize()` inside `withCostCenter()` to charge the call to a cost-center envelope. The scope is read when `authorize()` runs; `settle()` and `abort()` take the attribution from the handle, so they can run later and elsewhere.
@@ -115,10 +116,33 @@ A hold lives `LEDGER_HOLD_TIMEOUT_MS` (five minutes) by default. `holdTtlMs` ask
 | `cacheReadTokens`, `cacheWriteTokens` | Cache tiers. `inputTokens` must not include them. `cacheWriteTokens` is **all** cache writes, the 1-hour ones included. |
 | `cacheWrite1hTokens` | How many of `cacheWriteTokens` were 1-hour writes. It is a part of that total, not an extra count: reported on its own, it is cut down to the total and you are undercharged. |
 | `usageSource` | `"provider"` or `"estimated"`. A `"provider"` label over an incomplete report still yields `"estimated"` and no `usage`. |
+| `webSearches`, `webSearchSource` | The billable web searches the provider reported for the call, and where the count came from (`"provider"`, the default, or `"counted"`). See [Web searches](#web-searches). |
+| `webSearchTool` | The OpenAI web search tool the response itself lists: `"web_search"` or `"web_search_preview"`. It sets the rate when `authorize()` named no tool. See [Web searches](#web-searches). |
 | `chunksDelivered` | Chunks you delivered, for a streamed call. |
 | `computeMs` | Compute time, for local runtimes. Lands on `receipt.meter.computeMs`. |
 
 If you call `settle(auth)` with nothing, the charge is the pre-call estimate: the call above would cost `225`. If you report only part of the usage, the charge is the estimate or the cost of the counts you gave, whichever is higher. Either way the receipt says `usageSource: "estimated"` and has no `usage`.
+
+## Web searches
+
+The controller charges a provider's web search fee by the same rule as `trust()`: see [Web search fees](/docs/api/pricing#web-search-fees) for the rates. It does not see your request or the response, so you state both sides.
+
+- **At `authorize()`**, pass `webSearch` when the request declares a web search tool. `maxSearches` is the request's own cap (`max_uses` on Anthropic's tool, `max_tool_calls` on OpenAI's Responses API): the hold grows by that many searches at the rate. With no cap, or one that is not a whole number of at least 1, it grows by 1,000 usertokens ($0.10). `tool` is OpenAI's tool type, `"web_search"` or `"web_search_preview"`, which sets the rate; leave it out and an OpenAI call is held at the dearer of the two, and its rate is left to the settle. Anthropic has one tool and one rate. Nothing in `webSearch` throws.
+- **At `settle()`**, pass `webSearches`: Anthropic's `usage.server_tool_use.web_search_requests`, or `tool_usage.web_search.num_requests` from OpenAI's Responses API. In a stream the provider's count is a running total, so pass the last one, never a sum. Pass `webSearchSource: "counted"` when the provider gave no figure and you counted the response's completed search items yourself.
+- **Which rate an OpenAI call's searches are charged at.** The tool named at `authorize()` (`webSearch.tool`) wins. When none was named there, with or without a `webSearch`, it is the tool named at `settle()`: pass `webSearchTool`, the web search tool the Response lists in its own `tools` (a Response repeats the tools it ran with, including those of a stored prompt), and the preview one when it lists both. With neither, the searches are charged at the dearest rate for the model. A `webSearchTool` that is neither of the two is ignored.
+
+The fee is one more term of the call's cost, rounded once with the tokens. The receipt and the `llm_call` event list it in `toolFees` and name `chargeFormula: "exact-ceil-1+tool-fees"`.
+
+- The fee follows the model's maker, read from the model id: a `claude-` id, or one of OpenAI's own (`gpt-` but not `gpt-oss-`, the o-series, `chatgpt-`, `codex-`, or a fine-tune of one). For any other id, and at a local endpoint, `webSearch` reserves nothing and `webSearches` charges nothing.
+- It is charged only when the settle reports both `inputTokens` and `outputTokens`. A settle charged at its estimate carries no fee, and the estimate itself has no search part.
+- A `webSearches` that is not a whole number from 0 to 10,000 charges no fee and never throws. The tokens are priced as usual and a `usage_implausible` event records the figure with `toolFee: "none"`.
+- The bound of 10,000 is for one response. A settle that sums several states `responses`, and its `webSearches` is held to 10,000 times that many: two responses of 6,000 searches are charged as 12,000, and one response of 12,000 is refused. A `responses` that cannot be used counts as one. A count refused against the wider bound records it as `ceilingToolUses`.
+- `authorize()` does not know how many responses its settle will sum, so `maxSearches` is held as stated, above 10,000 too: state the sum of the caps of the responses the settle will cover.
+- Searches reported with no `webSearch` at authorize are charged, from a hold that reserved nothing for them: when the cost passes the hold, the ledger posts the hold, `postedCost` says so and a `settlement_shortfall` event records the gap.
+- The controller cannot tell which API you called. Do not pass the searches of OpenAI's Chat Completions search models: OpenAI publishes no per-search fee for them.
+- `recordUnheldSettlement()` takes the same two fields and records a usable count on its `settlement_unrecoverable` event. It prices nothing.
+
+With neither field, a call is held, charged and recorded exactly as before.
 
 ## Streaming
 

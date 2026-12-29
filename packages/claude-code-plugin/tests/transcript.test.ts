@@ -55,6 +55,8 @@ interface Usage {
 	cacheWrite1h?: number;
 	/** Replace the `cache_creation` breakdown wholesale (a PARTIAL breakdown, for the tests that need one). */
 	cacheCreation?: Record<string, number>;
+	/** The response's `server_tool_use.web_search_requests`, as written; omitted = the response says nothing. */
+	webSearches?: unknown;
 }
 
 interface Recorded {
@@ -294,6 +296,9 @@ function responseEntries(
 			ephemeral_5m_input_tokens: u.cacheWrite - (u.cacheWrite1h ?? 0),
 			ephemeral_1h_input_tokens: u.cacheWrite1h ?? 0,
 		},
+		...(u.webSearches === undefined
+			? {}
+			: { server_tool_use: { web_search_requests: u.webSearches, web_fetch_requests: 0 } }),
 		service_tier: "standard",
 	});
 	for (let i = 0; i < partials; i += 1) {
@@ -864,6 +869,362 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await writeMain(responseEntries("msg_a", SONNET, u(10, 20, 3_000, 400)));
 			await run("stop.mjs", stopInput());
 			expect(settles()[0]?.body).not.toHaveProperty("cacheWrite1hTokens");
+		});
+	});
+
+	describe("the web searches a response reports", () => {
+		const searching = (count: unknown): Usage => ({ ...u(10, 20, 3_000, 400), webSearches: count });
+		const FEES = "web-search-fees";
+
+		it("a server that lists `web-search-fees` gets the count once, however many entries repeat it", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			// One response is written as three entries, each stating the same count.
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			expect(settles()).toHaveLength(1);
+			expect(settles()[0]?.body).toMatchObject({
+				inputTokens: 10,
+				outputTokens: 20,
+				webSearches: 3,
+			});
+			expect(settles()[0]?.body).not.toHaveProperty("webSearchSource");
+			// Read again from the start of an entry already counted: still three.
+			await appendMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			expect(settles()).toHaveLength(1);
+		});
+
+		it("a count that rises between the entries of one response is its largest, never their sum", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, searching(1), {}, { complete: false }),
+				...responseEntries("msg_a", SONNET, searching(2), {}, { partials: 0 }),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(settles()[0]?.body).toMatchObject({ webSearches: 2 });
+		});
+
+		it("a settle of several responses sends the sum of theirs", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, searching(3)),
+				...responseEntries("msg_b", SONNET, u(10, 20, 0, 0)),
+				...responseEntries("msg_c", SONNET, searching(2)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(settles()).toHaveLength(1);
+			expect(settles()[0]?.body).toMatchObject({ responses: 3, webSearches: 5 });
+		});
+
+		it("an older server never gets the count: its settle is the one of a response with no searches", async () => {
+			capabilities = [];
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			await appendMain(responseEntries("msg_b", SONNET, u(10, 20, 3_000, 400)));
+			await run("stop.mjs", stopInput());
+			expect(settles()).toHaveLength(2);
+			const [withSearches, without] = settles().map((s) => ({ ...s.body, transferId: "" }));
+			expect(JSON.stringify(withSearches)).toBe(JSON.stringify(without));
+			expect(withSearches).not.toHaveProperty("webSearches");
+			const [first, second] = authorizes().map((a) => ({ ...a.body, idempotencyKey: "" }));
+			expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+		});
+
+		it("a response with no searches sends no count, even to a server that lists the capability", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, u(10, 20, 3_000, 400)),
+				...responseEntries("msg_b", HAIKU, searching(0)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(settles()).toHaveLength(2);
+			for (const settle of settles()) expect(settle.body).not.toHaveProperty("webSearches");
+			for (const authorize of authorizes()) expect(authorize.body).not.toHaveProperty("webSearch");
+		});
+
+		/** The hold each settle was sent to, by the authorize that issued it. */
+		const statedFor = (settle: Recorded) =>
+			authorizes().find(
+				(a) =>
+					(a.response as { transferId?: unknown } | null)?.transferId === settle.body.transferId,
+			)?.body.webSearch;
+
+		it("the authorize states the count its settle will send, and is otherwise the one of a response with none", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			await appendMain(responseEntries("msg_b", SONNET, u(10, 20, 3_000, 400)));
+			await run("stop.mjs", stopInput());
+			const [first, second] = authorizes().map((a) => ({ ...a.body, idempotencyKey: "" }));
+			const { webSearch: stated, ...rest } = first as Record<string, unknown>;
+			expect(stated).toEqual({ maxSearches: 3 });
+			expect(settles()[0]?.body.webSearches).toBe(3);
+			expect(second).not.toHaveProperty("webSearch");
+			expect(JSON.stringify(rest)).toBe(JSON.stringify(second));
+		});
+
+		it("a sum above one response's bound is held and sent as the sum of that many responses", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, searching(6_000)),
+				...responseEntries("msg_b", SONNET, searching(6_000)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[0]?.body.webSearch).toEqual({ maxSearches: 12_000 });
+			expect(settles()[0]?.body).toMatchObject({ webSearches: 12_000, responses: 2 });
+		});
+
+		it("a settle of several responses is held for the sum it sends", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, searching(3)),
+				...responseEntries("msg_b", SONNET, searching(2)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[0]?.body.webSearch).toEqual({ maxSearches: 5 });
+			expect(settles()[0]?.body.webSearches).toBe(5);
+		});
+
+		it("a response that arrives between a hold's authorize and its settle is held and settled on its own", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("pre-tool-use.mjs", preInput("tu_1"));
+			// A later line of the response the hold carries, and a new response: neither changes the hold's count.
+			await appendMain([
+				...responseEntries("msg_a", SONNET, searching(9), {}, { partials: 0 }),
+				...responseEntries("msg_b", SONNET, searching(2)),
+			]);
+			await run("post-tool-use.mjs", postInput("tu_1"));
+			await run("stop.mjs", stopInput());
+			const searched = settles().filter((s) => s.body.webSearches !== undefined);
+			expect(searched.map((s) => s.body.webSearches)).toEqual([3, 2]);
+			for (const settle of searched) {
+				expect(statedFor(settle)).toEqual({ maxSearches: settle.body.webSearches });
+			}
+			expect(authorizes().filter((a) => a.body.webSearch !== undefined)).toHaveLength(2);
+		});
+
+		it("a hold the server sized before it listed the capability is settled with the count all the same", async () => {
+			// The key's hold is the one its FIRST authorize sized: a server that honours keys hands it back to a replay.
+			capabilities = [...ALL_CAPABILITIES];
+			const server = keyedServer();
+			server.faults.set("tx_1", "500-before-post");
+			await startServer((path, body) =>
+				path === "/v1/release" || path === "/v1/abort"
+					? { status: 500, json: { error: "internal" } }
+					: server.responder(path, body),
+			);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
+			expect(settles()[0]?.body).not.toHaveProperty("webSearches");
+			capabilities = [...ALL_CAPABILITIES, FEES];
+			await run("stop.mjs", stopInput());
+			const replay = authorizes().at(-1);
+			expect(replay?.body.idempotencyKey).toBe(keyOf("main", ["msg_a"]));
+			expect(replay?.body.webSearch).toEqual({ maxSearches: 3 });
+			// The hold handed back is the first one, which reserved nothing for searches.
+			expect(replay?.response).toMatchObject({ transferId: "tx_1" });
+			expect(settles().at(-1)?.body).toMatchObject({ transferId: "tx_1", webSearches: 3 });
+			expect(server.charges).toHaveLength(1);
+		});
+
+		it("against a REAL usertrust-server: the hold covers the fee, and the fee is on the receipt", async () => {
+			const KEY = "ut_plugin_search_key";
+			const serverState = await mkdtemp(join(tmpdir(), "utcc-search-srv-"));
+			real = createUsertrustServer({
+				config: {
+					host: "127.0.0.1",
+					port: 0,
+					stateDir: serverState,
+					enforcement: "enforce",
+					pendingTtlMs: 240_000,
+					dryRun: true,
+					tenants: [{ id: "t", keyHash: hashKey(KEY), budget: 10_000_000 }],
+				},
+			});
+			const { port: realPort } = await real.listen();
+			await startServer({ forwardTo: `http://127.0.0.1:${realPort}`, key: KEY });
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			await appendMain(responseEntries("msg_b", SONNET, u(10, 20, 3_000, 400)));
+			await run("stop.mjs", stopInput());
+			const holds = authorizes().map(
+				(a) => (a.response as { estimatedCost: number }).estimatedCost,
+			);
+			const receipts = settles().map(
+				(s) => s.response as { cost: number; toolFees?: unknown; chargeFormula: string },
+			);
+			expect(settles().map((s) => s.status)).toEqual([200, 200]);
+			// Three searches at 100 usertokens each, in the hold and in the cost.
+			expect((holds[0] ?? 0) - (holds[1] ?? 0)).toBe(300);
+			expect((receipts[0]?.cost ?? 0) - (receipts[1]?.cost ?? 0)).toBe(300);
+			expect(receipts[0]?.toolFees).toEqual([
+				{ tool: "web_search", count: 3, ratePer1k: 100_000, source: "provider" },
+			]);
+			expect(receipts[0]?.chargeFormula).toBe("exact-ceil-1+tool-fees");
+			expect(receipts[1]).not.toHaveProperty("toolFees");
+			// The hold is at least the cost: nothing of the fee is left to a capped post.
+			expect(holds[0]).toBeGreaterThanOrEqual(receipts[0]?.cost ?? Number.POSITIVE_INFINITY);
+			// Two responses of 6,000 searches in one settle: the bound is per response, so all 12,000 are held and charged.
+			await appendMain([
+				...responseEntries("msg_c", SONNET, searching(6_000)),
+				...responseEntries("msg_d", SONNET, searching(6_000)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[2]?.body.webSearch).toEqual({ maxSearches: 12_000 });
+			expect(settles()[2]?.body).toMatchObject({ webSearches: 12_000, responses: 2 });
+			expect(settles()[2]?.status).toBe(200);
+			const summed = settles()[2]?.response as {
+				cost: number;
+				postedCost?: number;
+				toolFees?: unknown;
+			};
+			expect(summed.toolFees).toEqual([
+				{ tool: "web_search", count: 12_000, ratePer1k: 100_000, source: "provider" },
+			]);
+			expect(summed).not.toHaveProperty("postedCost");
+			expect(
+				authorizes().map((a) => (a.response as { estimatedCost: number }).estimatedCost)[2],
+			).toBeGreaterThanOrEqual(summed.cost);
+			await real.close();
+			real = undefined;
+		});
+
+		it.each([[-1], [2.5], [10_001], [1e300], ["3"], [null], [{ count: 3 }]])(
+			"a count that cannot be used (%j) is never sent, and the tokens still settle",
+			async (count) => {
+				capabilities = [FEES];
+				await startServer(okResponder);
+				await writeMain(responseEntries("msg_a", SONNET, searching(count)));
+				await run("stop.mjs", stopInput());
+				expect(settles()).toHaveLength(1);
+				expect(settles()[0]?.body).toMatchObject({ inputTokens: 10, outputTokens: 20 });
+				expect(settles()[0]?.body).not.toHaveProperty("webSearches");
+				expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
+			},
+		);
+
+		it("a server whose capabilities stay UNKNOWN is not an older server: a settle with searches is deferred", async () => {
+			capabilities = null;
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			// Decided before any hold is placed: nothing is authorized, so nothing has to be given back.
+			expect(requests.filter((r) => r.path !== "/v1/health")).toHaveLength(0);
+			expect(settles()).toHaveLength(0);
+			// A group with no searches does not need the capability and still settles.
+			await appendMain(responseEntries("msg_b", HAIKU, u(5, 6, 700, 80)));
+			await run("stop.mjs", stopInput());
+			expect(settles()).toHaveLength(1);
+			expect(settles()[0]?.body).not.toHaveProperty("webSearches");
+			capabilities = [FEES];
+			await run("stop.mjs", stopInput());
+			expect(settles().filter((s) => s.body.webSearches === 3)).toHaveLength(1);
+		});
+
+		it("a WINDOWED hold carries the count to its own settle", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("pre-tool-use.mjs", preInput("tu_1"));
+			expect(authorizes()[0]?.body.webSearch).toEqual({ maxSearches: 3 });
+			expect(authorizes()[0]?.body).not.toHaveProperty("webSearches");
+			await run("post-tool-use.mjs", postInput("tu_1"));
+			await run("stop.mjs", stopInput());
+			expect(settles().filter((s) => s.body.webSearches === 3)).toHaveLength(1);
+			expect(settles().filter((s) => s.body.webSearches !== undefined)).toHaveLength(1);
+		});
+
+		it("a WINDOWED hold whose settle finds the capabilities unknown is left unsettled, with its count", async () => {
+			capabilities = null;
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("pre-tool-use.mjs", preInput("tu_1"));
+			// The server could not be asked, so the hold states no searches.
+			expect(authorizes()).toHaveLength(1);
+			expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
+			await run("post-tool-use.mjs", postInput("tu_1"));
+			expect(settles().filter((s) => s.body.inputTokens !== 0)).toHaveLength(0);
+			capabilities = [FEES];
+			await run("stop.mjs", stopInput());
+			// The count goes with the settle whatever the hold reserved: the server charges from the count.
+			const sent = settles().filter((s) => s.body.webSearches === 3);
+			expect(sent).toHaveLength(1);
+			expect(statedFor(sent[0] as Recorded)).toBeUndefined();
+		});
+
+		it("a response with no searches is stored as it was: no count is written for it", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, u(10, 20), {}, { complete: false }),
+				...responseEntries("msg_b", SONNET, searching(0), {}, { complete: false }),
+				...responseEntries("msg_c", SONNET, searching(4), {}, { complete: false }),
+			]);
+			await run("stop.mjs", stopInput());
+			// Read back and written again: what was stored is what is stored.
+			await run("stop.mjs", stopInput());
+			const partial = (await readCursor()).partial as Record<string, Record<string, unknown>>;
+			expect(partial.msg_a).not.toHaveProperty("webSearches");
+			expect(partial.msg_b).not.toHaveProperty("webSearches");
+			expect(partial.msg_c?.webSearches).toBe(4);
+		});
+
+		it("a settle that did not post is retried as itself, with the same count, and charged once", async () => {
+			capabilities = [...ALL_CAPABILITIES, FEES];
+			const server = keyedServer();
+			server.faults.set("tx_1", "500-before-post");
+			await startServer(server.responder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			const parked = (await readCursor()) as CursorV2;
+			expect(parked.unresolved).toEqual({
+				[keyOf("main", ["msg_a"])]: expect.objectContaining({ ids: ["msg_a"], webSearches: 3 }),
+			});
+			await run("stop.mjs", stopInput());
+			await run("stop.mjs", stopInput());
+			expect(settles().length).toBeGreaterThanOrEqual(2);
+			for (const settle of settles()) expect(settle.body.webSearches).toBe(3);
+			// The retry authorizes under the same key, for the same count.
+			expect(authorizes().length).toBeGreaterThanOrEqual(2);
+			for (const authorize of authorizes()) {
+				expect(authorize.body.idempotencyKey).toBe(keyOf("main", ["msg_a"]));
+				expect(authorize.body.webSearch).toEqual({ maxSearches: 3 });
+			}
+			expect(server.charges).toHaveLength(1);
+			expect(((await readCursor()) as CursorV2).unresolved).toEqual({});
+		});
+
+		it("a WINDOWED hold whose settle did not post is retried with the same count, and charged once", async () => {
+			capabilities = [...ALL_CAPABILITIES, FEES];
+			const server = keyedServer();
+			server.faults.set("tx_1", "500-before-post");
+			await startServer(server.responder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("pre-tool-use.mjs", preInput("tu_1"));
+			await run("post-tool-use.mjs", postInput("tu_1"));
+			const parked = (await readCursor()) as CursorV2;
+			expect(parked.unresolved).toEqual({
+				[keyOf("main", ["msg_a"])]: expect.objectContaining({ ids: ["msg_a"], webSearches: 3 }),
+			});
+			await run("stop.mjs", stopInput());
+			await run("stop.mjs", stopInput());
+			expect(settles().length).toBeGreaterThanOrEqual(2);
+			for (const settle of settles()) expect(settle.body.webSearches).toBe(3);
+			for (const authorize of authorizes()) {
+				expect(authorize.body.webSearch).toEqual({ maxSearches: 3 });
+			}
+			expect(server.charges).toHaveLength(1);
 		});
 	});
 
