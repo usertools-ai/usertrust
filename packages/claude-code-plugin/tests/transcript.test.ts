@@ -969,6 +969,18 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			expect(JSON.stringify(rest)).toBe(JSON.stringify(second));
 		});
 
+		it("a sum above one response's bound is held and sent as the sum of that many responses", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, searching(6_000)),
+				...responseEntries("msg_b", SONNET, searching(6_000)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[0]?.body.webSearch).toEqual({ maxSearches: 12_000 });
+			expect(settles()[0]?.body).toMatchObject({ webSearches: 12_000, responses: 2 });
+		});
+
 		it("a settle of several responses is held for the sum it sends", async () => {
 			capabilities = [FEES];
 			await startServer(okResponder);
@@ -1063,6 +1075,27 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			expect(receipts[1]).not.toHaveProperty("toolFees");
 			// The hold is at least the cost: nothing of the fee is left to a capped post.
 			expect(holds[0]).toBeGreaterThanOrEqual(receipts[0]?.cost ?? Number.POSITIVE_INFINITY);
+			// Two responses of 6,000 searches in one settle: the bound is per response, so all 12,000 are held and charged.
+			await appendMain([
+				...responseEntries("msg_c", SONNET, searching(6_000)),
+				...responseEntries("msg_d", SONNET, searching(6_000)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[2]?.body.webSearch).toEqual({ maxSearches: 12_000 });
+			expect(settles()[2]?.body).toMatchObject({ webSearches: 12_000, responses: 2 });
+			expect(settles()[2]?.status).toBe(200);
+			const summed = settles()[2]?.response as {
+				cost: number;
+				postedCost?: number;
+				toolFees?: unknown;
+			};
+			expect(summed.toolFees).toEqual([
+				{ tool: "web_search", count: 12_000, ratePer1k: 100_000, source: "provider" },
+			]);
+			expect(summed).not.toHaveProperty("postedCost");
+			expect(
+				authorizes().map((a) => (a.response as { estimatedCost: number }).estimatedCost)[2],
+			).toBeGreaterThanOrEqual(summed.cost);
 			await real.close();
 			real = undefined;
 		});
