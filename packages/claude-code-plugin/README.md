@@ -103,12 +103,13 @@ usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is 
 session that ran with this plugin on this computer, subagents included. A response counts once, however
 many lines or sessions hold it. The dollars are API list prices from a table in the plugin. They are not a
 bill, and on a subscription they are not what you pay. A model the table does not know is counted at the
-highest price in it, and every figure it is part of starts with `~`. Not counted: the extra price of fast
-speed, a service tier or an inference region, the fee for a web search, and any request Claude Code does
-not write to a transcript.
+highest price in it, and every figure it is part of starts with `~`. Each web search adds its fee, $10 per
+1,000 searches. Not counted: the extra price of fast speed, a service tier or an inference region, and any
+request Claude Code does not write to a transcript. The request its WebSearch tool makes is one of those:
+the search's fee is counted, but not the tokens that request used.
 
-Nothing leaves your computer. Costs, message ids and transcript paths are kept for seven days, readable only by you, in
-`~/.local/state/usertrust/daily-limit/`.
+Nothing leaves your computer. Costs, message and tool call ids, and transcript paths are kept for seven
+days, readable only by you, in `~/.local/state/usertrust/daily-limit/`.
 
 With a server configured as well, both parts work. If the server refuses an action that the daily limit
 also asks about, the refusal wins.

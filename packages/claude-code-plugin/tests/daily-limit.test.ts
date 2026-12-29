@@ -151,6 +151,17 @@ const result = (id: string, at = now) =>
 			content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: "refused" }],
 		},
 	})}\n`;
+/** The line Claude Code writes when its WebSearch tool ends, with how many searches it ran. */
+const search = (id: string, searchCount: unknown, at = now) =>
+	`${JSON.stringify({
+		type: "user",
+		timestamp: new Date(at).toISOString(),
+		message: {
+			role: "user",
+			content: [{ type: "tool_result", tool_use_id: id, content: "found" }],
+		},
+		toolUseResult: { query: "invented", results: [], durationSeconds: 1.5, searchCount },
+	})}\n`;
 
 async function append(path: string, ...lines: string[]): Promise<void> {
 	await mkdir(dirname(path), { recursive: true });
@@ -289,6 +300,88 @@ describe("counting", () => {
 		now = new Date(start).setDate(new Date(start).getDate() + 8);
 		await today();
 		expect(await readdir(stateDir())).not.toContain(day);
+	});
+});
+
+describe("the fee for web searches", () => {
+	it("each search costs a cent, as many as the tool ran", async () => {
+		await append(transcript("s1"), response("m1", 1), search("toolu_a", 1));
+		expect(await today()).toBe("$1.01");
+		await append(transcript("s1"), search("toolu_b", 2));
+		expect(await today()).toBe("$1.03");
+	});
+
+	it("the same search in two sessions counts once", async () => {
+		await append(transcript("s1"), response("m1", 1), search("toolu_a", 2));
+		await append(transcript("s2"), response("m1", 1), search("toolu_a", 2), search("toolu_b", 1));
+		expect(await today("s1")).toBe("$1.02");
+		expect(await today("s2")).toBe("$1.03");
+	});
+
+	it("a subagent's search counts", async () => {
+		await append(transcript("s1"), response("m1", 1));
+		await append(subagentTranscript("s1", "a1"), search("toolu_a", 1));
+		expect(await today()).toBe("$1.01");
+	});
+
+	it("a search just before midnight stays in its own day", async () => {
+		const midnight = new Date(now).setHours(24, 0, 0, 0);
+		await append(
+			transcript("s1"),
+			search("toolu_a", 5, midnight - 1),
+			search("toolu_b", 2, midnight),
+		);
+		now = midnight - 1_000;
+		expect(await today()).toBe("$0.05");
+		now = midnight + 1_000;
+		expect(await today()).toBe("$0.02");
+	});
+
+	it("a search is part of the reply, and does not start a new one", async () => {
+		await append(
+			transcript("s1"),
+			prompt(now - 9_000),
+			response("m1", 1, { at: now - 8_000 }),
+			search("toolu_a", 1, now - 7_000),
+			response("m2", 1, { at: now - 6_000 }),
+		);
+		expect((await fire("Stop", base())).answer?.systemMessage).toContain(
+			"this reply $2.01 · today $2.01 of",
+		);
+	});
+
+	it("searches a response ran itself are added to its tokens, once however often it is written", async () => {
+		const line = JSON.parse(response("m1", 1));
+		line.message.usage.server_tool_use = { web_search_requests: 3 };
+		await append(transcript("s1"), `${JSON.stringify(line)}\n`, `${JSON.stringify(line)}\n`);
+		expect(await today()).toBe("$1.03");
+	});
+
+	it("a count that is no count of searches adds nothing", async () => {
+		const bad = [undefined, null, 0, -1, 1.5, "2", true, [1], { n: 1 }, 1_001, 1e300];
+		const lines = bad.flatMap((count, i) => {
+			const line = JSON.parse(response("m1", 1));
+			line.message.usage.server_tool_use = { web_search_requests: count };
+			return [search(`toolu_${i}`, count), `${JSON.stringify(line)}\n`];
+		});
+		// Nor does a result with no call to name, or another tool's.
+		const nameless = JSON.parse(search("toolu_n", 1));
+		nameless.message.content = "found";
+		const other = JSON.parse(search("toolu_o", 1));
+		other.toolUseResult = { searchCount: 4 };
+		lines.push(`${JSON.stringify(nameless)}\n`, `${JSON.stringify(other)}\n`);
+		await append(transcript("s1"), ...lines, search("toolu_good", 1));
+		const ran = await fire("Stop", base());
+		expect(ran.answer?.systemMessage).toContain("today $1.01 of");
+		expect(ran.stderr).toBe("");
+	});
+
+	it("searches alone can reach the limit", async () => {
+		await append(transcript("s1"), search("toolu_a", 4), search("toolu_b", 1));
+		const cents = { CLAUDE_PLUGIN_OPTION_DAILY_LIMIT: "0.05" };
+		expect(reason(await fire("PreToolUse", call(), cents))).toBe(
+			"usertrust: Claude Code has used $0.05 today at API prices. Your daily limit is $0.05. Yes allows this action and raises today's limit to $0.10. No stops this action.",
+		);
 	});
 });
 

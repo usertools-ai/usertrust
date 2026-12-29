@@ -15,6 +15,7 @@ npm, and its version is its own: the `usertrust` packages and their
   the plugin or in `/config`, and Claude Code asks you when today's total, at API prices, reaches it. Yes
   allows the action and raises today's limit; No stops that action. It is a reminder, not a security
   control: it checks between actions, can run one action behind, and asks nothing when it cannot count.
+  It counts the tokens in Claude Code's transcripts and the fee for each web search.
 - **The cost of each reply.** One line after a reply: `usertrust: this reply $0.03 · today $4.12 of $20.00 · at
   API prices`. It is on by default, with a server configured too; "Show the cost after each reply" turns it off.
 

@@ -4,7 +4,8 @@
 // ONE RESPONSE IS ONE COST. Claude Code writes a response as several lines that share `message.id`,
 // and a resumed or forked session copies old lines into a new file. So a session's state maps each
 // id to its LARGEST cost, and the day's total is the union of every session's ids: an id in two
-// sessions counts once. A line belongs to the local calendar day of its own `timestamp`.
+// sessions counts once. A web search's fee is kept the same way, under its tool call's id. A line
+// belongs to the local calendar day of its own `timestamp`.
 //
 // STATE: <passwd home>/.local/state/usertrust/daily-limit/<YYYY-MM-DD>/session-<hash>.json, 0600:
 //   { v: 1, offsets: { <transcript path>: <bytes read> }, prompt: <ms>, messages: { <id>: [cost, ms, estimated] } }
@@ -105,6 +106,19 @@ export function costOf(model, usage) {
 	};
 }
 
+/** What one web search costs, beside its tokens: $10 per 1,000, in usertokens. Core has no row for it. */
+const WEB_SEARCH = 100;
+/** The most searches one record can state: more is a damaged record, not a count. */
+const MAX_SEARCHES = 1_000;
+
+/**
+ * The fee for a stated number of searches; anything but a plausible whole number costs nothing.
+ * `providerFigure` does not fit: it rounds a fraction up, and its ceiling is one for tokens.
+ */
+function searchFee(count) {
+	return Number.isInteger(count) && count > 0 && count <= MAX_SEARCHES ? count * WEB_SEARCH : 0;
+}
+
 /**
  * Give `onLine` each complete line of `path` from byte `from`, and return the offset after the last
  * one: a line with no newline yet is still being written, and is read next time. A file shorter
@@ -148,10 +162,32 @@ export async function readLines(path, from, deadline, onLine) {
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** Take one transcript line into a session's state: a response's cost, or the user's prompt. */
+/** Keep one cost under its id, at the largest it was stated, on the day it belongs to. */
+function takeCost(state, day, at, id, { cost, estimated = false }) {
+	if (cost === 0 || at < day.start || at >= day.end) return;
+	const before = state.messages.get(id);
+	state.messages.set(id, [
+		Math.max(cost, before?.[0] ?? 0),
+		Math.min(at, before?.[1] ?? at),
+		estimated ? 1 : 0,
+	]);
+}
+
+/**
+ * Take one transcript line into a session's state: a response's cost, a web search's fee, or the
+ * user's prompt.
+ *
+ * SEARCHES ARE STATED IN TWO PLACES, and one search is only ever in one of them. A response's own
+ * `server_tool_use` counts those the API ran inside that response, which has no tool result line.
+ * Claude Code's WebSearch tool searches in a separate request, and that request's response is not
+ * written to the transcript: only the tool's result is, with `searchCount`. If a later Claude Code
+ * wrote that response too, its searches would be here twice.
+ */
 function takeLine(state, line, day, isMain) {
-	const prompt = isMain && line.includes('"user"') && !line.includes('"tool_result"');
-	if (!prompt && !line.includes('"usage"')) return;
+	const isResult = line.includes('"tool_result"');
+	const prompt = isMain && !isResult && line.includes('"user"');
+	const search = isResult && line.includes('"searchCount"');
+	if (!prompt && !search && !line.includes('"usage"')) return;
 	let entry;
 	try {
 		entry = JSON.parse(line.toString("utf-8"));
@@ -161,6 +197,7 @@ function takeLine(state, line, day, isMain) {
 	const at = Date.parse(entry?.timestamp);
 	if (Number.isNaN(at)) return;
 	if (entry.type === "user") {
+		if (search) takeSearch(state, day, at, entry);
 		// Not what Claude Code adds in the user's name: a compacted conversation's summary, say.
 		const added = entry.isMeta || entry.isCompactSummary || entry.isSidechain;
 		if (prompt && !added) state.prompt = Math.max(state.prompt, at);
@@ -168,14 +205,19 @@ function takeLine(state, line, day, isMain) {
 	}
 	const message = entry.message;
 	if (!isObject(message?.usage) || typeof message.id !== "string" || message.id === "") return;
-	if (message.model === "<synthetic>" || at < day.start || at >= day.end) return;
+	if (message.model === "<synthetic>") return;
 	const { cost, estimated } = costOf(message.model, message.usage);
-	const before = state.messages.get(message.id);
-	state.messages.set(message.id, [
-		Math.max(cost, before?.[0] ?? 0),
-		Math.min(at, before?.[1] ?? at),
-		estimated ? 1 : 0,
-	]);
+	const fee = searchFee(message.usage.server_tool_use?.web_search_requests);
+	takeCost(state, day, at, message.id, { cost: cost + fee, estimated });
+}
+
+/** A finished WebSearch call: `query` tells its result from another tool's that counts searches. */
+function takeSearch(state, day, at, { message, toolUseResult: result }) {
+	if (typeof result?.query !== "string" || !Array.isArray(message?.content)) return;
+	const id = message.content.find((block) => block?.type === "tool_result")?.tool_use_id;
+	if (typeof id !== "string" || id === "") return;
+	// Prefixed, so that no response's id is ever a search's.
+	takeCost(state, day, at, `web-search:${id}`, { cost: searchFee(result.searchCount) });
 }
 
 /** A session's state file, or null when there is none that can be used: it is then made again. */
