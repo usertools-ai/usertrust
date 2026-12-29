@@ -108,11 +108,15 @@ describe("preflightLedger", () => {
 	describe("describeMissingLedger: the shortcut is for the default ledger only", () => {
 		const at = (port: number, host = "127.0.0.1") => [{ host, port }];
 
-		it("the default address and cluster 0 (or none) get `usertrust tb start`", () => {
+		it("the default address and cluster 0 (or none) get `usertrust tb start`, as what prints the commands", () => {
 			for (const cluster of [undefined, 0, 0n]) {
 				const said = describeMissingLedger(at(3001), cluster);
-				expect(said.fix).toBe("npx usertrust tb start");
-				expect(said.hint).toContain("npx usertrust tb start");
+				for (const text of [said.fix, said.hint]) {
+					// `tb start` starts nothing: it is never the fix by itself.
+					expect(text).toMatch(/start TigerBeetle 0\.17\.x at 127\.0\.0\.1:3001/i);
+					expect(text).toMatch(/npx usertrust tb start`? prints the commands/);
+					expect(text).toContain("{ dryRun: true }");
+				}
 			}
 		});
 

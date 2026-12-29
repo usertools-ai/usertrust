@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The error for a missing ledger no longer gives `npx usertrust tb start` as the whole fix.** That command starts nothing: it prints the two TigerBeetle commands to run. At the default address the error now says to start TigerBeetle 0.17.x there, that `tb start` prints the commands, and that `{ dryRun: true }` skips the ledger.
+
 ## [6.1.2] - 2026-12-28
 
 ### Fixed

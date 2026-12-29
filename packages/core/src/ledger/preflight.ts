@@ -117,9 +117,10 @@ function isDefaultLedger(targets: readonly ParsedAddress[], clusterId?: number |
 }
 
 /**
- * What to tell the caller. `npx usertrust tb start` prints commands for the default ledger only, so
- * the shortcut is named only when that is the ledger that is missing; any other address or cluster
- * is named as configured, so the caller never starts a ledger the governor will not use.
+ * What to tell the caller. `npx usertrust tb start` starts nothing: it prints the commands, and for
+ * the default ledger only, so it is named only when that is the ledger that is missing. Any other
+ * address or cluster is named as configured, so the caller never starts a ledger the governor will
+ * not use.
  */
 export function describeMissingLedger(
 	targets: readonly ParsedAddress[],
@@ -131,8 +132,8 @@ export function describeMissingLedger(
 	if (isDefaultLedger(targets, clusterId)) {
 		return {
 			where,
-			fix: "npx usertrust tb start",
-			hint: "Run `npx usertrust tb start`, or pass { dryRun: true } to skip the ledger.",
+			fix: `start TigerBeetle 0.17.x at ${where} (npx usertrust tb start prints the commands), or pass { dryRun: true } to skip the ledger`,
+			hint: `Start TigerBeetle 0.17.x at ${where} (\`npx usertrust tb start\` prints the commands), or pass { dryRun: true } to skip the ledger.`,
 		};
 	}
 	const named = `${where}${clusterId !== undefined ? ` (cluster ${String(clusterId)})` : ""}`;
