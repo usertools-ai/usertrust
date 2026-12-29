@@ -5,7 +5,17 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { appendFile, chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+	appendFile,
+	chmod,
+	mkdir,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -481,7 +491,6 @@ describe("counting", () => {
 			expect((await saved()).cost).toBe(210_000);
 		});
 
-		// timing: 30 s for 72 hook processes, 12 at a time; 2 s alone on a busy laptop
 		it("many times over, whichever finishes last, no response is lost", {
 			// timing: 30 s for 72 hook processes, 12 at a time; about 3 s on a busy laptop
 			timeout: 30_000,
@@ -967,6 +976,92 @@ describe("what cannot be read or counted asks nothing and stops nothing", () => 
 		const [file] = await readdir(join(stateDir(), day as string));
 		await writeFile(join(stateDir(), day as string, file as string), '{"v":1,"mess');
 		expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+	});
+
+	describe("another session's file", () => {
+		const TOO_LOW = (why: string) =>
+			`part of today's cost could not be read (${why}), so the total may be too low`;
+		let dir: string;
+		/** s2 has saved $5, s3 $3; returns the path of s2's file. */
+		async function others() {
+			await append(transcript("s2"), response("m2", 5));
+			await fire("Stop", base("s2"));
+			dir = join(stateDir(), dayOf(now).name);
+			const [file] = await readdir(dir);
+			await append(transcript("s3"), response("m3", 3));
+			await fire("Stop", base("s3"));
+			return join(dir, file as string);
+		}
+
+		it.each([
+			["cut short", (file: string) => writeFile(file, '{"v":1,"mess'), "damaged"],
+			[
+				"of another shape",
+				(file: string) => writeFile(file, '{"v":1,"messages":{"m":[null]}}'),
+				"damaged",
+			],
+			["not readable", (file: string) => chmod(file, 0o000), "EACCES"],
+		])("%s: the rest is counted, and it is said once", async (_, spoil, why) => {
+			await spoil(await others());
+			await append(transcript("s1"), response("m1", 1));
+			const first = await fire("PreToolUse", call());
+			expect([first.code, first.answer]).toEqual([
+				0,
+				{ systemMessage: `usertrust: ${TOO_LOW(why)}.` },
+			]);
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+			expect((await fire("Stop", base())).answer?.systemMessage).toBe(
+				"usertrust: this reply $1.00 · today $4.00 of $20.00 · at API prices",
+			);
+		});
+
+		it("the question still comes when what can be read is over the limit, and says it", async () => {
+			await writeFile(await others(), "");
+			await append(transcript("s1"), response("m1", 17.14));
+			const allowed = call();
+			const asked = await fire("PreToolUse", allowed);
+			expect(decision(asked)).toBe("ask");
+			expect(reason(asked)).toBe(
+				`${FIRST_QUESTION} This total may be too low: part of today's cost could not be read (damaged).`,
+			);
+			expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+			await fire("PostToolUse", allowed);
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+		});
+
+		it("without a limit, the reply's line says it, once", async () => {
+			await writeFile(await others(), "");
+			await append(transcript("s1"), response("m1", 1));
+			const line = "usertrust: this reply $1.00 · today $4.00 · at API prices";
+			expect((await fire("Stop", base(), {})).answer?.systemMessage).toBe(
+				`${line} · ${TOO_LOW("damaged")}`,
+			);
+			expect((await fire("Stop", base(), {})).answer?.systemMessage).toBe(line);
+		});
+
+		it("gone between the listing and the read: nothing is said", async () => {
+			const file = await others();
+			// Listed, and then not there: what a link to nothing is to a reader.
+			await rm(file);
+			await symlink(join(home, "nowhere"), file);
+			await append(transcript("s1"), response("m1", 1));
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+			expect(await today()).toBe("$4.00");
+		});
+	});
+
+	it.each([
+		["another shape", '{"v":1,"prompt":0,"messages":{"m":["9"]}}'],
+		["no offsets", '{"v":1,"prompt":0,"messages":{}}'],
+		["a later version", '{"v":2}'],
+	])("this session's own file with %s is made again, and nothing is said", async (_, text) => {
+		await append(transcript("s1"), response("m1", 1));
+		await fire("Stop", base());
+		const dir = join(stateDir(), dayOf(now).name);
+		const [file] = await readdir(dir);
+		await writeFile(join(dir, file as string), text);
+		expect((await fire("PreToolUse", call())).stdout).toBe("");
+		expect((await dayTotal({ messages: new Map() }, dir)).cost).toBe(10_000);
 	});
 
 	it("a state directory others can write to is not used: no question, and SessionStart says so", async () => {

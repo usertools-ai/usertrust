@@ -1,7 +1,8 @@
 // The daily limit: `node daily-limit.mjs <hook>` (daily-limit.json). It shows what each reply cost,
 // and once today's total reaches the user's `daily_limit` it asks before a tool call. It is a
 // reminder, not a security control: it checks between actions, so the total can pass the limit, and
-// anything it cannot read or count asks nothing and stops nothing.
+// when it cannot count at all it asks nothing and stops nothing. When it can count a part, it asks on
+// that part. Either way it says so.
 //
 // It is apart from the server hooks (launch.mjs): it needs no server, no key and no network, and it
 // runs in its own process beside them. When a server's refusal and this question meet on one call,
@@ -42,7 +43,7 @@ async function run() {
 		lib.say(`usertrust: daily limit: ${hook} failed: ${why}`);
 		if (hook === "session-start") return start(lib, input, why);
 		if (hook === "subagent-stop" || hook === "session-end") return;
-		if (dir !== null && (await firstFailure({ lib, usage, dir, input }))) {
+		if (dir !== null && (await firstTime("failed", { lib, usage, dir, input }))) {
 			lib.announce(
 				`usertrust: today's cost could not be counted (${why}), so ${limit > 0 ? "the daily limit is not asking" : "it is not shown"}.`,
 			);
@@ -83,9 +84,9 @@ async function startLine(input, failure) {
 		: null;
 }
 
-/** Whether this is the session's first failure: it is said once, on whichever day it came. */
-async function firstFailure({ lib, usage, dir, input }) {
-	const name = `failed-${usage.hashOf(String(input?.session_id))}`;
+/** Whether the session is told this `kind` of thing for the first time, on whichever day it was. */
+async function firstTime(kind, { lib, usage, dir, input }) {
+	const name = `${kind}-${usage.hashOf(String(input?.session_id))}`;
 	try {
 		const days = await readdir(join(dir, ".."));
 		for (const day of days) {
@@ -96,6 +97,12 @@ async function firstFailure({ lib, usage, dir, input }) {
 	} catch {
 		return false;
 	}
+}
+
+/** What to say, once in the session, when the day's total lacks something. Null when it does not. */
+async function gapNotice({ gap }, context) {
+	if (gap === undefined || !(await firstTime("partial", context))) return null;
+	return `part of today's cost could not be read (${gap})`;
 }
 
 /** Tools that are never asked about: they are questions to the user themselves, or end the session. */
@@ -149,18 +156,24 @@ async function preToolUse({ lib, usage, day, dir, input }) {
 	const state = await usage.countSession(input, day, dir);
 	const total = await usage.dayTotal(state, dir);
 	const allowance = await allowanceToday(lib, dir);
-	if (total.cost < allowance) return;
+	if (total.cost < allowance) {
+		const notice = await gapNotice(total, { lib, usage, dir, input });
+		if (notice !== null) lib.announce(`usertrust: ${notice}, so the total may be too low.`);
+		return;
+	}
 	// The limit once more, or as many times as it takes to be above the total.
 	const next = allowance + (Math.floor((total.cost - allowance) / limit) + 1) * limit;
 	const question = JSON.stringify({ extra: next - limit });
 	await lib.writeFileAtomic(join(dir, questionName(usage, input)), question);
+	const notice = await gapNotice(total, { lib, usage, dir, input });
+	const tooLow = notice === null ? "" : ` This total may be too low: ${notice}.`;
 	const current =
 		allowance === limit
 			? `Your daily limit is ${money({ cost: limit })}.`
 			: `Today's limit is ${money({ cost: allowance })}.`;
 	ask(
 		lib.sanitizeReason(
-			`usertrust: Claude Code has used ${money(total)} today at API prices. ${current} Yes allows this action and raises today's limit to ${money({ cost: next })}. No stops this action.`,
+			`usertrust: Claude Code has used ${money(total)} today at API prices. ${current} Yes allows this action and raises today's limit to ${money({ cost: next })}. No stops this action.${tooLow}`,
 		),
 	);
 }
@@ -205,14 +218,18 @@ async function stop({ lib, usage, day, dir, input }) {
 	const { awaitFinalResponse } = await import("./transcript.mjs");
 	await awaitFinalResponse(input.transcript_path, input.last_assistant_message);
 	const state = await usage.countSession(input, day, dir);
-	if (!showCost) return;
 	const total = await usage.dayTotal(state, dir);
-	const reply = await usage.replyCost(input, state, day);
-	if (total.cost === 0 && reply.cost === 0) return;
-	const of = limit > 0 ? ` of ${money({ cost: await allowanceToday(lib, dir) })}` : "";
-	lib.announce(
-		`usertrust: this reply ${money(reply)} · today ${money(total)}${of} · at API prices`,
-	);
+	const parts = [];
+	if (showCost) {
+		const reply = await usage.replyCost(input, state, day);
+		const of = limit > 0 ? ` of ${money({ cost: await allowanceToday(lib, dir) })}` : "";
+		if (total.cost > 0 || reply.cost > 0) {
+			parts.push(`this reply ${money(reply)} · today ${money(total)}${of} · at API prices`);
+		}
+	}
+	const notice = await gapNotice(total, { lib, usage, dir, input });
+	if (notice !== null) parts.push(`${notice}, so the total may be too low`);
+	if (parts.length > 0) lib.announce(`usertrust: ${parts.join(" · ")}`);
 }
 
 /**

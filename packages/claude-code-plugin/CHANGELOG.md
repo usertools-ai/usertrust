@@ -14,7 +14,7 @@ npm, and its version is its own: the `usertrust` packages and their
 - **A daily limit, with no server, account, key or network.** Set "Daily limit in US dollars" when you enable
   the plugin or in `/config`, and Claude Code asks you when today's total, at API prices, reaches it. Yes
   allows the action and raises today's limit; No stops that action. It is a reminder, not a security
-  control: it checks between actions, can run one action behind, and asks nothing when it cannot count.
+  control: it checks between actions, can run one action behind, and when it cannot count some or all of the cost it says so.
   It counts the tokens in Claude Code's transcripts and the fee for each web search, for the sessions that
   run while a limit is set or the cost line is on.
 - **The cost of each reply.** One line after a reply: `usertrust: this reply $0.03 · today $4.12 of $20.00 · at

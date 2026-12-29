@@ -246,16 +246,39 @@ function takeSearch(state, day, at, { message, toolUseResult: result }) {
 	takeCost(state, at, `web-search:${id}`, { cost });
 }
 
-/** A session's state file, or null when there is none that can be used: it is then made again. */
-async function readState(path) {
-	try {
-		const value = JSON.parse(await readRegular(path, READ_BOUND.record));
-		if (value?.v !== 1) return null;
-		return { earlier: {}, ...value, messages: new Map(Object.entries(value.messages)) };
-	} catch {
-		return null;
-	}
+const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
+
+/** Whether a parsed state file is one this version wrote. */
+function isState(value) {
+	return (
+		isObject(value) &&
+		value.v === 1 &&
+		isCount(value.prompt) &&
+		isObject(value.earlier) &&
+		isObject(value.offsets) &&
+		Object.values(value.offsets).every(isCount) &&
+		isObject(value.messages) &&
+		Object.values(value.messages).every((m) => Array.isArray(m) && isCount(m[0]) && isCount(m[1]))
+	);
 }
+
+/** A session's state file. Throws with ENOENT when there is none, and otherwise when it is unusable. */
+async function readState(path) {
+	let value;
+	try {
+		value = JSON.parse(await readRegular(path, READ_BOUND.record));
+	} catch (err) {
+		throw err?.code === undefined ? new Error("damaged") : err;
+	}
+	if (!isState(value)) throw new Error("damaged");
+	return { ...value, messages: new Map(Object.entries(value.messages)) };
+}
+
+/** This session's own file, or null when there is none to use: its transcripts are then read again. */
+const ownState = (path) => readState(path).catch(() => null);
+
+/** Why something could not be read, in a word or two: an error's code, or its fixed text. */
+const whyOf = (err) => String(err?.code ?? err?.message ?? "error");
 
 /**
  * Read what the session's transcripts, its own and its subagents', gained since the last hook, and
@@ -264,7 +287,7 @@ async function readState(path) {
  */
 export async function countSession(input, day, dir, deadline = Date.now() + READ_MS) {
 	const path = join(dir, `session-${hashOf(input.session_id)}.json`);
-	const state = (await readState(path)) ?? {
+	const state = (await ownState(path)) ?? {
 		v: 1,
 		offsets: {},
 		earlier: {},
@@ -295,7 +318,7 @@ async function save(path, state, deadline) {
 	const waitMs = Math.max(0, Math.min(LOCK_WAIT_MS, deadline - Date.now()));
 	const release = await acquireLock(path, { waitMs });
 	try {
-		const saved = await readState(path);
+		const saved = await ownState(path);
 		if (saved !== null) {
 			state.prompt = Math.max(state.prompt, saved.prompt);
 			for (const [id, [cost, at, estimated]] of saved.messages) {
@@ -328,14 +351,25 @@ function merge(all, more) {
 	}
 }
 
-/** The day's total: `state` (this session's, as just counted) and every other session's file. */
+/**
+ * The day's total: `state` (this session's, as just counted) and every other session's file. With
+ * `gap`, it lacks what a file held that could not be read, and says why. A file that is gone by the
+ * time it is read is no gap.
+ */
 export async function dayTotal(state, dir) {
 	const all = new Map(state.messages);
+	let gap;
 	const names = (await readdir(dir)).filter((name) => STATE_FILE.test(name));
-	for (const other of await Promise.all(names.map((name) => readState(join(dir, name))))) {
-		if (other !== null) merge(all, other.messages);
-	}
-	return sumOf(all);
+	const read = names.map(async (name) => {
+		try {
+			return (await readState(join(dir, name))).messages;
+		} catch (err) {
+			if (err?.code !== "ENOENT") gap ??= whyOf(err);
+			return [];
+		}
+	});
+	for (const messages of await Promise.all(read)) merge(all, messages);
+	return { ...sumOf(all), gap };
 }
 
 /**
