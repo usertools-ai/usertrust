@@ -298,6 +298,74 @@ describe("counting", () => {
 		expect(await today()).toBe("$1.00");
 	});
 
+	describe("a response written on both sides of midnight", () => {
+		let midnight: number;
+		/** $1 stated before midnight and $2 after, with another call's result written between them. */
+		let lines: string[];
+		beforeEach(() => {
+			midnight = new Date(now).setHours(24, 0, 0, 0);
+			lines = [
+				prompt(midnight - 9_000),
+				response("m1", 1, { at: midnight - 1_000 }),
+				search("toolu_a", 1, midnight - 500),
+				response("m1", 2, { at: midnight + 1_000 }),
+			];
+		});
+
+		it("belongs whole to the day it began, and adds nothing to the next", async () => {
+			await append(transcript("s1"), ...lines.slice(0, 3));
+			now = midnight - 100;
+			expect(await today()).toBe("$1.01");
+			await append(
+				transcript("s1"),
+				...lines.slice(3),
+				response("m2", 4, { at: midnight + 2_000 }),
+			);
+			now = midnight + 3_000;
+			// The reply is all of it: the $2 once, the search, and the next response.
+			expect((await fire("Stop", base())).answer?.systemMessage).toContain(
+				"this reply $6.01 · today $4.00 of",
+			);
+			now = midnight - 100;
+			expect(await today()).toBe("$2.01");
+		});
+
+		it("adds nothing to the next day when a hook read its first line and a later one the rest", async () => {
+			now = midnight + 500;
+			await append(transcript("s1"), ...lines.slice(0, 3));
+			await fire("PreToolUse", call());
+			await append(transcript("s1"), ...lines.slice(3));
+			now = midnight + 3_000;
+			expect((await fire("Stop", base())).answer?.systemMessage).toContain(
+				"this reply $2.01 · today $0.00 of",
+			);
+		});
+
+		it("follows the same rule where its lines were copied: a resumed session, and a subagent", async () => {
+			now = midnight + 3_000;
+			await append(transcript("s1"), ...lines);
+			await append(transcript("s2"), ...lines, response("m2", 4, { at: midnight + 2_000 }));
+			await append(subagentTranscript("s2", "a1"), ...lines);
+			await fire("Stop", base("s1"));
+			expect(await today("s2")).toBe("$4.00");
+			expect(await today("s1")).toBe("$4.00");
+		});
+
+		it("no other old response is remembered", async () => {
+			now = midnight + 3_000;
+			const old = Array.from({ length: 20 }, (_, i) =>
+				response(`old_${i}`, 1, { at: midnight - 60_000 + i }),
+			);
+			await append(transcript("s1"), ...old, ...lines);
+			await today();
+			const [day] = (await readdir(stateDir())).sort().reverse();
+			const [file] = await readdir(join(stateDir(), day as string));
+			const saved = await readFile(join(stateDir(), day as string, file as string), "utf-8");
+			expect(saved).toContain('"m1"');
+			expect(saved).not.toContain("old_");
+		});
+	});
+
 	it("the local day follows the time zone, not UTC", async () => {
 		const at = Date.parse("2026-03-10T03:00:00Z");
 		await append(transcript("s1"), response("m1", 2, { at }));

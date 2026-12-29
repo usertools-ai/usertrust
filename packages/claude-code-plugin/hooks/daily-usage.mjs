@@ -4,11 +4,16 @@
 // ONE RESPONSE IS ONE COST. Claude Code writes a response as several lines that share `message.id`,
 // and a resumed or forked session copies old lines into a new file. So a session's state maps each
 // id to its LARGEST cost, and the day's total is the union of every session's ids: an id in two
-// sessions counts once. A web search's fee is kept the same way, under its tool call's id. A line
-// belongs to the local calendar day of its own `timestamp`.
+// sessions counts once. A web search's fee is kept the same way, under its tool call's id.
+//
+// THE DAY of a response is the local calendar day of its FIRST line's `timestamp`, all of its cost
+// with it: one written on both sides of midnight adds nothing to the second day. Every day's state
+// reads a transcript from its start, so it sees that first line, and remembers one id per transcript
+// for it (`earlier`): the last response from before the day, the only one that can still have lines.
 //
 // STATE: <passwd home>/.local/state/usertrust/daily-limit/<YYYY-MM-DD>/session-<hash>.json, 0600:
-//   { v: 1, offsets: { <transcript path>: <bytes read> }, prompt: <ms>, messages: { <id>: [cost, ms, estimated] } }
+//   { v: 1, offsets: { <transcript path>: <bytes read> }, earlier: { <transcript path>: <id> },
+//     prompt: <ms>, messages: { <id>: [cost, ms, estimated] } }
 // Costs are in usertokens ($0.0001). The offsets and the costs they produced are ONE file, replaced
 // by a rename, and a file only ever says what reading its transcripts up to its offsets gives. So
 // hooks of one session need no lock: when two race, the loser's bytes are read again by the next
@@ -162,15 +167,24 @@ export async function readLines(path, from, deadline, onLine) {
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** Keep one cost under its id, at the largest it was stated, on the day it belongs to. */
-function takeCost(state, day, at, id, { cost, estimated = false }) {
-	if (cost === 0 || at < day.start || at >= day.end) return;
+/** Keep one cost under its id: the largest it was stated, at the earliest time. */
+function takeCost(state, at, id, { cost, estimated = false }) {
 	const before = state.messages.get(id);
 	state.messages.set(id, [
 		Math.max(cost, before?.[0] ?? 0),
 		Math.min(at, before?.[1] ?? at),
 		estimated ? 1 : 0,
 	]);
+}
+
+/** Whether a response's line at `at` is one of this day's: its first line was, wherever this one is. */
+function isOfDay(state, day, at, id, transcript) {
+	if (at < day.start) {
+		state.earlier[transcript] = id;
+		return false;
+	}
+	if (Object.values(state.earlier).includes(id)) return false;
+	return at < day.end || state.messages.has(id);
 }
 
 /**
@@ -183,7 +197,7 @@ function takeCost(state, day, at, id, { cost, estimated = false }) {
  * written to the transcript: only the tool's result is, with `searchCount`. If a later Claude Code
  * wrote that response too, its searches would be here twice.
  */
-function takeLine(state, line, day, isMain) {
+function takeLine(state, line, day, transcript, isMain) {
 	const isResult = line.includes('"tool_result"');
 	const prompt = isMain && !isResult && line.includes('"user"');
 	const search = isResult && line.includes('"searchCount"');
@@ -205,10 +219,10 @@ function takeLine(state, line, day, isMain) {
 	}
 	const message = entry.message;
 	if (!isObject(message?.usage) || typeof message.id !== "string" || message.id === "") return;
-	if (message.model === "<synthetic>") return;
+	if (message.model === "<synthetic>" || !isOfDay(state, day, at, message.id, transcript)) return;
 	const { cost, estimated } = costOf(message.model, message.usage);
 	const fee = searchFee(message.usage.server_tool_use?.web_search_requests);
-	takeCost(state, day, at, message.id, { cost: cost + fee, estimated });
+	takeCost(state, at, message.id, { cost: cost + fee, estimated });
 }
 
 /** A finished WebSearch call: `query` tells its result from another tool's that counts searches. */
@@ -216,8 +230,10 @@ function takeSearch(state, day, at, { message, toolUseResult: result }) {
 	if (typeof result?.query !== "string" || !Array.isArray(message?.content)) return;
 	const id = message.content.find((block) => block?.type === "tool_result")?.tool_use_id;
 	if (typeof id !== "string" || id === "") return;
+	const cost = searchFee(result.searchCount);
+	if (cost === 0 || at < day.start || at >= day.end) return;
 	// Prefixed, so that no response's id is ever a search's.
-	takeCost(state, day, at, `web-search:${id}`, { cost: searchFee(result.searchCount) });
+	takeCost(state, at, `web-search:${id}`, { cost });
 }
 
 /** A session's state file, or null when there is none that can be used: it is then made again. */
@@ -225,7 +241,7 @@ async function readState(path) {
 	try {
 		const value = JSON.parse(await readRegular(path, READ_BOUND.record));
 		if (value?.v !== 1) return null;
-		return { ...value, messages: new Map(Object.entries(value.messages)) };
+		return { earlier: {}, ...value, messages: new Map(Object.entries(value.messages)) };
 	} catch {
 		return null;
 	}
@@ -238,14 +254,20 @@ async function readState(path) {
  */
 export async function countSession(input, day, dir, deadline = Date.now() + READ_MS) {
 	const path = join(dir, `session-${hashOf(input.session_id)}.json`);
-	const state = (await readState(path)) ?? { v: 1, offsets: {}, prompt: 0, messages: new Map() };
+	const state = (await readState(path)) ?? {
+		v: 1,
+		offsets: {},
+		earlier: {},
+		prompt: 0,
+		messages: new Map(),
+	};
 	let changed = false;
 	for (const agent of ["main", ...(await subagentIds(input))]) {
 		const transcript = transcriptPathFor(input, agent);
 		if (transcript === undefined) throw new Error("no transcript");
 		const from = state.offsets[transcript] ?? 0;
 		const to = await readLines(transcript, from, deadline, (line) =>
-			takeLine(state, line, day, agent === "main"),
+			takeLine(state, line, day, transcript, agent === "main"),
 		);
 		if (to !== from) changed = true;
 		state.offsets[transcript] = to;
