@@ -263,6 +263,7 @@ export type {
 	SkillManifest,
 	SkillPermission,
 	SkillVerification,
+	ToolFee,
 	TrustConfig,
 	TrustedResponse,
 	TrustReceipt,

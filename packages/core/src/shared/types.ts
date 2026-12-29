@@ -62,6 +62,20 @@ export interface CacheWrite1h {
 }
 
 /**
+ * One provider tool fee on a receipt: a fee the provider charges per use of a tool it runs, on top of the tokens.
+ * `tool` is the tool (`"web_search"`: one search), `count` the uses charged, `ratePer1k` the usertoken rate per 1,000
+ * uses (100000 is $10 per 1,000), and `source` where the count came from: `"provider"` is the provider's own count,
+ * `"counted"` is a count of the response's own items, made because the provider reported none. Its term of the
+ * charge is `count x ratePer1k / 1000`.
+ */
+export interface ToolFee {
+	tool: "web_search";
+	count: number;
+	ratePer1k: number;
+	source: "provider" | "counted";
+}
+
+/**
  * The four-tier DISJOINT token split a settle was metered from (spec D5).
  *
  * Sanitized by construction — every count is a finite integer >= 0 — because
@@ -153,8 +167,17 @@ export interface TrustReceipt {
 	 * charge one extra usertoken. A ROOT field for the reason `cacheWrite1h` is: the v2 schema closes `usage` and
 	 * `pricing`, so a field added inside either would make every v2 validator reject every receipt. Present on every LLM
 	 * receipt this version mints, including an estimated one (its metered estimate is added up the same way).
+	 * `"exact-ceil-1+tool-fees"` is on a receipt that carries `toolFees`, and only there: the same arithmetic with each
+	 * fee as one more term of the sum, `max(1, ceil(sum(counts x rates / 1000) + sum(count x ratePer1k / 1000)))`, added
+	 * up exactly and rounded once.
 	 */
-	chargeFormula?: "exact-ceil-1";
+	chargeFormula?: "exact-ceil-1" | "exact-ceil-1+tool-fees";
+	/**
+	 * The provider tool fees in `cost`, one entry per tool. PRESENT only when a fee above zero was charged; absent
+	 * otherwise, so every other receipt is byte-identical to what it was. A ROOT field for the reason `cacheWrite1h` is.
+	 * A receipt that carries it names `chargeFormula: "exact-ceil-1+tool-fees"`.
+	 */
+	toolFees?: readonly ToolFee[];
 	/** Number of chunks delivered to the consumer (streaming calls only). */
 	chunksDelivered?: number;
 	/** Action kind for governed non-LLM actions. Absent for LLM calls (backward compat). */

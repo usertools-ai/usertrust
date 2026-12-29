@@ -91,6 +91,59 @@ describe("usertrust health", () => {
 		expect(logOutput.join("\n")).toMatch(/Implausible usage:\s+1 call/);
 	});
 
+	it("a refused web search count is its own line: that call was not charged at the estimate", async () => {
+		const vaultPath = join(tempDir, ".usertrust");
+		mkdirSync(join(vaultPath, "audit"), { recursive: true });
+		writeFileSync(
+			join(vaultPath, "usertrust.config.json"),
+			JSON.stringify({ budget: 50000 }),
+			"utf-8",
+		);
+		const refused = {
+			toolUses: { web_search: 10_001 },
+			ceilingToolUsesPerResponse: 10_000,
+			toolFee: "none",
+		};
+		const writer = createAuditWriter(tempDir);
+		// The search count alone was refused: the tokens were priced from the provider's counts.
+		await writer.appendEvent({
+			kind: "usage_implausible",
+			actor: "local",
+			data: { model: "m", transferId: "t1", ...refused },
+		});
+		await writer.appendEvent({
+			kind: "usage_implausible",
+			actor: "local",
+			data: { model: "m", transferId: "t2", ...refused },
+		});
+		// Both were refused: this call was charged at the estimate too.
+		await writer.appendEvent({
+			kind: "usage_implausible",
+			actor: "local",
+			data: {
+				model: "m",
+				transferId: "t3",
+				tiers: { inputTokens: 1e12 },
+				charged: "estimate",
+				...refused,
+			},
+		});
+		writer.release();
+
+		await run(tempDir);
+		const human = logOutput.join("\n");
+		expect(human).toMatch(/Implausible usage:\s+1 call\(s\) charged at the estimate/);
+		expect(human).toMatch(/Refused tool counts:\s+3 call\(s\) charged no tool fee/);
+
+		logOutput = [];
+		await run(tempDir, { json: true });
+		const parsed = JSON.parse(logOutput.join("")) as {
+			data: { signals: { implausibleUsage?: number; refusedToolCounts?: number } };
+		};
+		expect(parsed.data.signals.implausibleUsage).toBe(1);
+		expect(parsed.data.signals.refusedToolCounts).toBe(3);
+	});
+
 	it("prints missing vault message when no vault exists", async () => {
 		await run(tempDir);
 

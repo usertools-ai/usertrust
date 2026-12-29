@@ -108,7 +108,8 @@ interface TrustReceipt {
   endpoint?: { class: "local" | "cloud"; runtime: LocalRuntime };
   meter?: { costBasis: "usd-proxy" | "nominal"; rateSource: RateSource; computeMs?: number };
   pricing?: { appliedRates: AppliedRates; tableVersion: string }; // Rates the cost was metered with
-  chargeFormula?: "exact-ceil-1"; // How the cost was added up and rounded; absent on receipts from before 6.0.0
+  toolFees?: readonly ToolFee[]; // Provider tool fees in the cost (web search); only when one was charged
+  chargeFormula?: "exact-ceil-1" | "exact-ceil-1+tool-fees"; // How the cost was added up and rounded; absent on receipts from before 6.0.0
   budget?: { costCenter: string; remaining: number; fraction?: number }; // Only inside withCostCenter()
 }
 ```

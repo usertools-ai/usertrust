@@ -17,7 +17,14 @@ import type {
 	RateSource,
 	TrustConfig,
 } from "../shared/types.js";
-import { ceilCharge, type ExactSum, exactSum, exactSumAsNumber, pricedRate } from "./exact.js";
+import {
+	type ChargeTerm,
+	ceilCharge,
+	type ExactSum,
+	exactSum,
+	exactSumAsNumber,
+	pricedRate,
+} from "./exact.js";
 
 export interface ModelRates {
 	inputPer1k: number;
@@ -1298,6 +1305,7 @@ function tieredCostSum(
 	cacheWriteTokens: number,
 	cacheWrite1hTokens: number,
 	promptTokensFloor: number,
+	fees: readonly ChargeTerm[] = [],
 ): ExactSum {
 	const inTok = usableCount(inputTokens);
 	const outTok = usableCount(outputTokens);
@@ -1338,6 +1346,8 @@ function tieredCostSum(
 			ratePer1k: effectiveCacheRate(rates.cacheWritePer1k, rates.inputPer1k),
 		},
 		{ count: write1hTok, ratePer1k: effectiveCacheWrite1hRate(rates) },
+		// A provider tool fee is one more term of the SAME sum, so the charge is still rounded once.
+		...fees.map((fee) => ({ count: fee.count, ratePer1k: fee.ratePer1k })),
 	]);
 }
 
@@ -1363,6 +1373,10 @@ function tieredCostSum(
  * report, whose input may be missing and priced as 0: its partial counts must not land
  * on a cheaper tier than the prompt the request was authorized with. A complete report
  * never passes one, so it keeps its own tier exactly.
+ *
+ * `fees` (default none) are provider tool fees, each `count` uses at `ratePer1k` usertokens per 1,000 uses
+ * (`ledger/tool-fees.ts`). They are terms of the same exact sum as the tokens, so tokens and fees are rounded up
+ * together, once, and the 1-usertoken minimum is applied to the whole. With none, the result is what it always was.
  */
 export function costFromRates(
 	rates: ModelRates,
@@ -1372,6 +1386,7 @@ export function costFromRates(
 	cacheWriteTokens = 0,
 	cacheWrite1hTokens = 0,
 	promptTokensFloor = 0,
+	fees: readonly ChargeTerm[] = [],
 ): number {
 	return ceilCharge(
 		tieredCostSum(
@@ -1382,6 +1397,7 @@ export function costFromRates(
 			cacheWriteTokens,
 			cacheWrite1hTokens,
 			promptTokensFloor,
+			fees,
 		),
 	);
 }

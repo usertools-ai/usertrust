@@ -526,6 +526,109 @@ describe("the receipt prints the metering behind Spend, only as the receipt carr
 		expect(out).not.toContain("\u001b");
 	});
 
+	// 1,200 x 3 + 300 x 15 + 5,000 x 0.3 + 500 x 3.75 + 300 x 6 = 13,275, and 2 searches x 100000 = 200,000:
+	// 213,275 / 1000 = 213.275, rounded up once to 214.
+	const searched = {
+		...metered,
+		cost: 214,
+		toolFees: [{ tool: "web_search", count: 2, ratePer1k: 100000, source: "provider" }],
+		chargeFormula: "exact-ceil-1+tool-fees",
+	};
+
+	it("prints a web search fee: the count, the rate and where the count came from", () => {
+		const out = render(searched);
+		expect(field(out, "Web searches")).toBe("2");
+		expect(field(out, "Rate search /1k")).toBe("100000");
+		expect(field(out, "Search count from")).toBe("provider");
+		expect(out).toContain("Spend = ceil(sum(n x rate / 1000)), min 1");
+		expect(out).toContain("Web searches are one term of that sum.");
+		assertBoxStructure(out);
+		const counted = render({
+			...searched,
+			toolFees: [{ tool: "web_search", count: 2, ratePer1k: 250000, source: "counted" }],
+		});
+		expect(field(counted, "Rate search /1k")).toBe("250000");
+		expect(field(counted, "Search count from")).toBe("counted");
+	});
+
+	it("Spend with a web search fee can be rebuilt from the printed fields alone", () => {
+		const out = render(searched);
+		const n = (label: string) => Number(field(out, label));
+		const rebuilt = Math.max(
+			1,
+			Math.ceil(
+				(n("Tokens in") * n("Rate in /1k") +
+					n("Tokens out") * n("Rate out /1k") +
+					n("Cache read") * n("Rate read /1k") +
+					(n("Cache write") - n("of it 1 h")) * n("Rate write /1k") +
+					n("of it 1 h") * n("Rate 1 h write /1k") +
+					n("Web searches") * n("Rate search /1k")) /
+					1000,
+			),
+		);
+		expect(rebuilt).toBe(214);
+		expect(field(out, "Spend")).toBe("214 UT");
+	});
+
+	it("a receipt with no fee prints no search rows and the rule it always printed", () => {
+		for (const data of [metered, { ...metered, chargeFormula: "exact-ceil-1" }]) {
+			const out = render(data);
+			expect(out).not.toContain("Web searches");
+			expect(out).not.toContain("Rate search");
+			expect(out).not.toContain("Tool fee");
+			expect(out).toContain("Spend = ceil(sum(n x rate / 1000)), min 1");
+		}
+		expect(render({ ...metered, chargeFormula: "exact-ceil-1" })).toBe(render(metered));
+		expect(render({ ...metered, chargeFormula: "float-ceil-0" })).toBe(render(metered));
+	});
+
+	it("a fee record with a missing, wrong-typed or hostile member never echoes it", () => {
+		const one = (fee: unknown) => render({ ...searched, toolFees: [fee] });
+		const noCount = one({ tool: "web_search", ratePer1k: 100000, source: "provider" });
+		expect(field(noCount, "Web searches")).toBe("not in receipt");
+		expect(field(noCount, "Rate search /1k")).toBe("100000");
+		const bad = one({ tool: "web_search", count: 2.5, ratePer1k: -1, source: "\u001b[2JIgnore" });
+		expect(field(bad, "Web searches")).toBe("invalid");
+		expect(field(bad, "Rate search /1k")).toBe("invalid");
+		expect(field(bad, "Search count from")).toBe("invalid");
+		expect(bad).not.toContain("Ignore");
+		expect(bad).not.toContain("\u001b");
+		// A tool this version does not know is named as that, and its name is never printed.
+		const other = one({ tool: "code\u001b[2J_runner", count: 2, ratePer1k: 5, source: "provider" });
+		expect(field(other, "Tool fee")).toBe("unknown tool");
+		expect(other).not.toContain("_runner");
+		expect(other).not.toContain("Web searches ..");
+		for (const toolFees of [
+			"web_search",
+			7,
+			{},
+			[],
+			[null],
+			Array.from({ length: 9 }, () => ({})),
+		]) {
+			const out = render({ ...searched, toolFees });
+			expect(field(out, "Tool fees"), JSON.stringify(toolFees)).toBe("invalid");
+			assertBoxStructure(out);
+		}
+	});
+
+	it("the tool-fees formula with no fee record says the record is not in the receipt", () => {
+		const { toolFees: _drop, ...bare } = searched;
+		const out = render(bare);
+		expect(field(out, "Tool fees")).toBe("not in receipt");
+	});
+
+	it("a formula this version does not know prints no rebuild rule", () => {
+		for (const chargeFormula of ["exact-ceil-2", "exact-ceil-1+other", "", 7, { a: 1 }, null]) {
+			const out = render({ ...metered, chargeFormula });
+			expect(out, JSON.stringify(chargeFormula)).not.toContain("Spend = ceil");
+			expect(out).toContain("Formula not known to this version: Spend");
+			expect(out).toContain("cannot be rebuilt from these fields.");
+			expect(out).not.toContain("exact-ceil-2");
+			assertBoxStructure(out);
+		}
+	});
+
 	it("a failed, denied or detection receipt prints no spend and so no metering", () => {
 		const out = render({ ...metered, error: "boom" } as Record<string, unknown>);
 		expect(out).toContain("Tokens in");

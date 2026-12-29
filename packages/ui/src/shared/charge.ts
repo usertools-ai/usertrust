@@ -13,13 +13,25 @@
  *     minimum of 1. That fold could land a hair above a whole number and charge one usertoken more than the terms come
  *     to (three terms whose decimals sum to exactly 3 charged as 4), so the whole figure agrees with THAT charge and the
  *     text of the sum says what the terms come to.
- *   - any other name: `computedUt` is `null`. A formula this page does not know is not read as either of the two.
+ *   - `exact-ceil-1+tool-fees`: the same true ceiling, over the token terms and one more term for each provider tool
+ *     fee the record carries (`fees`): its count at its rate per 1,000 uses. One sum, rounded once.
+ *   - any other name: `computedUt` is `null`. A formula this page does not know is not read as any of these. So is
+ *     a record that carries a fee under a name that has none in it: how that cost was added up is not known.
  * The TEXT of each product and of the sum is exact decimal arithmetic in every case.
  *
- * A count or rate the record does not carry is never read as 0: its tier has no product and the charge no sum.
+ * A count or rate the record does not carry is never read as 0: its tier or fee has no product and the charge no sum.
  */
 
-import { amountOf, type LedgerRow, type TierCounts, type TierRates } from "./rows.js";
+import {
+	amountOf,
+	type LedgerRow,
+	type TierCounts,
+	type TierRates,
+	type ToolFeeRow,
+} from "./rows.js";
+
+/** The formula name of a cost that holds provider tool fees. */
+const TOOL_FEES_FORMULA = "exact-ceil-1+tool-fees";
 
 /** The pricing tiers, in the order a charge sums them. Every list of tiers is in this order. */
 export const TIERS = ["input", "output", "cacheRead", "cacheWrite"] as const;
@@ -59,12 +71,27 @@ export interface ChargeLine {
 	usdText: string | null;
 }
 
+/** One provider tool fee: a count of uses at one rate. `utText` and `usdText` are its exact product. */
+export interface ChargeFee {
+	/** The tool, when it is one this page knows; `null` otherwise. Its name is never taken from the record as text. */
+	tool: "web_search" | null;
+	label: string;
+	/** The recorded count and rate per 1,000 uses; `null` when the record carries none. Never 0 for an absent one. */
+	count: number | null;
+	ratePer1k: number | null;
+	/** Where the count came from: the provider's own figure, or counted from the response. */
+	source: "provider" | "counted" | null;
+	/** The exact product; `null` when the fee cannot be priced. */
+	utText: string | null;
+	usdText: string | null;
+}
+
 /**
  * - `none`: the record carries no cost.
  * - `no-counts`: a cost, and none of the four token counts.
  * - `partial`: at least one count, but a tier cannot be priced: its count or its rate is missing, or the record
- *   carries a 1-hour cache write without a usable count and rate for it.
- * - `priced`: every tier has its count and rate.
+ *   carries a 1-hour cache write without a usable count and rate for it. Or a tool fee it carries cannot be priced.
+ * - `priced`: every tier has its count and rate, and so has every tool fee.
  */
 export type ChargeState = "none" | "no-counts" | "partial" | "priced";
 
@@ -72,6 +99,11 @@ export interface Charge {
 	state: ChargeState;
 	/** Always four, in `TIERS` order. */
 	lines: ChargeLine[];
+	/**
+	 * The record's provider tool fees, in its order. Absent when the record carries none and its formula names none. A
+	 * formula that names fees on a record with none is one fee with no count and no rate.
+	 */
+	fees?: ChargeFee[];
 	/** The exact, unrounded sum of every term, in usertokens. `null` unless `priced`. */
 	sumText: string | null;
 	/**
@@ -178,14 +210,43 @@ function wholeUsertokens(
 	exact: Decimal,
 ): number | null {
 	if (formula === undefined || formula === "float-ceil-0") return Math.max(1, Math.ceil(floatSum));
-	if (formula === "exact-ceil-1") return exactCeiling(exact);
+	if (formula === "exact-ceil-1" || formula === TOOL_FEES_FORMULA) return exactCeiling(exact);
 	return null;
+}
+
+/** One recorded fee as a term: priced only when the record holds both a usable count and a usable rate. */
+function feeOf(fee: ToolFeeRow): { fee: ChargeFee; product: Decimal | null } {
+	const count = amountOf(fee.count, true) ?? null;
+	const ratePer1k = amountOf(fee.ratePer1k, false) ?? null;
+	const rate = ratePer1k === null ? null : decimalOf(ratePer1k);
+	const product =
+		count === null || rate === null
+			? null
+			: { digits: BigInt(count) * rate.digits, places: rate.places };
+	return {
+		fee: {
+			tool: fee.tool ?? null,
+			label: fee.tool === "web_search" ? "Web searches" : "Tool fee",
+			count,
+			ratePer1k,
+			source: fee.source ?? null,
+			utText: product === null ? null : utText(product),
+			usdText: product === null ? null : usdText(product),
+		},
+		product,
+	};
 }
 
 export function chargeOf(
 	row: Pick<
 		LedgerRow,
-		"costUt" | "usage" | "appliedRates" | "cacheWrite1h" | "pricingTableVersion" | "chargeFormula"
+		| "costUt"
+		| "usage"
+		| "appliedRates"
+		| "cacheWrite1h"
+		| "toolFees"
+		| "pricingTableVersion"
+		| "chargeFormula"
 	>,
 ): Charge {
 	// The float fold, in its own order, for a record written by it. Do not reorder or regroup: see the note above.
@@ -219,6 +280,19 @@ export function chargeOf(
 			usdText: priced ? usdText(tierExact) : null,
 		});
 	}
+	// The fees are terms of the exact sum only: no float fold ever held one.
+	// A record that names the formula with fees and carries none has a fee that was not recorded: its tokens alone are
+	// not its charge.
+	const recordedFees =
+		row.chargeFormula === TOOL_FEES_FORMULA && !row.toolFees?.length ? [{}] : row.toolFees;
+	const fees = recordedFees?.map((recorded) => {
+		const { fee, product } = feeOf(recorded);
+		if (product !== null) exact = plus(exact, product);
+		return fee;
+	});
+	const feesPriced = fees === undefined || fees.every((fee) => fee.utText !== null);
+	// A fee is added up only under the formula that names fees: under another name it is not known to be in the cost.
+	const formulaFits = fees === undefined || row.chargeFormula === TOOL_FEES_FORMULA;
 	// A cost that is not a finite number >= 0 is not a cost. It need not be whole: a recorded fraction is shown.
 	const costUt = amountOf(row.costUt, false) ?? null;
 	const state: ChargeState =
@@ -226,13 +300,15 @@ export function chargeOf(
 			? "none"
 			: lines.every((line) => line.count === null)
 				? "no-counts"
-				: lines.every((line) => line.parts.length > 0)
+				: lines.every((line) => line.parts.length > 0) && feesPriced
 					? "priced"
 					: "partial";
-	const computedUt = state === "priced" ? wholeUsertokens(row.chargeFormula, sum, exact) : null;
+	const computedUt =
+		state === "priced" && formulaFits ? wholeUsertokens(row.chargeFormula, sum, exact) : null;
 	return {
 		state,
 		lines,
+		...(fees === undefined ? {} : { fees }),
 		sumText: state === "priced" ? utText(exact) : null,
 		computedUt,
 		costUt,

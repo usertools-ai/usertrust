@@ -1,0 +1,992 @@
+{
+	"anthropic create": {
+		"held": 11,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 87,
+			"budgetRemaining": 999913,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 11
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 87,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"actual": 87,
+					"posted": 11,
+					"shortfall": 76,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"anthropic create, zero searches reported": {
+		"held": 11,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 87,
+			"budgetRemaining": 999913,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 11
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 87,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"actual": 87,
+					"posted": 11,
+					"shortfall": 76,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"anthropic beta create": {
+		"held": 11,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 87,
+			"budgetRemaining": 999913,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 11
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 87,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"actual": 87,
+					"posted": 11,
+					"shortfall": 76,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"anthropic raw stream": {
+		"held": 11,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 87,
+			"budgetRemaining": 999913,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"chunksDelivered": 3,
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 11
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 87,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"chunksDelivered": 3,
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"actual": 87,
+					"posted": 11,
+					"shortfall": 76,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"anthropic messages.stream": {
+		"held": 11,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 87,
+			"budgetRemaining": 999913,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"chunksDelivered": 3,
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 11
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 87,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"chunksDelivered": 3,
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"actual": 87,
+					"posted": 11,
+					"shortfall": 76,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"anthropic create, searches reported by a local endpoint": {
+		"held": 1,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 1,
+			"budgetRemaining": 999999,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "local",
+				"runtime": "vllm"
+			},
+			"meter": {
+				"costBasis": "nominal",
+				"rateSource": "local-default"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 0,
+					"outputPer1k": 0,
+					"cacheReadPer1k": 0,
+					"cacheWritePer1k": 0
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1"
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 1,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 0,
+						"outputPer1k": 0,
+						"cacheReadPer1k": 0,
+						"cacheWritePer1k": 0
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "local",
+					"costBasis": "nominal",
+					"rateSource": "local-default"
+				}
+			}
+		]
+	},
+	"anthropic create, searches reported with no token usage": {
+		"held": 11,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 11,
+			"budgetRemaining": 999989,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "estimated",
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1"
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 11,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "estimated",
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			}
+		]
+	},
+	"anthropic create, dry run": {
+		"held": null,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 87,
+			"budgetRemaining": 999913,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "anthropic",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1"
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "claude-sonnet-4-6",
+					"cost": 87,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 30,
+						"outputPer1k": 150,
+						"cacheReadPer1k": 3,
+						"cacheWritePer1k": 37.5
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			}
+		]
+	},
+	"openai responses": {
+		"held": 7,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 64,
+			"budgetRemaining": 999936,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "gpt-4o",
+			"provider": "openai",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 25,
+					"outputPer1k": 100,
+					"cacheReadPer1k": 12.5,
+					"cacheWritePer1k": 25
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 7
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "gpt-4o",
+					"cost": 64,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 25,
+						"outputPer1k": 100,
+						"cacheReadPer1k": 12.5,
+						"cacheWritePer1k": 25
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "gpt-4o",
+					"actual": 64,
+					"posted": 7,
+					"shortfall": 57,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"openai responses, zero searches reported": {
+		"held": 7,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 64,
+			"budgetRemaining": 999936,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "gpt-4o",
+			"provider": "openai",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 25,
+					"outputPer1k": 100,
+					"cacheReadPer1k": 12.5,
+					"cacheWritePer1k": 25
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 7
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "gpt-4o",
+					"cost": 64,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 25,
+						"outputPer1k": 100,
+						"cacheReadPer1k": 12.5,
+						"cacheWritePer1k": 25
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "gpt-4o",
+					"actual": 64,
+					"posted": 7,
+					"shortfall": 57,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"openai responses stream": {
+		"held": 7,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 64,
+			"budgetRemaining": 999936,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "gpt-4o",
+			"provider": "openai",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"chunksDelivered": 2,
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 25,
+					"outputPer1k": 100,
+					"cacheReadPer1k": 12.5,
+					"cacheWritePer1k": 25
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 7
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "gpt-4o",
+					"cost": 64,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 25,
+						"outputPer1k": 100,
+						"cacheReadPer1k": 12.5,
+						"cacheWritePer1k": 25
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"chunksDelivered": 2,
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "gpt-4o",
+					"actual": 64,
+					"posted": 7,
+					"shortfall": 57,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	},
+	"openai responses, searches reported by a local endpoint": {
+		"held": 1,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 1,
+			"budgetRemaining": 999999,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "gpt-4o",
+			"provider": "openai",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "local",
+				"runtime": "ollama"
+			},
+			"meter": {
+				"costBasis": "nominal",
+				"rateSource": "local-default"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 0,
+					"outputPer1k": 0,
+					"cacheReadPer1k": 0,
+					"cacheWritePer1k": 0
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1"
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "gpt-4o",
+					"cost": 1,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 1200,
+						"outputTokens": 340,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 0,
+						"outputPer1k": 0,
+						"cacheReadPer1k": 0,
+						"cacheWritePer1k": 0
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "local",
+					"costBasis": "nominal",
+					"rateSource": "local-default"
+				}
+			}
+		]
+	},
+	"openai chat completions": {
+		"held": 7,
+		"receipt": {
+			"transferId": "<transfer>",
+			"cost": 8,
+			"budgetRemaining": 999992,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "gpt-4o",
+			"provider": "openai",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 100,
+				"outputTokens": 50,
+				"cacheReadTokens": 0,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 25,
+					"outputPer1k": 100,
+					"cacheReadPer1k": 12.5,
+					"cacheWritePer1k": 25
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1",
+			"postedCost": 7
+		},
+		"events": [
+			{
+				"kind": "llm_call",
+				"data": {
+					"model": "gpt-4o",
+					"cost": 8,
+					"settled": true,
+					"transferId": "<transfer>",
+					"usageSource": "provider",
+					"usage": {
+						"inputTokens": 100,
+						"outputTokens": 50,
+						"cacheReadTokens": 0,
+						"cacheWriteTokens": 0
+					},
+					"appliedRates": {
+						"inputPer1k": 25,
+						"outputPer1k": 100,
+						"cacheReadPer1k": 12.5,
+						"cacheWritePer1k": 25
+					},
+					"pricingTableVersion": "2026-12-28",
+					"chargeFormula": "exact-ceil-1",
+					"endpointClass": "cloud",
+					"costBasis": "usd-proxy",
+					"rateSource": "table"
+				}
+			},
+			{
+				"kind": "settlement_shortfall",
+				"data": {
+					"model": "gpt-4o",
+					"actual": 8,
+					"posted": 7,
+					"shortfall": 1,
+					"transferId": "<transfer>"
+				}
+			}
+		]
+	}
+}

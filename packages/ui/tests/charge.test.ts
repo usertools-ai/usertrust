@@ -432,6 +432,183 @@ describe("chargeOf", () => {
 		});
 	});
 
+	describe("a provider tool fee", () => {
+		const FORMULA = "exact-ceil-1+tool-fees";
+		const SEARCH = { tool: "web_search", count: 2, ratePer1k: 100000, source: "provider" } as const;
+		/** The first fixture's 114.75 usertokens and two searches at 100 each: 314.75, charged as 315. */
+		const searched = (overrides: Partial<Inputs> = {}): Inputs =>
+			fixture({ costUt: 315, toolFees: [SEARCH], chargeFormula: FORMULA, ...overrides });
+
+		it("is one more term of the same sum, rounded once", () => {
+			const c = chargeOf(searched());
+			expect(c.state).toBe("priced");
+			expect(c.fees).toEqual([
+				{
+					tool: "web_search",
+					label: "Web searches",
+					count: 2,
+					ratePer1k: 100000,
+					source: "provider",
+					utText: "200",
+					usdText: "$0.0200",
+				},
+			]);
+			// The four tiers are what they were.
+			expect(c.lines).toEqual(chargeOf(fixture()).lines);
+			expect(c.sumText).toBe("314.75");
+			expect(c.computedUt).toBe(315);
+			expect(c.differenceUt).toBe(0);
+		});
+
+		it("one rounding: half a usertoken of tokens and half of a fee are exactly 1, not 2", () => {
+			const c = chargeOf({
+				costUt: 1,
+				usage: { ...NO_TOKENS, inputTokens: 5 },
+				appliedRates: { ...RATES, inputPer1k: 100 },
+				toolFees: [{ ...SEARCH, count: 1, ratePer1k: 500 }],
+				chargeFormula: FORMULA,
+			});
+			expect(c.sumText).toBe("1");
+			expect(c.computedUt).toBe(1);
+		});
+
+		it("the minimum of 1 is for the whole charge: no tokens and one search is 100", () => {
+			const c = chargeOf({
+				costUt: 100,
+				usage: NO_TOKENS,
+				appliedRates: RATES,
+				toolFees: [{ ...SEARCH, count: 1 }],
+				chargeFormula: FORMULA,
+			});
+			expect(c.sumText).toBe("100");
+			expect(c.computedUt).toBe(100);
+			expect(c.differenceUt).toBe(0);
+		});
+
+		it("a charge with no fee has no fees at all", () => {
+			expect("fees" in chargeOf(fixture())).toBe(false);
+			expect("fees" in chargeOf(fixture({ chargeFormula: "exact-ceil-1" }))).toBe(false);
+		});
+
+		it("a formula that names fees on a record with none is a fee not recorded, never a sum of tokens alone", () => {
+			const { toolFees: _drop, ...lacking } = searched();
+			for (const inputs of [lacking, { ...lacking, toolFees: [] }] as Inputs[]) {
+				const c = chargeOf(inputs);
+				expect(c.state).toBe("partial");
+				expect(c.fees).toHaveLength(1);
+				expect(c.fees?.[0]).toMatchObject({ label: "Tool fee", count: null, ratePer1k: null });
+				expect(c.sumText).toBeNull();
+				expect(c.computedUt).toBeNull();
+				expect(c.differenceUt).toBeNull();
+			}
+		});
+
+		it("a fee under a formula that names none is not added up: how the cost was made is not known", () => {
+			const { chargeFormula: _drop, ...unnamed } = searched();
+			const named = ["float-ceil-0", "exact-ceil-1", "exact-ceil-2"].map((chargeFormula) =>
+				searched({ chargeFormula }),
+			);
+			for (const inputs of [unnamed, ...named] as Inputs[]) {
+				const c = chargeOf(inputs);
+				expect(c.computedUt, String(inputs.chargeFormula)).toBeNull();
+				expect(c.differenceUt, String(inputs.chargeFormula)).toBeNull();
+				// The fee is still shown as recorded.
+				expect(c.fees?.[0]?.utText).toBe("200");
+			}
+		});
+
+		it("a fee with no usable count or rate leaves the charge partial, and is never read as 0", () => {
+			for (const fee of [
+				{ tool: "web_search" as const, ratePer1k: 100000 },
+				{ tool: "web_search" as const, count: 2 },
+				{},
+			]) {
+				const c = chargeOf(searched({ toolFees: [fee] }));
+				expect(c.state).toBe("partial");
+				expect(c.fees?.[0]?.utText).toBeNull();
+				expect(c.sumText).toBeNull();
+				expect(c.computedUt).toBeNull();
+			}
+		});
+
+		it("a fee for a tool this page does not know is still a count at a rate", () => {
+			const c = chargeOf(searched({ toolFees: [{ count: 2, ratePer1k: 100000 }] }));
+			expect(c.fees?.[0]).toMatchObject({ tool: null, label: "Tool fee", utText: "200" });
+			expect(c.computedUt).toBe(315);
+		});
+
+		describe("read from a record, through its row", () => {
+			const charged = (toolFees: unknown, chargeFormula: unknown = FORMULA) => {
+				const event: PersistedAuditEvent = {
+					id: "id-1",
+					timestamp: "2026-07-27T10:00:00.000Z",
+					previousHash: "0".repeat(64),
+					hash: "a".repeat(64),
+					kind: "llm_call",
+					actor: "local",
+					sequence: 1,
+					data: { cost: 315, usage: USAGE, appliedRates: RATES, toolFees, chargeFormula },
+				};
+				const rows = toLedgerRows([event], { valid: true, breakIndex: null }, undefined, 0);
+				return { row: rows[0] as LedgerRow, charge: chargeOf(rows[0] as LedgerRow) };
+			};
+
+			it("a usable fee is carried and priced", () => {
+				const { row, charge } = charged([SEARCH]);
+				expect(row.toolFees).toEqual([SEARCH]);
+				expect(row.chargeFormula).toBe(FORMULA);
+				expect(charge.state).toBe("priced");
+				expect(charge.computedUt).toBe(315);
+				expect(charge.differenceUt).toBe(0);
+				const counted = charged([{ ...SEARCH, source: "counted" }]);
+				expect(counted.row.toolFees?.[0]?.source).toBe("counted");
+			});
+
+			it.each([
+				["a count that is not whole", [{ ...SEARCH, count: 2.5 }]],
+				["a negative rate", [{ ...SEARCH, ratePer1k: -1 }]],
+				["a count that is not a number", [{ ...SEARCH, count: "2" }]],
+				["an entry that is not an object", ["web_search"]],
+				["a null entry", [null]],
+				["a value that is not a list", { tool: "web_search", count: 2, ratePer1k: 100000 }],
+				["a null", null],
+				["a string", "web_search"],
+			])("a fee recorded with %s leaves the charge partial", (_name, toolFees) => {
+				const { row, charge } = charged(toolFees);
+				// Kept on the row, usable or not: dropped, the charge would look complete without it.
+				expect(row.toolFees).toHaveLength(1);
+				expect(charge.state).toBe("partial");
+				expect(charge.computedUt).toBeNull();
+			});
+
+			it("an unknown tool name or count source is never carried as text", () => {
+				const { row } = charged([{ tool: "=cmd()", count: 2, ratePer1k: 100000, source: "<b>" }]);
+				expect(row.toolFees).toEqual([{ count: 2, ratePer1k: 100000 }]);
+			});
+
+			it("more entries than a record carries are not priced row by row", () => {
+				const { row, charge } = charged(Array.from({ length: 40 }, () => SEARCH));
+				expect(row.toolFees?.length).toBeLessThanOrEqual(9);
+				expect(charge.state).toBe("partial");
+			});
+
+			it("a record with no fee has none on its row", () => {
+				const event: PersistedAuditEvent = {
+					id: "id-1",
+					timestamp: "2026-07-27T10:00:00.000Z",
+					previousHash: "0".repeat(64),
+					hash: "a".repeat(64),
+					kind: "llm_call",
+					actor: "local",
+					sequence: 1,
+					data: { cost: 115, usage: USAGE, appliedRates: RATES, chargeFormula: "exact-ceil-1" },
+				};
+				const [row] = toLedgerRows([event], { valid: true, breakIndex: null }, undefined, 0);
+				expect(row !== undefined && "toolFees" in row).toBe(false);
+			});
+		});
+	});
+
 	it("a difference is shown, with its sign, and the charge is still priced", () => {
 		const higher = chargeOf(fixture({ costUt: 120 }));
 		expect(higher.differenceUt).toBe(5);

@@ -112,6 +112,19 @@ import {
 	warnUnknownModel,
 } from "./ledger/pricing.js";
 import {
+	largerWebSearchReading,
+	planWebSearch,
+	providerOwnsModel,
+	readStreamWebSearches,
+	readWebSearches,
+	TOOL_FEES_CHARGE_FORMULA,
+	type ToolFeeProvider,
+	type WebSearchReading,
+	webSearchFees,
+	webSearchSettleRate,
+	withRefusedToolUse,
+} from "./ledger/tool-fees.js";
+import {
 	fromAnthropicUsage,
 	fromProviderResponse,
 	type ImplausibleChecks,
@@ -2152,10 +2165,40 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 			// `holdTierRates` drops the tier, so the spread below cannot re-select it.
 			const holdRates = holdTierRates(rateResolution.rates);
 			const holdRate = holdInputRate(holdRates, declares1h, rateResolution.rateSource !== "table");
+			// A provider's web search fee (`ledger/tool-fees.ts`) applies only to a CLOUD call through an Anthropic
+			// client or an OpenAI client's Responses API, for a model that is that provider's OWN: the fee is the
+			// model's maker's price, as the token rates are. `searchPlan` is undefined for every other call, which is
+			// then neither held nor charged for searches. For a call it applies to, the plan is read from the same
+			// snapshot that is sent: what the hold reserves for searches (only when the request declares a web search
+			// tool) and the rate a reported search settles at, both fixed here, at authorize, like the token rates (A3).
+			const clientProvider: ToolFeeProvider | undefined =
+				endpoint.class !== "cloud"
+					? undefined
+					: kind === "anthropic"
+						? "anthropic"
+						: kind === "openai" && surfaceKind === "openai-responses"
+							? "openai"
+							: undefined;
+			const searchProvider =
+				clientProvider !== undefined && providerOwnsModel(clientProvider, model)
+					? clientProvider
+					: undefined;
+			const searchPlan =
+				searchProvider === undefined ? undefined : planWebSearch(searchProvider, model, snapshot);
+			// The search reservation is a term of the hold's own sum, so the hold is still rounded once. It is in the
+			// HOLD only: the policy gate, the budget and the ledger see it (they all read `estimatedCost`), and
+			// `meteredEstimateCost` below, which prices a call that reports no usage, does not.
 			const estimatedCost = costFromRates(
 				{ ...holdRates, inputPer1k: holdRate },
 				estimatedInputTokens,
 				maxOutputTokens,
+				0,
+				0,
+				0,
+				0,
+				searchPlan !== undefined && searchPlan.hold > 0
+					? [{ count: searchPlan.hold, ratePer1k: 1000 }]
+					: [],
 			);
 			// FIX (review finding, D3 scope): `estimatedCost` above is the
 			// write-premium-INFLATED HOLD — correct for sizing the PENDING
@@ -2709,6 +2752,24 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageSnapshot.source === "provider"
 						? countsPrompt
 						: Math.max(countsPrompt, estimatedInputTokens);
+				// The web search fee: charged only when a complete provider report priced the call, so a record that
+				// carries a fee always carries the counts and rates the rest of its cost adds up from. A stream cut short
+				// of that, or one that reports no usage, follows the rules for one and is charged no fee. A count that
+				// cannot be used charges nothing and is recorded after the `llm_call`; the tokens are priced as usual.
+				const searchReading = searchPlan === undefined ? undefined : completion.webSearch;
+				const toolFees =
+					searchPlan !== undefined && usageSnapshot.source === "provider"
+						? webSearchFees(searchReading, webSearchSettleRate(searchPlan, searchReading))
+						: undefined;
+				const implausibleRecord = withRefusedToolUse(implausibleData, searchReading, {
+					model,
+					transferId,
+				});
+				if (searchReading?.refused !== undefined) {
+					process.stderr.write(
+						`[usertrust] web search count refused for ${transferId}: no search fee charged\n`,
+					);
+				}
 				const countsCost = costFromRates(
 					rateResolution.rates,
 					usageSnapshot.inputTokens,
@@ -2717,6 +2778,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageSnapshot.cacheWriteTokens,
 					usageSnapshot.cacheWrite1hTokens ?? 0,
 					countsTierPrompt,
+					toolFees,
 				);
 				const incomplete =
 					usageSnapshot.source === "provider"
@@ -2825,6 +2887,9 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						// that priced them — the receipt is a return value the caller
 						// may drop, the chain event is what an auditor reads.
 						...usageAudit,
+						// Present only when a fee was charged, and then the formula names it: every other record is
+						// the bytes it always was.
+						...(toolFees !== undefined ? { toolFees } : {}),
 						// P1-1: the chain event keeps its FLAT shape (`data` is
 						// documented open in audit-event.v1 and already flattens the
 						// receipt's meter as costBasis/rateSource/endpointClass). The
@@ -2832,7 +2897,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						// has no counterpart here. P1-2: its own frozen copy.
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						pricingTableVersion: PRICING_TABLE_VERSION,
-						chargeFormula: CHARGE_FORMULA,
+						chargeFormula: toolFees !== undefined ? TOOL_FEES_CHARGE_FORMULA : CHARGE_FORMULA,
 						chunksDelivered: completion.chunksDelivered,
 						// M2: metering provenance mirrors the receipt (A3 authorize-time scope).
 						endpointClass: endpoint.class,
@@ -2862,12 +2927,12 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 				// annotates: `verifyTransaction` resolves a transfer by the FIRST event carrying its transferId. Only
 				// after a SUCCESSFUL `llm_call` append: otherwise it would become the transfer's first event, and the
 				// settlement would resolve to an annotation (or, under failClosed, a refused call would leave one).
-				if (implausibleData !== undefined && streamLlmAppended) {
+				if (implausibleRecord !== undefined && streamLlmAppended) {
 					await audit
 						.appendEvent({
 							kind: "usage_implausible",
 							actor: "local",
-							data: { ...implausibleData, ...costCenterAudit },
+							data: { ...implausibleRecord, ...costCenterAudit },
 						})
 						.catch(() => {
 							callAuditDegraded = true;
@@ -2936,6 +3001,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageSource,
 					// D5: present IFF provider-sourced — same snapshot the cost came from.
 					...usageAudit,
+					...(toolFees !== undefined ? { toolFees } : {}),
 					chunksDelivered: completion.chunksDelivered,
 					// M2 provenance (A6: computeMs omitted — no compute-time source here).
 					endpoint: { class: endpoint.class, runtime: endpoint.runtime },
@@ -2949,7 +3015,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
-					chargeFormula: CHARGE_FORMULA,
+					chargeFormula: toolFees !== undefined ? TOOL_FEES_CHARGE_FORMULA : CHARGE_FORMULA,
 					...(postedCost !== undefined ? { postedCost } : {}),
 					...(streamBudget !== undefined ? { budget: streamBudget } : {}),
 					...(callAuditDegraded ? { auditDegraded: true as const } : {}),
@@ -3123,6 +3189,8 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 				// so the 'abort' handler can distinguish a governance cutoff (void + breaker
 				// failure) from a genuine consumer abort (F9 settle-partial).
 				let anomalyAbort = false;
+				// The web searches reported so far: the largest reading, never a sum (`largerWebSearchReading`).
+				let accWebSearch: WebSearchReading | undefined;
 				const partial = (): StreamCompletion => ({
 					usage: {
 						inputTokens: accInput,
@@ -3135,12 +3203,17 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageReported: accUsageReported,
 					implausible: accImplausible,
 					implausibleBy: accImplausibleBy,
+					webSearch: accWebSearch,
 				});
 
 				emitter.on("streamEvent", (event: unknown) => {
 					chunksDelivered++;
 					const tokens = extractAnthropicStreamUsage(event);
 					noteImplausible(tokens);
+					accWebSearch = largerWebSearchReading(
+						accWebSearch,
+						readStreamWebSearches("anthropic", event),
+					);
 					let deltaTokens = 0;
 					if (tokens.inputTokens > accInput) {
 						deltaTokens += tokens.inputTokens - accInput;
@@ -3233,6 +3306,8 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						usageReported: inputSeen && outputSeen,
 						implausible: accImplausible,
 						implausibleBy: accImplausibleBy,
+						// The final message repeats the count the events carried: the larger stands, once.
+						webSearch: largerWebSearchReading(accWebSearch, readWebSearches("anthropic", msg)),
 					};
 					finalizeStreamSettle(completion)
 						.then(receiptResolve, receiptReject)
@@ -3516,6 +3591,23 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageSnapshot.source === "provider"
 						? countsPrompt
 						: Math.max(countsPrompt, estimatedInputTokens);
+				// The web search fee, by the same rule as the stream settle: only a complete provider report is charged
+				// one, and a count that cannot be used charges nothing and is recorded after the `llm_call`.
+				const searchReading =
+					searchProvider === undefined ? undefined : readWebSearches(searchProvider, response);
+				const toolFees =
+					searchPlan !== undefined && usageSnapshot.source === "provider"
+						? webSearchFees(searchReading, webSearchSettleRate(searchPlan, searchReading))
+						: undefined;
+				const implausibleRecord = withRefusedToolUse(implausibleData, searchReading, {
+					model,
+					transferId,
+				});
+				if (searchReading?.refused !== undefined) {
+					process.stderr.write(
+						`[usertrust] web search count refused for ${transferId}: no search fee charged\n`,
+					);
+				}
 				const countsCost = costFromRates(
 					rateResolution.rates,
 					usageSnapshot.inputTokens,
@@ -3524,6 +3616,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageSnapshot.cacheWriteTokens,
 					usageSnapshot.cacheWrite1hTokens ?? 0,
 					countsTierPrompt,
+					toolFees,
 				);
 				const incomplete =
 					usageSnapshot.source === "provider"
@@ -3558,11 +3651,13 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						// the rates that priced them, so the chain event alone is
 						// enough to reprice the call.
 						...usageAudit,
+						// Present only when a fee was charged (see the stream terminal above).
+						...(toolFees !== undefined ? { toolFees } : {}),
 						// P1-1: flat here by design (see the stream terminal above).
 						// P1-2: its own frozen copy.
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						pricingTableVersion: PRICING_TABLE_VERSION,
-						chargeFormula: CHARGE_FORMULA,
+						chargeFormula: toolFees !== undefined ? TOOL_FEES_CHARGE_FORMULA : CHARGE_FORMULA,
 						// M2: metering provenance mirrors the receipt (A3 authorize-time scope).
 						endpointClass: endpoint.class,
 						costBasis: rateResolution.costBasis,
@@ -3595,12 +3690,12 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 				// transferId is how `verifyTransaction` finds the settlement). Advisory: a chain that cannot take it
 				// degrades the receipt and never unwinds the call.
 				// Only after a SUCCESSFUL `llm_call` append, for the reason given at the stream site.
-				if (implausibleData !== undefined && !llmAuditFailed) {
+				if (implausibleRecord !== undefined && !llmAuditFailed) {
 					await audit
 						.appendEvent({
 							kind: "usage_implausible",
 							actor: "local",
-							data: { ...implausibleData, ...costCenterAudit },
+							data: { ...implausibleRecord, ...costCenterAudit },
 						})
 						.catch(() => {
 							callAuditDegraded = true;
@@ -3777,6 +3872,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					usageSource,
 					// D5: present IFF provider-sourced — same snapshot the cost came from.
 					...usageAudit,
+					...(toolFees !== undefined ? { toolFees } : {}),
 					// M2 provenance (A6: computeMs omitted — no compute-time source here).
 					endpoint: { class: endpoint.class, runtime: endpoint.runtime },
 					meter: {
@@ -3789,7 +3885,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						appliedRates: copyAppliedRates(settledAppliedRates),
 						tableVersion: PRICING_TABLE_VERSION,
 					},
-					chargeFormula: CHARGE_FORMULA,
+					chargeFormula: toolFees !== undefined ? TOOL_FEES_CHARGE_FORMULA : CHARGE_FORMULA,
 					...(postedCost !== undefined ? { postedCost } : {}),
 					...(settledBudget !== undefined ? { budget: settledBudget } : {}),
 					...(callAuditDegraded ? { auditDegraded: true as const } : {}),

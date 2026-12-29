@@ -415,7 +415,14 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	// A persisted spend that is not representable, or thousands of times the budget, is a RUNAWAY (one absurd usage
 	// figure used to write one), not an ordinary exhausted budget: say so, and say how to recover.
 	const runawaySpend = spent !== undefined && isRunawaySpend(spent, config.budget);
-	const implausibleUsageCount = events.filter((e) => e.kind === "usage_implausible").length;
+	// A `usage_implausible` record that holds ONLY a refused tool count (`toolFee: "none"`, no `charged`) is a call
+	// whose tokens were priced from the provider's counts: it is not one charged at the estimate, and has a line of
+	// its own.
+	const implausible = events.filter((e) => e.kind === "usage_implausible");
+	const refusedToolCounts = implausible.filter((e) => e.data.toolFee === "none").length;
+	const implausibleUsageCount = implausible.filter(
+		(e) => e.data.toolFee !== "none" || e.data.charged !== undefined,
+	).length;
 	const budgetKnown = config.budget > 0 && spent !== undefined;
 	const budgetPct = budgetKnown ? (((spent as number) / config.budget) * 100).toFixed(1) : null;
 
@@ -505,6 +512,7 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 						// documented in docs/runaway-spend.md. Absent otherwise.
 						...(runawaySpend ? { budgetRunaway: true } : {}),
 						...(implausibleUsageCount > 0 ? { implausibleUsage: implausibleUsageCount } : {}),
+						...(refusedToolCounts > 0 ? { refusedToolCounts } : {}),
 						// THE THIRD SURFACE FOR ONE VERDICT. The headline floors on the
 						// chain signal and the human line reads it; this reported
 						// `verification.valid` alone, so a vault with a valid chain and an
@@ -626,6 +634,11 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	if (implausibleUsageCount > 0) {
 		console.log(
 			`  Implausible usage:       ${implausibleUsageCount} call(s) charged at the estimate ${pc.yellow("[review]")}`,
+		);
+	}
+	if (refusedToolCounts > 0) {
+		console.log(
+			`  Refused tool counts:     ${refusedToolCounts} call(s) charged no tool fee ${pc.yellow("[review]")}`,
 		);
 	}
 

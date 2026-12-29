@@ -39,6 +39,11 @@
  */
 
 import {
+	largerWebSearchReading,
+	readStreamWebSearches,
+	type WebSearchReading,
+} from "./ledger/tool-fees.js";
+import {
 	fromAnthropicUsage,
 	fromGeminiUsage,
 	fromOpenAICompletionsUsage,
@@ -93,6 +98,12 @@ export interface StreamCompletion {
 	implausible?: Partial<Record<UsageTier, number>> | undefined;
 	/** Which check put each tier in `implausible` (the first that fired for it); a tier with no entry was a "sum". */
 	implausibleBy?: ImplausibleChecks | undefined;
+	/**
+	 * The web searches the stream reported, when it reported any (`ledger/tool-fees.ts`): the one reading the call
+	 * settles with. A provider's count in a stream is cumulative, so the largest reading stands and none is added to
+	 * another. The settle decides whether a fee applies; a wrapper only reports what it saw.
+	 */
+	webSearch?: WebSearchReading | undefined;
 }
 
 export interface GovernedStream<T> extends AsyncIterable<T> {
@@ -494,6 +505,7 @@ async function* wrapStreamImpl<T>(
 		// Absent when 0, so a stream with no 1-hour writes snapshots as it always did.
 		...(cacheWrite1hTokens > 0 ? { cacheWrite1hTokens } : {}),
 	});
+	let webSearch: WebSearchReading | undefined;
 
 	// P4-STREAM-LEAK: settlement runs in `finally` so that a consumer who breaks
 	// out of the `for await` early (which drives generator `.return()`) settles the
@@ -502,6 +514,7 @@ async function* wrapStreamImpl<T>(
 	let errored = false;
 	try {
 		for await (const chunk of stream) {
+			webSearch = largerWebSearchReading(webSearch, readStreamWebSearches(kind, chunk));
 			let deltaInput = 0;
 			let deltaOutput = 0;
 			let deltaCacheRead = 0;
@@ -622,6 +635,8 @@ async function* wrapStreamImpl<T>(
 				usageReported,
 				implausible,
 				implausibleBy,
+				// Absent unless the stream said something about searches, so every other completion is what it always was.
+				...(webSearch === undefined ? {} : { webSearch }),
 			});
 			if (settling !== undefined) await settling;
 		}
