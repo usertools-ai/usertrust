@@ -1,0 +1,179 @@
+{
+	"authorize": {
+		"status": 200,
+		"body": {
+			"transferId": "<transfer>",
+			"estimatedCost": 132,
+			"model": "claude-sonnet-4-6",
+			"createdAt": "<time>",
+			"expiresInMs": "<life>"
+		}
+	},
+	"settle": {
+		"status": 200,
+		"body": {
+			"transferId": "<transfer>",
+			"cost": 114,
+			"budgetRemaining": 999886,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "claude-sonnet-4-6",
+			"provider": "headless",
+			"timestamp": "<time>",
+			"usageSource": "provider",
+			"usage": {
+				"inputTokens": 1200,
+				"outputTokens": 340,
+				"cacheReadTokens": 9000,
+				"cacheWriteTokens": 0
+			},
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 30,
+					"outputPer1k": 150,
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1"
+		}
+	},
+	"retry": {
+		"status": 409,
+		"body": {
+			"error": "already_settled",
+			"reason": "this transferId was already settled: the charge stands",
+			"transferId": "<transfer>"
+		}
+	},
+	"gone": {
+		"status": 410,
+		"body": {
+			"error": "settlement_unrecoverable",
+			"reason": "no hold for this transferId here (swept, restarted or already settled): the settle is recorded, not charged. Authorize again and settle to be charged.",
+			"transferId": "<transfer>",
+			"recorded": true
+		}
+	},
+	"estimated": {
+		"status": 200,
+		"body": {
+			"transferId": "<transfer>",
+			"estimatedCost": 70,
+			"model": "gpt-4o",
+			"createdAt": "<time>",
+			"expiresInMs": "<life>"
+		}
+	},
+	"noUsage": {
+		"status": 200,
+		"body": {
+			"transferId": "<transfer>",
+			"cost": 70,
+			"budgetRemaining": 999816,
+			"auditHash": "<hash>",
+			"chainPath": ".usertrust/audit",
+			"receiptUrl": null,
+			"settled": true,
+			"model": "gpt-4o",
+			"provider": "headless",
+			"timestamp": "<time>",
+			"usageSource": "estimated",
+			"endpoint": {
+				"class": "cloud",
+				"runtime": "unknown"
+			},
+			"meter": {
+				"costBasis": "usd-proxy",
+				"rateSource": "table"
+			},
+			"pricing": {
+				"appliedRates": {
+					"inputPer1k": 25,
+					"outputPer1k": 100,
+					"cacheReadPer1k": 12.5,
+					"cacheWritePer1k": 25
+				},
+				"tableVersion": "2026-12-28"
+			},
+			"chargeFormula": "exact-ceil-1"
+		}
+	},
+	"events": [
+		{
+			"kind": "llm_call",
+			"actor": "local",
+			"data": {
+				"appliedRates": {
+					"cacheReadPer1k": 3,
+					"cacheWritePer1k": 37.5,
+					"inputPer1k": 30,
+					"outputPer1k": 150
+				},
+				"chargeFormula": "exact-ceil-1",
+				"cost": 114,
+				"costBasis": "usd-proxy",
+				"endpointClass": "cloud",
+				"model": "claude-sonnet-4-6",
+				"pricingTableVersion": "2026-12-28",
+				"settled": true,
+				"source": "headless",
+				"transferId": "<transfer>",
+				"usage": {
+					"cacheReadTokens": 9000,
+					"cacheWriteTokens": 0,
+					"inputTokens": 1200,
+					"outputTokens": 340
+				},
+				"usageSource": "provider"
+			}
+		},
+		{
+			"kind": "settlement_unrecoverable",
+			"actor": "local",
+			"data": {
+				"reason": "no hold for this transferId: swept, restarted or already settled",
+				"source": "headless",
+				"transferIdHash": "<hash>",
+				"usage": {
+					"inputTokens": 1200,
+					"outputTokens": 340
+				},
+				"usageSource": "provider"
+			}
+		},
+		{
+			"kind": "llm_call",
+			"actor": "local",
+			"data": {
+				"appliedRates": {
+					"cacheReadPer1k": 12.5,
+					"cacheWritePer1k": 25,
+					"inputPer1k": 25,
+					"outputPer1k": 100
+				},
+				"chargeFormula": "exact-ceil-1",
+				"cost": 70,
+				"costBasis": "usd-proxy",
+				"endpointClass": "cloud",
+				"model": "gpt-4o",
+				"pricingTableVersion": "2026-12-28",
+				"settled": true,
+				"source": "headless",
+				"transferId": "<transfer>",
+				"usageSource": "estimated"
+			}
+		}
+	]
+}
