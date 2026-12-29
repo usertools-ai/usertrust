@@ -68,6 +68,15 @@ export const CSV_HEADERS = [
 	// record names none (priced by `float-ceil-0`). Two records with the same counts, rates and table version can charge
 	// one usertoken apart, and this is the column that says which arithmetic applies.
 	"charge_formula",
+	// A web search fee in the cost: how many searches were charged, the rate per 1,000 searches in usertokens, and
+	// where the count came from (`provider`, or `counted` from the response). Filled only when the record carries
+	// exactly one web search fee. The fee's part of cost_ut is count x rate / 1000, in the same sum as the tokens.
+	"web_search_count",
+	"web_search_rate_ut_per_1k",
+	"web_search_count_source",
+	// How many provider tool fees the record carries, empty when it carries none. A fee that cannot be read, or one
+	// for another tool, is counted here with the three cells above empty: such a row never reads as a call with no fee.
+	"tool_fees_recorded",
 	// THE RULE OF THIS FORMAT: a new column goes here, on the end. No column above ever moves, is renamed or changes
 	// what it holds, so a reader of an older export keeps working. `tests/csv.test.ts` pins the whole header as text.
 ] as const;
@@ -115,9 +124,16 @@ function num(value: number | undefined): string {
 	return value === undefined ? "" : String(value);
 }
 
+/** The record's web search fee, when it carries exactly one: two are not printed as if either were the whole. */
+function webSearchFee(row: LedgerRow): NonNullable<LedgerRow["toolFees"]>[number] | undefined {
+	const fees = row.toolFees?.filter((fee) => fee.tool === "web_search") ?? [];
+	return fees.length === 1 ? fees[0] : undefined;
+}
+
 export function toCsv(rows: LedgerRow[]): string {
 	const lines = [CSV_HEADERS.join(",")];
 	for (const r of rows) {
+		const search = webSearchFee(r);
 		lines.push(
 			[
 				num(r.seq ?? undefined),
@@ -155,6 +171,10 @@ export function toCsv(rows: LedgerRow[]): string {
 				// `yes` or empty, never `no`: absent stays empty, like every cell here.
 				r.cacheWrite1h === undefined ? "" : "yes",
 				cell(r.chargeFormula),
+				num(search?.count),
+				num(search?.ratePer1k),
+				cell(search?.source),
+				num(r.toolFees?.length),
 			].join(","),
 		);
 	}

@@ -2,13 +2,13 @@
 // Copyright 2026 Usertools, Inc.
 
 /**
- * How one call's cost adds up, as a table: each tier's tokens, the rate applied and their product, then the sum, the
- * whole usertokens it rounds up to and the cost the record carries. The figures are `chargeOf`'s; nothing is summed
- * here. A count or rate the record does not carry reads "not recorded", never 0, and a charge with one missing
+ * How one call's cost adds up, as a table: each tier's tokens, the rate applied and their product, a row for each
+ * provider tool fee the record carries, then the sum, the whole usertokens it rounds up to and the cost the record
+ * carries. The figures are `chargeOf`'s; nothing is summed here. A count or rate the record does not carry reads "not recorded", never 0, and a charge with one missing
  * prints no sum.
  */
 
-import { type Charge, type ChargeLine, chargeOf } from "../../../shared/charge.js";
+import { type Charge, type ChargeFee, type ChargeLine, chargeOf } from "../../../shared/charge.js";
 import { usageView } from "../../../shared/display.js";
 import { formatUt } from "../../../shared/format.js";
 import { amountOf, type LedgerRow } from "../../../shared/rows.js";
@@ -77,7 +77,36 @@ function missing(charge: Charge, row: LedgerRow): string[] {
 		if (share !== null && share.count === null) names.push(`the 1-hour ${tier} token count`);
 		if (share !== null && share.ratePer1k === null) names.push(`the 1-hour ${tier} rate`);
 	}
+	for (const fee of charge.fees ?? []) {
+		const tool = fee.tool === "web_search" ? "web-search" : "tool-fee";
+		if (fee.count === null) names.push(`the ${tool} count`);
+		if (fee.ratePer1k === null) names.push(`the ${tool} rate`);
+	}
 	return names;
+}
+
+/** Where a web search count came from, in words. */
+const SEARCH_SOURCES = {
+	provider: "reported by the provider",
+	counted: "counted from the response",
+} as const;
+
+/** One provider tool fee: its uses, named so the Tokens column does not read them as tokens, its rate and product. */
+function FeeRow(props: { fee: ChargeFee }): React.JSX.Element {
+	const { fee } = props;
+	const unit = fee.tool === "web_search" ? "search" : "use";
+	const uses =
+		fee.count === null
+			? NOT_RECORDED
+			: `${fee.count.toLocaleString("en-US")} ${unit}${fee.count === 1 ? "" : unit === "search" ? "es" : "s"}`;
+	return (
+		<tr>
+			<th scope="row">{fee.label}</th>
+			<td>{uses}</td>
+			<td>{rate(fee.ratePer1k)}</td>
+			<Cost ut={fee.utText} usd={fee.usdText} />
+		</tr>
+	);
 }
 
 /**
@@ -195,6 +224,10 @@ export function ChargeTable(props: { row: LedgerRow }): React.JSX.Element | null
 					{charge.lines.map((line) => (
 						<TierRows key={line.tier} line={line} row={row} />
 					))}
+					{charge.fees?.map((fee, i) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: the fees of one record, in its order, never reordered
+						<FeeRow key={i} fee={fee} />
+					))}
 				</tbody>
 				<tfoot>
 					{priced && (
@@ -232,13 +265,21 @@ export function ChargeTable(props: { row: LedgerRow }): React.JSX.Element | null
 					{sum.text}
 					{sum.text !== null && differenceUt !== 0 && " "}
 					{differenceUt !== 0 &&
-						`The tiers add up to ${formatUt(computedUt)}; the record holds ${formatUt(costUt)}; the recorded cost is ${formatUt(Math.abs(differenceUt))} ${differenceUt > 0 ? "higher" : "lower"}. Shown as recorded.`}
+						`The tiers${charge.fees === undefined ? "" : " and fees"} add up to ${formatUt(computedUt)}; the record holds ${formatUt(costUt)}; the recorded cost is ${formatUt(Math.abs(differenceUt))} ${differenceUt > 0 ? "higher" : "lower"}. Shown as recorded.`}
 				</p>
 			)}
 			<p className="ut-lg-src">Pricing table version: {charge.version ?? NOT_RECORDED}</p>
 			<p className="ut-lg-src">
 				Usage source: {row.usageSource === undefined ? NOT_RECORDED : usageView(row).text}
 			</p>
+			{charge.fees
+				?.filter((fee) => fee.tool === "web_search")
+				.map((fee, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: the fees of one record, in its order, never reordered
+					<p key={i} className="ut-lg-src">
+						Web search count: {fee.source === null ? NOT_RECORDED : SEARCH_SOURCES[fee.source]}
+					</p>
+				))}
 		</div>
 	);
 }

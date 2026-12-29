@@ -152,6 +152,65 @@ describe("the panel's arithmetic", () => {
 		expect(html).not.toMatch(/verified|reconciled/i);
 	});
 
+	describe("a web search fee", () => {
+		const FEE = { tool: "web_search", count: 3, ratePer1k: 100000, source: "provider" } as const;
+		/** The tiers' 114.75 usertokens and three searches at 100 each: 414.75, recorded as 415. */
+		const searched = (over: Partial<LedgerRow> = {}): LedgerRow =>
+			row({ costUt: 415, toolFees: [FEE], chargeFormula: "exact-ceil-1+tool-fees", ...over });
+
+		it("is a row of its own under the tiers: the searches, the rate and their product, in the one sum", () => {
+			const html = table(searched());
+			const fee = html.slice(html.indexOf("Web searches"), html.indexOf("Adds up to"));
+			expect(fee).toContain("<td>3 searches</td>");
+			expect(fee).toContain("<td>100,000 UT</td>");
+			expect(fee).toContain("300 UT<small>$0.0300</small>");
+			expect(html.indexOf("Cache write")).toBeLessThan(html.indexOf("Web searches"));
+			expect(html).toContain(fig("panel-sum-exact", "414.75 UT"));
+			expect(html).toContain(fig("panel-sum", "415 UT"));
+			expect(html).toContain(fig("panel-cost", "415 UT"));
+			expect(html).not.toContain("ut-lg-sumnote");
+			expect(html).toContain("Web search count: reported by the provider");
+			expect(table(searched({ toolFees: [{ ...FEE, count: 1 }], costUt: 215 }))).toContain(
+				"<td>1 search</td>",
+			);
+			expect(table(searched({ toolFees: [{ ...FEE, source: "counted" }] }))).toContain(
+				"Web search count: counted from the response",
+			);
+		});
+
+		it("a call with no fee has no such row and no such line", () => {
+			const html = table(row());
+			expect(html).not.toContain("Web search");
+			expect(html).not.toContain("Tool fee");
+		});
+
+		it("a difference names the tiers and the fees", () => {
+			expect(table(searched({ costUt: 420 }))).toContain(
+				"The tiers and fees add up to 415 UT; the record holds 420 UT; the recorded cost is 5 UT higher. Shown as recorded.",
+			);
+		});
+
+		it("a fee that cannot be read is 'not recorded' and named, and nothing is added up", () => {
+			const html = table(searched({ toolFees: [{ tool: "web_search", ratePer1k: 100000 }] }));
+			const fee = html.slice(html.indexOf("Web searches"), html.indexOf("Recorded cost"));
+			expect(fee).toContain("not recorded");
+			expect(html).toContain("Cannot be added up: the web-search count was not recorded.");
+			expect(html).not.toContain("ledger.panel-sum");
+			expect(html).toContain(fig("panel-cost", "415 UT"));
+			expect(html).toContain("Web search count: not recorded");
+			expect(table(searched({ toolFees: [{}] }))).toContain(
+				"Cannot be added up: the tool-fee count and the tool-fee rate were not recorded.",
+			);
+		});
+
+		it("a fee under a formula that names none is shown as recorded, and nothing is added up", () => {
+			const html = table(searched({ chargeFormula: "exact-ceil-1" }));
+			expect(html).toContain("<td>3 searches</td>");
+			expect(html).not.toContain("ledger.panel-sum");
+			expect(html).toContain(fig("panel-cost", "415 UT"));
+		});
+	});
+
 	it("a fractional sum rounded up is told by the rows alone, with no sentence", () => {
 		const html = table(inputOnly(2500, 3));
 		expect(html).not.toContain("ut-lg-sumnote");

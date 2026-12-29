@@ -80,12 +80,22 @@ export interface LedgerRow {
 	 * the write then cannot be priced, and is never taken for a plain 5-minute write.
 	 */
 	cacheWrite1h?: { tokens?: number; ratePer1k?: number };
+	/**
+	 * The provider tool fees in the cost, as the record carries them: for each, the tool, how many uses were charged,
+	 * the usertoken rate per 1,000 uses and where the count came from. Present whenever the record carries the field,
+	 * and absent only when it carries none, on the rule of `cacheWrite1h`: each member is present only when the record
+	 * holds a usable value for it, so a fee that cannot be read is on the row with members missing (at worst one `{}`)
+	 * and the cost then cannot be added up. A tool or a count source this page does not know is left out, never kept
+	 * as text.
+	 */
+	toolFees?: ToolFeeRow[];
 	/** The version of the pricing table the applied rates came from. */
 	pricingTableVersion?: string;
 	/**
 	 * The arithmetic the cost was added up with, as the record names it: `exact-ceil-1` (the true ceiling of the true
-	 * sum) or `float-ceil-0` (the float fold every record written before exact charges used). Absent means the record
-	 * names none, which is the float fold.
+	 * sum), `exact-ceil-1+tool-fees` (the same, with each of `toolFees` as one more term of the sum) or `float-ceil-0`
+	 * (the float fold every record written before exact charges used). Absent means the record names none, which is
+	 * the float fold.
 	 */
 	chargeFormula?: string;
 	hash: string;
@@ -157,6 +167,33 @@ function str(v: unknown): string | undefined {
 function num(v: unknown): number | undefined {
 	return typeof v === "number" ? v : undefined;
 }
+/** One entry of `LedgerRow.toolFees`. */
+export interface ToolFeeRow {
+	tool?: "web_search";
+	count?: number;
+	ratePer1k?: number;
+	source?: "provider" | "counted";
+}
+
+/** More fee entries than any record carries: a longer list is one fee that cannot be read, never read entry by entry. */
+const MAX_TOOL_FEES = 8;
+
+/** A record's `toolFees` as a row carries it (see `LedgerRow.toolFees`): a value that is no usable list is `[{}]`. */
+function toolFeesOf(value: unknown): ToolFeeRow[] {
+	if (!Array.isArray(value) || value.length === 0 || value.length > MAX_TOOL_FEES) return [{}];
+	return value.map((entry: unknown) => {
+		const fee: ToolFeeRow = {
+			...amounts(entry, ["count"], true),
+			...amounts(entry, ["ratePer1k"], false),
+		};
+		if (typeof entry !== "object" || entry === null) return fee;
+		const { tool, source } = entry as Record<string, unknown>;
+		if (tool === "web_search") fee.tool = tool;
+		if (source === "provider" || source === "counted") fee.source = source;
+		return fee;
+	});
+}
+
 function bool(v: unknown): boolean | undefined {
 	return typeof v === "boolean" ? v : undefined;
 }
@@ -294,6 +331,9 @@ export function toLedgerRows(
 				...amounts(write1h, ["ratePer1k"], false),
 			};
 		}
+		// Kept whenever the record carries the field, on the same ground: a fee dropped here would leave a charge that
+		// looks complete without it.
+		if (e.data.toolFees !== undefined) row.toolFees = toolFeesOf(e.data.toolFees);
 		const pricingTableVersion = str(e.data.pricingTableVersion);
 		if (pricingTableVersion !== undefined && pricingTableVersion !== "") {
 			row.pricingTableVersion = pricingTableVersion;
