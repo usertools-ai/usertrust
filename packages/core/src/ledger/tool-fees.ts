@@ -90,6 +90,15 @@ export function providerOwnsModel(provider: ToolFeeProvider, model: string): boo
 }
 
 /**
+ * The provider whose web search fee applies to `model`, read from the id alone: the model's maker, or `undefined` for
+ * an id that is neither's own. For a caller with no client to tell the provider from (the headless controller).
+ */
+export function webSearchProviderOf(model: string): ToolFeeProvider | undefined {
+	if (providerOwnsModel("anthropic", model)) return "anthropic";
+	return providerOwnsModel("openai", model) ? "openai" : undefined;
+}
+
+/**
  * The rate of `web_search_preview` for `model`, the dearest a search by that model can cost: $25 per 1,000 for the
  * models that do not reason, $10 for every other of OpenAI's own, an id this file has not seen included.
  */
@@ -178,6 +187,36 @@ export function planWebSearch(
 	};
 }
 
+// Any dated version of Anthropic's tool: they are one tool at one rate.
+const ANTHROPIC_WEB_SEARCH_TOOL = "web_search_20250305";
+
+/**
+ * The plan of a call whose caller STATES its request's web search tool, in place of the request (the headless
+ * controller's `webSearch`): `tool` is OpenAI's tool type and `maxSearches` the request's own cap. It is
+ * `planWebSearch` of a request that declares that one tool with that cap, so the hold and the rate follow the same
+ * rule as a request `trust()` reads. An OpenAI call that names neither tool is planned at the dearest, the preview
+ * tool; Anthropic has one tool. `undefined` or `null` states no tool: the plan of a request that declares none.
+ */
+export function planStatedWebSearch(
+	provider: ToolFeeProvider,
+	model: string,
+	stated: { readonly tool?: unknown; readonly maxSearches?: unknown } | null | undefined,
+): WebSearchPlan {
+	if (stated == null) return planWebSearch(provider, model, {});
+	// Each field is read once: the caller's object is not trusted to answer the same twice.
+	const { tool, maxSearches } = stated;
+	const type =
+		provider === "anthropic"
+			? ANTHROPIC_WEB_SEARCH_TOOL
+			: tool === "web_search"
+				? "web_search"
+				: "web_search_preview";
+	return planWebSearch(provider, model, {
+		tools: [{ type, max_uses: maxSearches }],
+		max_tool_calls: maxSearches,
+	});
+}
+
 /** What one response says about the web searches it made. */
 export interface WebSearchReading {
 	/** Billable searches: a whole number from 0 to `MAX_TOOL_USES_PER_RESPONSE`. 0 when the figure was refused. */
@@ -228,6 +267,14 @@ function reading(raw: unknown, source: WebSearchReading["source"]): WebSearchRea
 				? Number.MAX_VALUE
 				: 0;
 	return { count: 0, source, refused: figure };
+}
+
+/**
+ * A count a caller STATES, as a reading (the headless controller's `webSearches`): held to the same rule as a count
+ * read from a response. `undefined` or `null` states none. A `source` other than `"counted"` is the provider's.
+ */
+export function statedWebSearches(count: unknown, source?: unknown): WebSearchReading | undefined {
+	return count == null ? undefined : reading(count, source === "counted" ? "counted" : "provider");
 }
 
 const asObject = (value: unknown): Record<string, unknown> | undefined =>
