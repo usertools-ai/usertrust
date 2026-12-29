@@ -1,3 +1,6 @@
+<p><a href="https://usertrust.ai"><img src="packages/ui/brand/usertrust-mark.svg" alt="usertrust" width="100%"></a></p>
+<p><a href="https://usertrust.ai"><img src="https://usertrust.ai/kit/images/readme-kernel.svg" alt="Kernel for the AI-native. usertrust decides which calls your agents may pay for, and keeps the record." width="100%"></a></p>
+
 # usertrust™
 
 Financial governance for AI agents. Every governed LLM call becomes a tamper-evident, auditable transaction.
