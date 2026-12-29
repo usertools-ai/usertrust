@@ -1239,7 +1239,7 @@ function denyIds(cursor, ids) {
  * reclaimed (`replaceStaleLock`); a lock is released only by the holder whose
  * token is still inside. Any failure reads as busy. Returns a release fn or null.
  */
-async function acquireLock(path, { waitMs = 0 } = {}) {
+export async function acquireLock(path, { waitMs = 0 } = {}) {
 	const lock = `${path}.lock`;
 	const token = `${process.pid}.${randomBytes(8).toString("hex")}`;
 	const until = Date.now() + waitMs;

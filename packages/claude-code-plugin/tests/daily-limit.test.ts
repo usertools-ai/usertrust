@@ -4,7 +4,7 @@
 // config directory and state directory is a temporary one.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { appendFile, chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,6 +12,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+// @ts-expect-error TS7016: the hooks are plain .mjs, without type declarations.
+const { dayOf, dayTotal } = (await import("../hooks/daily-usage.mjs")) as {
+	dayOf(ms: number): { name: string };
+	dayTotal(state: object, dir: string): Promise<{ cost: number; estimated: boolean }>;
+};
 
 const PLUGIN = join(import.meta.dirname, "..");
 const HOOKS = join(PLUGIN, "hooks");
@@ -388,6 +394,100 @@ describe("counting", () => {
 		await append(transcript("s1"), response("late", 1));
 		expect(await today("s1")).toBe("$11.00");
 		expect(await today("s2")).toBe("$11.00");
+	});
+
+	describe("two hooks of one session that read different amounts", () => {
+		// The lock's age is told from the disk's clock, so these run at the real time.
+		beforeEach(() => {
+			now = Date.now();
+		});
+
+		/** Start a hook that pauses while it saves, and wait until it has. `go` lets it finish. */
+		async function paused(where: string, event = "Stop") {
+			const [stopped, go] = [join(home, `paused-${where}`), join(home, `go-${where}`)];
+			const helper = pathToFileURL(join(import.meta.dirname, "helpers", "pause-save.mjs")).href;
+			const ran = fire(event, call(), {
+				...LIMIT_20,
+				NODE_OPTIONS: `${PRELOADS} --import=${helper}`,
+				TEST_PAUSE: where,
+				TEST_PAUSED: stopped,
+				TEST_GO: go,
+			});
+			// timing: a 5 ms poll for a file the hook makes about 50 ms in; bounded by the test's own timeout
+			while (!existsSync(stopped)) await new Promise((resolve) => setTimeout(resolve, 5));
+			return async () => {
+				await writeFile(go, "");
+				return ran;
+			};
+		}
+
+		/** What another session would count: only what was saved. */
+		const saved = () => dayTotal({ messages: new Map() }, join(stateDir(), dayOf(now).name));
+
+		it.each(["read", "rename"])(
+			"the slower one, holding less, takes nothing from the total (paused at its %s)",
+			async (where) => {
+				await append(transcript("s1"), response("m1", 1));
+				const finish = await paused(where);
+				await append(transcript("s1"), response("m1", 3), response("m2", 4));
+				await append(subagentTranscript("s1", "a1"), response("m3", 5));
+				await fire("PreToolUse", call());
+				await finish();
+				expect(await saved()).toEqual({ cost: 120_000, estimated: false });
+				expect(await today("s1")).toBe("$12.00");
+			},
+		);
+
+		it("a transcript replaced by a shorter one is still read from its start, and then on from there", async () => {
+			await append(transcript("s1"), response("m1", 1), response("m2", 2), response("m3", 3));
+			await fire("Stop", base());
+			const replaced = response("m2", 2);
+			await writeFile(transcript("s1"), replaced);
+			await fire("Stop", base());
+			// Past the old offset in one step: from the old offset, m4 would never be read.
+			await append(transcript("s1"), response("m4", 4), response("m5", 5), response("m6", 6));
+			await fire("Stop", base());
+			expect((await saved()).cost).toBe(210_000);
+		});
+
+		// timing: 30 s for 72 hook processes, 12 at a time; 2 s alone on a busy laptop
+		it("many times over, whichever finishes last, no response is lost", {
+			// timing: 30 s for 72 hook processes, 12 at a time; about 3 s on a busy laptop
+			timeout: 30_000,
+		}, async () => {
+			const helper = pathToFileURL(join(import.meta.dirname, "helpers", "fault-at.mjs")).href;
+			const slow = {
+				...LIMIT_20,
+				NODE_OPTIONS: `${PRELOADS} --import=${helper}`,
+				UT_CC_FAULT: ".json|1|sleep 200",
+			};
+			/** Two hooks of one session after a first that is slow to save, `lead` ms after it. */
+			async function round(session: string, lead: number) {
+				await append(transcript(session), response(`${session}_1`, 1));
+				const first = fire("Stop", base(session), slow);
+				// timing: 0 to 184 ms, so the second lands at every point of the first; any is correct
+				await new Promise((resolve) => setTimeout(resolve, lead));
+				await append(transcript(session), response(`${session}_2`, 1));
+				const end = { ...base(session), reason: "other" };
+				await Promise.all([first, fire("PreToolUse", call(session)), fire("SessionEnd", end)]);
+			}
+			for (let n = 0; n < 24; n += 4) {
+				await Promise.all([0, 1, 2, 3].map((i) => round(`r${n + i}`, (n + i) * 8)));
+			}
+			expect((await saved()).cost).toBe(24 * 20_000);
+		});
+
+		it("a lock its holder never gave back holds no hook up for long, and loses nothing", async () => {
+			await append(transcript("s1"), response("m1", 1));
+			await fire("Stop", base());
+			const dir = join(stateDir(), dayOf(now).name);
+			const file = (await readdir(dir)).find((name) => name.startsWith("session-")) as string;
+			await mkdir(join(dir, `${file}.lock`));
+			await append(transcript("s1"), response("m2", 2));
+			expect((await fire("SessionEnd", { ...base(), reason: "other" })).code).toBe(0);
+			expect((await saved()).cost).toBe(30_000);
+			expect(await today("s1")).toBe("$3.00");
+		});
 	});
 
 	it("state is private, and a day's is removed once it is more than seven days old", async () => {

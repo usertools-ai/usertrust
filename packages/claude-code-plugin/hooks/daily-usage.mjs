@@ -15,10 +15,16 @@
 //   { v: 1, offsets: { <transcript path>: <bytes read> }, earlier: { <transcript path>: <id> },
 //     prompt: <ms>, messages: { <id>: [cost, ms, estimated] } }
 // Costs are in usertokens ($0.0001). The offsets and the costs they produced are ONE file, replaced
-// by a rename, and a file only ever says what reading its transcripts up to its offsets gives. So
-// hooks of one session need no lock: when two race, the loser's bytes are read again by the next
-// hook, and neither lost (the offset went with them) nor counted twice (the id is already there).
-import { createHash } from "node:crypto";
+// by a rename: what reading its transcripts up to its offsets gives.
+//
+// TWO HOOKS OF ONE SESSION can run at once, and the one that read less can finish last. So a save
+// first adds the costs in the file as it is then (`save`). The offsets stay the saving hook's own: if
+// the other had read further, those bytes are read again and count nothing twice, while its offset
+// for a transcript since replaced by a shorter one would skip some. The session's lock keeps another
+// save from landing between that look and the rename. A hook that cannot have the lock soon (its
+// holder is slow, or was killed) saves beside the file instead, as `session-<hash>-<random>.json`:
+// the day's total adds every such file, and the hooks after it only read those bytes again.
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,7 +32,7 @@ import { passwdHome } from "./config.mjs";
 import { openRegular, READ_BOUND, readRegular, writeFileAtomic } from "./lib.mjs";
 import { FALLBACK, PRICES } from "./prices.mjs";
 import { privateDir, stateSubdir } from "./private-dir.mjs";
-import { providerFigure, subagentIds, transcriptPathFor } from "./transcript.mjs";
+import { acquireLock, providerFigure, subagentIds, transcriptPathFor } from "./transcript.mjs";
 
 const DAY_NAME = /^\d{4}-\d{2}-\d{2}$/;
 /** Days of state kept before today. */
@@ -36,6 +42,10 @@ const BLOCK = 4 << 20;
 const MAX_LINE = 64 << 20;
 /** How long one hook reads before it saves its place and lets the next hook read on (SessionEnd: less). */
 const READ_MS = 4_000;
+/** How long a save waits for another hook's: many times what one takes. */
+const LOCK_WAIT_MS = 500;
+/** A session's state file, or one saved beside it. */
+const STATE_FILE = /^session-[0-9a-f]{32}(?:-[0-9a-f]{12})?\.json$/;
 
 /** The local calendar day of a time, `shift` days away: its name, and its first and last ms. */
 export function dayOf(ms, shift = 0) {
@@ -272,11 +282,32 @@ export async function countSession(input, day, dir, deadline = Date.now() + READ
 		if (to !== from) changed = true;
 		state.offsets[transcript] = to;
 	}
-	if (changed) {
-		const messages = Object.fromEntries(state.messages);
-		await writeFileAtomic(path, JSON.stringify({ ...state, messages }));
-	}
+	if (changed) await save(path, state, deadline);
 	return state;
+}
+
+/**
+ * Save `state` without losing what another hook of the session saved since it was read (see the top
+ * of this file), and add that to it. It waits for the lock at most LOCK_WAIT_MS, and never past
+ * `deadline`.
+ */
+async function save(path, state, deadline) {
+	const waitMs = Math.max(0, Math.min(LOCK_WAIT_MS, deadline - Date.now()));
+	const release = await acquireLock(path, { waitMs });
+	try {
+		const saved = await readState(path);
+		if (saved !== null) {
+			state.prompt = Math.max(state.prompt, saved.prompt);
+			for (const [id, [cost, at, estimated]] of saved.messages) {
+				takeCost(state, at, id, { cost, estimated });
+			}
+		}
+		const to = release ? path : path.replace(/\.json$/, `-${randomBytes(6).toString("hex")}.json`);
+		const messages = Object.fromEntries(state.messages);
+		await writeFileAtomic(to, JSON.stringify({ ...state, messages }));
+	} finally {
+		await release?.();
+	}
 }
 
 /** The cost of a map of messages: `estimated` when any of it is at the fallback rates. */
@@ -300,7 +331,7 @@ function merge(all, more) {
 /** The day's total: `state` (this session's, as just counted) and every other session's file. */
 export async function dayTotal(state, dir) {
 	const all = new Map(state.messages);
-	const names = (await readdir(dir)).filter((n) => /^session-[0-9a-f]{32}\.json$/.test(n));
+	const names = (await readdir(dir)).filter((name) => STATE_FILE.test(name));
 	for (const other of await Promise.all(names.map((name) => readState(join(dir, name))))) {
 		if (other !== null) merge(all, other.messages);
 	}
