@@ -45,17 +45,6 @@
 				]
 			}
 		],
-		"SubagentStart": [
-			{
-				"hooks": [
-					{
-						"type": "command",
-						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/daily-limit.mjs\" subagent-start",
-						"timeout": 15
-					}
-				]
-			}
-		],
 		"Stop": [
 			{
 				"hooks": [

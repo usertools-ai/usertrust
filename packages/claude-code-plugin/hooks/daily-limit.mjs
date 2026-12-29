@@ -9,11 +9,11 @@
 //
 // THE RAISE. A question that is shown is written down first, under its `tool_use_id`, with what a
 // Yes adds to the day (`extra`, above `daily_limit`). Yes is known when that action ran: its
-// PostToolUse or PostToolUseFailure, or, for a subagent launch, the subagent starting. The
+// PostToolUse or PostToolUseFailure, or, for a subagent launch, a hook of that very subagent. The
 // question's file is then renamed to a raise. The day's raise is the LARGEST `extra` of them, not
 // their sum: two questions asked at once name the same new limit, and two Yeses give it once. A No
 // leaves a question nothing can answer, since no other call has its id.
-import { readdir, rename, unlink } from "node:fs/promises";
+import { readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { limitOptions } from "./config.mjs";
 
@@ -34,9 +34,8 @@ async function run() {
 		dir = await usage.dayDir(day);
 		if (hook === "pre-tool-use") await preToolUse({ lib, usage, day, dir, input });
 		else if (hook === "post-tool-use") await answeredYes(dir, questionName(usage, input));
-		else if (hook === "subagent-start") await subagentStart({ lib, usage, dir, input });
 		else if (hook === "stop") await stop({ lib, usage, day, dir, input });
-		else if (hook === "subagent-stop") await subagentStop({ usage, day, dir, input });
+		else if (hook === "subagent-stop") await subagentStop({ lib, usage, day, dir, input });
 		else if (hook === "session-end") await sessionEnd({ lib, usage, day, dir, input });
 	} catch (err) {
 		const why = err?.code ?? err?.message ?? "error";
@@ -108,9 +107,8 @@ const NEVER_ASKED = new Set([
 	// (https://code.claude.com/docs/en/hooks#pretooluse-ask-decisions-in-auto-mode).
 	"SubagentHandback",
 ]);
-const LAUNCHES = new Set(["Agent", "Task"]);
 
-const ANSWER_FILE = /^(?:asked|raise)-[0-9a-f]{32}-[0-9a-f]{32}\.json$/;
+const RAISE_FILE = /^raise-[0-9a-f]{32}-[0-9a-f]{32}\.json$/;
 
 /** The file of a call's question, by its session and its `tool_use_id`. */
 function questionName(usage, input) {
@@ -118,22 +116,6 @@ function questionName(usage, input) {
 		throw new Error("no tool_use_id");
 	}
 	return `asked-${usage.hashOf(input.session_id)}-${usage.hashOf(input.tool_use_id)}.json`;
-}
-
-/** The day's questions (`asked-`) or raises (`raise-`) whose file name starts with `prefix`. */
-async function answers(lib, dir, prefix) {
-	const names = (await readdir(dir)).filter((n) => ANSWER_FILE.test(n) && n.startsWith(prefix));
-	const read = await Promise.all(
-		names.map(async (name) => {
-			try {
-				const value = JSON.parse(await lib.readRegular(join(dir, name), lib.READ_BOUND.record));
-				return Number.isSafeInteger(value?.extra) ? { ...value, name } : null;
-			} catch {
-				return null;
-			}
-		}),
-	);
-	return read.filter((value) => value !== null);
 }
 
 /** Yes: the question becomes a raise, in one rename. No question by that name is no answer. */
@@ -147,11 +129,22 @@ async function answeredYes(dir, name) {
 
 /** Today's allowance: the limit as it is set now, and the day's raise. */
 async function allowanceToday(lib, dir) {
-	const raises = await answers(lib, dir, "raise-");
-	return limit + Math.max(0, ...raises.map((raise) => raise.extra));
+	const extras = (await readdir(dir))
+		.filter((name) => RAISE_FILE.test(name))
+		.map(async (name) => {
+			try {
+				const text = await lib.readRegular(join(dir, name), lib.READ_BOUND.record);
+				const { extra } = JSON.parse(text);
+				return Number.isSafeInteger(extra) ? extra : 0;
+			} catch {
+				return 0;
+			}
+		});
+	return limit + Math.max(0, ...(await Promise.all(extras)));
 }
 
 async function preToolUse({ lib, usage, day, dir, input }) {
+	await answeredByAgent({ lib, usage, dir, input });
 	if (NEVER_ASKED.has(input.tool_name)) return;
 	const state = await usage.countSession(input, day, dir);
 	const total = await usage.dayTotal(state, dir);
@@ -159,23 +152,8 @@ async function preToolUse({ lib, usage, day, dir, input }) {
 	if (total.cost < allowance) return;
 	// The limit once more, or as many times as it takes to be above the total.
 	const next = allowance + (Math.floor((total.cost - allowance) / limit) + 1) * limit;
-	const { transcriptPathFor } = await import("./transcript.mjs");
-	const transcript = transcriptPathFor(input, input.agent_id ?? "main");
-	const launch = LAUNCHES.has(input.tool_name);
-	await lib.writeFileAtomic(
-		join(dir, questionName(usage, input)),
-		JSON.stringify({
-			extra: next - limit,
-			at: Date.now(),
-			// Only for a launch: how its subagent's start is known to be the answer (`subagentStart`).
-			...(launch && {
-				launch: String(input.tool_input?.subagent_type ?? ""),
-				call: input.tool_use_id,
-				transcript,
-				offset: state.offsets[transcript] ?? 0,
-			}),
-		}),
-	);
+	const question = JSON.stringify({ extra: next - limit });
+	await lib.writeFileAtomic(join(dir, questionName(usage, input)), question);
 	const current =
 		allowance === limit
 			? `Your daily limit is ${money({ cost: limit })}.`
@@ -201,27 +179,25 @@ function ask(reason) {
 }
 
 /**
- * A subagent started: the Yes to the launch that was asked about, whose own PostToolUse may come
- * only when the subagent ends. The event names no call, so it is matched to the session's oldest
- * open launch question, of the same agent type when the call named one. A launch that was refused has
- * its result in the transcript by then, and one still running has none: a question whose call has a
- * result is dropped, and never read as a Yes.
+ * An agent that runs is a Yes to the launch it came from, whose own PostToolUse comes only when the
+ * agent ends. The link is the agent's meta file, beside its transcript, whose `toolUseId` is the
+ * `tool_use_id` of that launch. It is not documented. Observed on Claude Code v2.1.358, in a
+ * foreground launch: not there yet at SubagentStart, there at the agent's first PreToolUse and at
+ * its SubagentStop. With no such file or id, no question is answered: the user may be asked once
+ * more, and never has a raise they did not give.
  */
-async function subagentStart({ lib, usage, dir, input }) {
-	const open = await answers(lib, dir, `asked-${usage.hashOf(input.session_id)}-`);
-	const launches = open.filter((q) => typeof q.launch === "string").sort((a, b) => a.at - b.at);
-	for (const question of launches) {
-		const type = question.launch.toLowerCase();
-		if (type !== "" && input.agent_type && String(input.agent_type).toLowerCase() !== type) {
-			continue;
-		}
-		let answered = false;
-		await usage.readLines(question.transcript, question.offset, Date.now() + 2_000, (line) => {
-			if (line.includes('"tool_result"') && line.includes(question.call)) answered = true;
-		});
-		if (!answered) return answeredYes(dir, question.name);
-		await unlink(join(dir, question.name)).catch(() => {});
+async function answeredByAgent({ lib, usage, dir, input }) {
+	if (typeof input.agent_id !== "string") return;
+	const { transcriptPathFor } = await import("./transcript.mjs");
+	let launch;
+	try {
+		const path = transcriptPathFor(input, input.agent_id).replace(/\.jsonl$/, ".meta.json");
+		launch = JSON.parse(await lib.readRegular(path, lib.READ_BOUND.record)).toolUseId;
+	} catch {
+		return;
 	}
+	if (typeof launch !== "string" || launch === "") return;
+	await answeredYes(dir, questionName(usage, { ...input, tool_use_id: launch }));
 }
 
 /** The reply is done: count it, and show what it cost. */
@@ -245,7 +221,8 @@ async function stop({ lib, usage, day, dir, input }) {
  * as the one that suggests a prompt, end here too, with an empty `agent_type`: no one waits for those
  * (https://code.claude.com/docs/en/hooks#subagentstop-input).
  */
-async function subagentStop({ usage, day, dir, input }) {
+async function subagentStop({ lib, usage, day, dir, input }) {
+	await answeredByAgent({ lib, usage, dir, input });
 	const { awaitFinalResponse, transcriptPathFor } = await import("./transcript.mjs");
 	if (input.agent_type !== "") {
 		const transcript = transcriptPathFor(input, input.agent_id);

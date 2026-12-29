@@ -727,45 +727,77 @@ describe("asking", () => {
 	describe("a subagent launch", () => {
 		const launch = (fields: Record<string, unknown> = {}) =>
 			call("s1", { tool_name: "Agent", tool_input: { subagent_type: "Explore" }, ...fields });
-		const started = (fields: Record<string, unknown> = {}) => ({
-			...base(),
-			agent_id: "a1",
-			agent_type: "Explore",
-			...fields,
-		});
+		/** What Claude Code writes beside a subagent's transcript, naming the call that launched it. */
+		const meta = (agent: string, content: string) =>
+			append(subagentTranscript("s1", agent).replace(".jsonl", ".meta.json"), content);
+		const launchedBy = (toolUseId: unknown) => JSON.stringify({ agentType: "Explore", toolUseId });
+		/** The answer to a subagent's first action, its meta file (if any) written before it. */
+		async function runs(agent: string, content?: string) {
+			const its = { agent_id: agent, agent_type: "Explore" };
+			if (content !== undefined) await meta(agent, content);
+			return fire("PreToolUse", call("s1", its));
+		}
+		beforeEach(() => append(transcript("s1"), response("m1", 20.14)));
 
 		it.each(["Agent", "Task"])(
-			"asked as %s, is answered by the subagent's start, so its own calls are not asked again",
+			"asked as %s and allowed: the subagent's own actions are not asked about again",
 			async (tool_name) => {
-				await append(transcript("s1"), response("m1", 20.14));
-				expect(decision(await fire("PreToolUse", launch({ tool_name })))).toBe("ask");
-				await fire("SubagentStart", started());
-				expect((await fire("PreToolUse", call("s1", { agent_id: "a1" }))).stdout).toBe("");
+				const allowed = launch({ tool_name });
+				expect(decision(await fire("PreToolUse", allowed))).toBe("ask");
+				await meta("a1", launchedBy(allowed.tool_use_id));
+				const its = { agent_id: "a1", agent_type: "Explore" };
+				expect((await fire("PreToolUse", call("s1", its))).stdout).toBe("");
+				// The launch's own end comes after, and raises nothing more.
+				await fire("PostToolUse", allowed);
+				expect((await fire("Stop", base())).answer?.systemMessage).toContain("of $40.00 ·");
 			},
 		);
 
-		it("answered No is not read as a Yes by a subagent that starts later", async () => {
-			await append(transcript("s1"), response("m1", 20.14));
-			const refused = launch();
-			await fire("PreToolUse", refused);
-			await append(transcript("s1"), result(refused.tool_use_id));
-			await fire("SubagentStart", started());
+		it("a subagent that used no tool is a Yes when it ends", async () => {
+			const allowed = launch();
+			await fire("PreToolUse", allowed);
+			await meta("a1", launchedBy(allowed.tool_use_id));
+			await fire("SubagentStop", { ...base(), agent_id: "a1", agent_type: "Explore" });
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
+		});
+
+		it("refused, then another agent of the same type starts: nothing is raised", async () => {
+			await fire("PreToolUse", launch());
+			expect(reason(await runs("a2", launchedBy("toolu_another")))).toBe(FIRST_QUESTION);
+			await fire("SubagentStop", { ...base(), agent_id: "a2", agent_type: "Explore" });
 			expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
 		});
 
-		it("is not answered by another session's subagent, nor by one of another type", async () => {
-			await append(transcript("s1"), response("m1", 20.14));
-			await fire("PreToolUse", launch());
-			await fire("SubagentStart", started({ session_id: "s2" }));
-			await fire("SubagentStart", started({ agent_type: "Plan" }));
-			expect(decision(await fire("PreToolUse", call()))).toBe("ask");
+		it("another agent's actions do not answer a question that is still open, of any tool", async () => {
+			const [open, bash] = [launch(), call()];
+			await fire("PreToolUse", open);
+			await fire("PreToolUse", bash);
+			expect(reason(await runs("a2", launchedBy("toolu_another")))).toBe(FIRST_QUESTION);
+			expect(reason(await fire("PreToolUse", call()))).toBe(FIRST_QUESTION);
+			// It is still there to be answered.
+			await fire("PostToolUse", open);
+			expect((await fire("PreToolUse", call())).stdout).toBe("");
 		});
 
-		it("a subagent's start answers no question about any other tool", async () => {
-			await append(transcript("s1"), response("m1", 20.14));
-			await fire("PreToolUse", call());
-			await fire("SubagentStart", started());
-			expect(decision(await fire("PreToolUse", call()))).toBe("ask");
+		it.each([
+			["missing", undefined],
+			["empty", ""],
+			["damaged", '{"toolUseId":"toolu_'],
+			["not an object", "null"],
+			["with no id", "{}"],
+			["with an id that is no text", launchedBy(5)],
+		])("a meta file that is %s raises nothing", async (_, content) => {
+			await fire("PreToolUse", launch());
+			const ran = await runs("a1", content);
+			expect([reason(ran), ran.stderr]).toEqual([FIRST_QUESTION, ""]);
+		});
+
+		it("a meta file that is no regular file raises nothing", async () => {
+			await fire("PreToolUse", launch());
+			await mkdir(subagentTranscript("s1", "a1").replace(".jsonl", ".meta.json"), {
+				recursive: true,
+			});
+			expect(reason(await runs("a1"))).toBe(FIRST_QUESTION);
 		});
 	});
 });
@@ -871,6 +903,16 @@ describe("the settings", () => {
 			readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf-8"),
 		) as { hooks: string[]; userConfig: Record<string, Record<string, unknown>> };
 		expect(plugin.hooks).toContain("./hooks/daily-limit.json");
+		// Not SubagentStart: it names no call, so it can be the answer to none.
+		expect(Object.keys(LIMIT_HOOKS.hooks).sort()).toEqual([
+			"PostToolUse",
+			"PostToolUseFailure",
+			"PreToolUse",
+			"SessionEnd",
+			"SessionStart",
+			"Stop",
+			"SubagentStop",
+		]);
 		expect(plugin.userConfig.daily_limit).toMatchObject({
 			type: "number",
 			title: "Daily limit in US dollars",

@@ -139,7 +139,7 @@ function searchFee(count) {
  * one: a line with no newline yet is still being written, and is read next time. A file shorter
  * than `from` was replaced, and is read from its start.
  */
-export async function readLines(path, from, deadline, onLine) {
+async function readLines(path, from, deadline, onLine) {
 	const { handle, info } = await openRegular(path);
 	try {
 		let at = info.size < from ? 0 : from;
