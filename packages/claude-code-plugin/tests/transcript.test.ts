@@ -962,10 +962,10 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await appendMain(responseEntries("msg_b", SONNET, u(10, 20, 3_000, 400)));
 			await run("stop.mjs", stopInput());
 			const [first, second] = authorizes().map((a) => ({ ...a.body, idempotencyKey: "" }));
-			expect(first?.webSearch).toEqual({ maxSearches: 3 });
+			const { webSearch: stated, ...rest } = first as Record<string, unknown>;
+			expect(stated).toEqual({ maxSearches: 3 });
 			expect(settles()[0]?.body.webSearches).toBe(3);
 			expect(second).not.toHaveProperty("webSearch");
-			const { webSearch: _stated, ...rest } = first as Record<string, unknown>;
 			expect(JSON.stringify(rest)).toBe(JSON.stringify(second));
 		});
 
