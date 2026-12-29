@@ -152,6 +152,9 @@ export const SettleRequestSchema = z.object({
 	// `web-search-fees`.
 	webSearches: z.number().optional(),
 	webSearchSource: z.enum(["provider", "counted"]).optional(),
+	// Same capability: the OpenAI web search tool the response itself lists. It sets the rate of `webSearches` for a
+	// call whose authorize named no `webSearch.tool`; a tool named there wins.
+	webSearchTool: z.enum(["web_search", "web_search_preview"]).optional(),
 	chunksDelivered: z.number().int().nonnegative().optional(),
 	usageSource: z.enum(["provider", "estimated"]).optional(),
 	// Same silent-strip as the D4 cache tiers: computeMs is already a

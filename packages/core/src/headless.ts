@@ -636,6 +636,14 @@ export interface SettleParams {
 	 * caller counted the response's completed search items because the provider reported none. Recorded with the fee.
 	 */
 	webSearchSource?: "provider" | "counted" | undefined;
+	/**
+	 * The OpenAI web search tool the response itself lists among its `tools` (a Response repeats the tools it ran
+	 * with, a stored prompt's included): `"web_search"` or `"web_search_preview"`, the preview one when it lists
+	 * both. It sets the rate of `webSearches` only for a call whose `authorize()` named no `webSearch.tool`: a tool
+	 * named there wins. With neither, the searches are charged at the dearest rate for the model. Any other value
+	 * is ignored. Anthropic has one tool and one rate, so it changes nothing there.
+	 */
+	webSearchTool?: "web_search" | "web_search_preview" | undefined;
 	/** Number of streaming chunks delivered (for streaming calls). */
 	chunksDelivered?: number | undefined;
 	/**
@@ -2481,6 +2489,7 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				refused: materializeRefused(params?.refused),
 				webSearches: params?.webSearches,
 				webSearchSource: params?.webSearchSource,
+				webSearchTool: params?.webSearchTool,
 				usageSource: params?.usageSource,
 				chunksDelivered: params?.chunksDelivered,
 				computeMs: params?.computeMs,
@@ -2637,7 +2646,12 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 				const searchReading =
 					capture.searchPlan === undefined
 						? undefined
-						: statedWebSearches(input.webSearches, input.webSearchSource, responses);
+						: statedWebSearches(
+								input.webSearches,
+								input.webSearchSource,
+								responses,
+								input.webSearchTool,
+							);
 				const toolFees =
 					capture.searchPlan !== undefined && pricedFromCounts
 						? webSearchFees(searchReading, webSearchSettleRate(capture.searchPlan, searchReading))

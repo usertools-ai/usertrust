@@ -129,9 +129,13 @@ export function webSearchToolRate(
 
 /** What a request's web search tools mean for the call: fixed when the call is authorized. */
 export interface WebSearchPlan {
-	/** The request declares a web search tool. Only then is anything reserved. */
+	/**
+	 * The request declares a web search tool, so the rate is fixed here. For a request that is read, only then is
+	 * anything reserved. A caller that states a search without naming its tool (`planStatedWebSearch`) reserves at
+	 * the dearest rate and declares none: the tool its response lists sets the rate (`webSearchSettleRate`).
+	 */
 	readonly declared: boolean;
-	/** Whole usertokens the hold reserves for searches, on top of the tokens. 0 when none is declared. */
+	/** Whole usertokens the hold reserves for searches, on top of the tokens. 0 when no search is declared or stated. */
 	readonly hold: number;
 	/** The rate each search the response reports is charged at. */
 	readonly ratePer1k: number;
@@ -214,8 +218,12 @@ const ANTHROPIC_WEB_SEARCH_TOOL = "web_search_20250305";
  * The plan of a call whose caller STATES its request's web search tool, in place of the request (the headless
  * controller's `webSearch`): `tool` is OpenAI's tool type and `maxSearches` the request's own cap. It is
  * `planWebSearch` of a request that declares that one tool with that cap, so the hold and the rate follow the same
- * rule as a request `trust()` reads. An OpenAI call that names neither tool is planned at the dearest, the preview
+ * rule as a request `trust()` reads. An OpenAI call that names neither tool is held at the dearest, the preview
  * tool; Anthropic has one tool. `undefined` or `null` states no tool: the plan of a request that declares none.
+ *
+ * The rate is fixed here (`declared`) only when it is known here: the caller named its OpenAI tool, or the model is
+ * Anthropic's, which has one tool at one rate. A call that names none leaves it to the tool its response lists, as
+ * a request that declares none does.
  *
  * An authorize does not say how many responses its settle will sum, so the stated cap is held as stated, up to the most
  * any settle can be charged (`toolUseCeiling` of the most responses one may sum): a caller that settles a window of
@@ -227,7 +235,9 @@ export function planStatedWebSearch(
 	stated: { readonly tool?: unknown; readonly maxSearches?: unknown } | null | undefined,
 ): WebSearchPlan {
 	const most = toolUseCeiling(MAX_AGGREGATED_RESPONSES);
-	if (stated == null) return planSearches(provider, model, {}, most);
+	if (stated == null) {
+		return { ...planSearches(provider, model, {}, most), declared: provider === "anthropic" };
+	}
 	// Each field is read once: the caller's object is not trusted to answer the same twice.
 	const { tool, maxSearches } = stated;
 	const type =
@@ -236,12 +246,16 @@ export function planStatedWebSearch(
 			: tool === "web_search"
 				? "web_search"
 				: "web_search_preview";
-	return planSearches(
+	const plan = planSearches(
 		provider,
 		model,
 		{ tools: [{ type, max_uses: maxSearches }], max_tool_calls: maxSearches },
 		most,
 	);
+	return {
+		...plan,
+		declared: provider === "anthropic" || tool === "web_search" || tool === "web_search_preview",
+	};
 }
 
 /** What one response says about the web searches it made. */
@@ -302,16 +316,23 @@ function reading(
  * A count a caller STATES, as a reading (the headless controller's `webSearches`): held to the same rule as a count
  * read from a response. `undefined` or `null` states none. A `source` other than `"counted"` is the provider's.
  * `responses` is how many provider responses the count sums (the settle's own `responses`): the bound is
- * `toolUseCeiling(responses)`, one response's unless the settle says it sums more.
+ * `toolUseCeiling(responses)`, one response's unless the settle says it sums more. `listed` is the OpenAI web search
+ * tool the caller says the response lists (the dearest, when it lists both): the reading's `listed`, as when the
+ * response is read. Any other value states none.
  */
 export function statedWebSearches(
 	count: unknown,
 	source?: unknown,
 	responses?: unknown,
+	listed?: unknown,
 ): WebSearchReading | undefined {
-	return count == null
-		? undefined
-		: reading(count, source === "counted" ? "counted" : "provider", toolUseCeiling(responses));
+	if (count == null) return undefined;
+	const read = reading(
+		count,
+		source === "counted" ? "counted" : "provider",
+		toolUseCeiling(responses),
+	);
+	return listed === "web_search" || listed === "web_search_preview" ? { ...read, listed } : read;
 }
 
 const asObject = (value: unknown): Record<string, unknown> | undefined =>

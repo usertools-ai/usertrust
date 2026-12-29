@@ -229,6 +229,61 @@ describe("a settle that states the provider's search count", () => {
 		}
 	});
 
+	it("a settle names the tool the response lists, for a call whose authorize named none", async () => {
+		const { base } = await start();
+		const gpt4o = { ...AUTHORIZE, model: "gpt-4o" };
+		const settle = async (authorize: Record<string, unknown>, fields: Record<string, unknown>) => {
+			const auth = await post(base, "/v1/authorize", authorize);
+			return post(base, "/v1/settle", {
+				transferId: auth.json.transferId,
+				...USAGE,
+				webSearches: 3,
+				...fields,
+			});
+		};
+		const none = await settle(gpt4o, {});
+		expect(none.json.toolFees).toEqual(fee(3, 250_000));
+		const listed = await settle(gpt4o, { webSearchTool: "web_search" });
+		expect(listed.status).toBe(200);
+		expect(listed.json.toolFees).toEqual(fee(3, 100_000));
+		expect((none.json.cost as number) - (listed.json.cost as number)).toBe(450);
+		// The tool named at authorize wins.
+		const named = await settle(
+			{ ...gpt4o, webSearch: { tool: "web_search_preview" } },
+			{ webSearchTool: "web_search" },
+		);
+		expect(named.json.toolFees).toEqual(fee(3, 250_000));
+		// An authorize that states a search without its tool names none.
+		const unnamed = await settle(
+			{ ...gpt4o, webSearch: { maxSearches: 4 } },
+			{ webSearchTool: "web_search" },
+		);
+		expect(unnamed.json.toolFees).toEqual(fee(3, 100_000));
+	});
+
+	it("a tool that is not one of the two is a 400 that leaves the hold to be settled", async () => {
+		const { base } = await start();
+		const auth = await post(base, "/v1/authorize", { ...AUTHORIZE, model: "gpt-4o" });
+		const transferId = auth.json.transferId;
+		for (const webSearchTool of ["web_search_20250305", "", 7, null]) {
+			const refused = await post(base, "/v1/settle", {
+				transferId,
+				...USAGE,
+				webSearches: 3,
+				webSearchTool,
+			});
+			expect(refused.status, String(webSearchTool)).toBe(400);
+		}
+		const settled = await post(base, "/v1/settle", {
+			transferId,
+			...USAGE,
+			webSearches: 3,
+			webSearchTool: "web_search",
+		});
+		expect(settled.status).toBe(200);
+		expect(settled.json.toolFees).toEqual(fee(3, 100_000));
+	});
+
 	it("a count of the wrong type is a 400 that leaves the hold to be settled", async () => {
 		const { base } = await start();
 		const auth = await post(base, "/v1/authorize", AUTHORIZE);

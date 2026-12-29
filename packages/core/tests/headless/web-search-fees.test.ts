@@ -513,6 +513,92 @@ describe("web search fees through the headless controller", () => {
 			expect(none.receipt.toolFees).toBeUndefined();
 		});
 
+		describe("the tool the response lists (`webSearchTool`)", () => {
+			const GPT4O = { ...AUTHORIZE, model: "gpt-4o" };
+			const searched = (authorize: AuthorizeParams, settle: SettleParams = {}) =>
+				call(authorize, { ...USAGE, webSearches: 3, ...settle });
+
+			it("a call that named no tool at authorize settles at the rate of the tool its response lists", async () => {
+				const plain = await call(GPT4O, USAGE);
+				const listed = await searched(GPT4O, { webSearchTool: "web_search" });
+				expect(listed.receipt.toolFees).toEqual(fee(3, 100_000));
+				expect(listed.receipt.cost).toBe(plain.receipt.cost + 300);
+				expect(dataOf(listed.audit, "llm_call")[0]?.toolFees).toEqual(fee(3, 100_000));
+				// None listed, or the preview tool: the dearest a search by this model can cost.
+				for (const webSearchTool of [undefined, "web_search_preview"] as const) {
+					const dearest = await searched(GPT4O, { webSearchTool });
+					expect(dearest.receipt.toolFees, String(webSearchTool)).toEqual(fee(3, 250_000));
+					expect(dearest.receipt.cost, String(webSearchTool)).toBe(plain.receipt.cost + 750);
+				}
+			});
+
+			it("the tool named at authorize wins over the settle's", async () => {
+				const preview = await searched(
+					{ ...GPT4O, webSearch: { tool: "web_search_preview" } },
+					{ webSearchTool: "web_search" },
+				);
+				expect(preview.receipt.toolFees).toEqual(fee(3, 250_000));
+				const search = await searched(
+					{ ...GPT4O, webSearch: { tool: "web_search" } },
+					{ webSearchTool: "web_search_preview" },
+				);
+				expect(search.receipt.toolFees).toEqual(fee(3, 100_000));
+			});
+
+			it("an authorize that states a search without its tool names none: the settle's tool sets the rate", async () => {
+				const stated = { ...GPT4O, webSearch: { maxSearches: 4 } };
+				// The hold is what it was: four searches at the dearer rate.
+				expect(await holdOf(stated)).toBe((await holdOf(GPT4O)) + 1000);
+				expect((await searched(stated, { webSearchTool: "web_search" })).receipt.toolFees).toEqual(
+					fee(3, 100_000),
+				);
+				expect(
+					(await searched(stated, { webSearchTool: "web_search_preview" })).receipt.toolFees,
+				).toEqual(fee(3, 250_000));
+				expect((await searched(stated)).receipt.toolFees).toEqual(fee(3, 250_000));
+			});
+
+			it("a value that names neither tool is ignored, and never thrown for", async () => {
+				const none = await searched(GPT4O);
+				for (const raw of ["web_search_20250305", "WEB_SEARCH", "", 7, null, {}, ["web_search"]]) {
+					const ignored = await searched(GPT4O, { webSearchTool: raw as never });
+					expect(JSON.stringify(ignored.records), String(raw)).toBe(JSON.stringify(none.records));
+				}
+			});
+
+			it("it is read once, before the hold is claimed", async () => {
+				let reads = 0;
+				const settle = {
+					...USAGE,
+					webSearches: 3,
+					get webSearchTool() {
+						reads++;
+						return reads === 1 ? ("web_search" as const) : ("web_search_preview" as const);
+					},
+				};
+				const { receipt } = await call(GPT4O, settle);
+				expect(reads).toBe(1);
+				expect(receipt.toolFees).toEqual(fee(3, 100_000));
+			});
+
+			it("absent, the record is what it was; and for Anthropic's model it changes nothing", async () => {
+				const before = await searched(GPT4O);
+				const absent = await searched(GPT4O, { webSearchTool: undefined });
+				expect(JSON.stringify(absent.records)).toBe(JSON.stringify(before.records));
+				for (const authorize of [AUTHORIZE, { ...AUTHORIZE, webSearch: { maxSearches: 5 } }]) {
+					const claude = await searched(authorize);
+					for (const webSearchTool of ["web_search", "web_search_preview"] as const) {
+						const named = await searched(authorize, { webSearchTool });
+						expect(JSON.stringify(named.records)).toBe(JSON.stringify(claude.records));
+					}
+				}
+				// With no searches stated the field says nothing.
+				const plain = await call(GPT4O, USAGE);
+				const alone = await call(GPT4O, { ...USAGE, webSearchTool: "web_search" });
+				expect(JSON.stringify(alone.records)).toBe(JSON.stringify(plain.records));
+			});
+		});
+
 		it("complete counts the caller labels estimated still price the call, and its searches", async () => {
 			const { receipt } = await call(AUTHORIZE, {
 				...USAGE,
@@ -736,6 +822,43 @@ describe("web search fees through the headless controller", () => {
 				fees: fee(1, 100_000, "counted"),
 			},
 			{
+				name: "OpenAI Responses, a stored prompt's tool that only the response lists",
+				client: () =>
+					openaiClient({
+						response: {
+							output: [],
+							tools: [{ type: "web_search" }],
+							usage: { input_tokens: 1200, output_tokens: 340 },
+							tool_usage: { web_search: { num_requests: 3 } },
+						},
+					}).client,
+				path: ["responses"],
+				request: RESPONSE,
+				tools: {},
+				authorize: { model: "gpt-4o" },
+				settle: { ...USAGE, webSearches: 3, webSearchTool: "web_search" },
+				fees: fee(3, 100_000),
+			},
+			{
+				name: "OpenAI Responses, a response that lists both tools",
+				client: () =>
+					openaiClient({
+						response: {
+							output: [],
+							tools: [{ type: "web_search" }, { type: "web_search_preview" }],
+							usage: { input_tokens: 1200, output_tokens: 340 },
+							tool_usage: { web_search: { num_requests: 3 } },
+						},
+					}).client,
+				path: ["responses"],
+				request: RESPONSE,
+				tools: {},
+				// What a caller passes on: the dearest tool the response lists, as the reader gives it.
+				authorize: { model: "gpt-4o" },
+				settle: { ...USAGE, webSearches: 3, webSearchTool: "web_search_preview" },
+				fees: fee(3, 250_000),
+			},
+			{
 				name: "Anthropic, a count that cannot be used",
 				client: () =>
 					anthropicClient({
@@ -794,7 +917,9 @@ describe("web search fees through the headless controller", () => {
 				);
 				// The tokens are estimated differently by the two; what a declared search adds to the hold is not.
 				expect((viaHeadless.held ?? 0) - headlessPlain).toBe(viaTrust.held - plain.held);
-				expect(viaTrust.held - plain.held).toBeGreaterThan(0);
+				// A request that declares no tool reserves nothing for searches, through either.
+				if (Object.keys(c.tools).length > 0) expect(viaTrust.held - plain.held).toBeGreaterThan(0);
+				else expect(viaTrust.held - plain.held).toBe(0);
 			});
 		}
 	});

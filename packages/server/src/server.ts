@@ -98,7 +98,8 @@ const SERVER_CAPABILITIES = Object.freeze([
 	"hold-ttl",
 	// `web-search-fees`: `POST /v1/authorize` accepts `webSearch` (the request declares a provider web search
 	// tool: the hold reserves the fee for its searches) and `POST /v1/settle` accepts `webSearches` (the
-	// provider's count) and `webSearchSource`. The count is charged as one more term of the call's cost and listed
+	// provider's count), `webSearchSource` and `webSearchTool` (the tool the response lists, which sets the rate
+	// when the authorize named none). The count is charged as one more term of the call's cost and listed
 	// in the receipt's `toolFees`. An older server strips the keys: nothing is reserved and no fee is charged.
 	"web-search-fees",
 ]);
