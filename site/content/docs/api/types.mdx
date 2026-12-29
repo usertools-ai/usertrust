@@ -85,6 +85,8 @@ interface TrustReceipt {
   usage?: ReceiptUsage;
   /** The 1-hour share of usage.cacheWriteTokens and its rate. Present only when the call wrote 1h cache. */
   cacheWrite1h?: { tokens: number; ratePer1k: number };
+  /** The provider tool fees in cost. Present only when a fee was charged (see ToolFee). */
+  toolFees?: readonly ToolFee[];
   chunksDelivered?: number;
   actionKind?: ActionKind;
   endpoint?: { class: EndpointClass; runtime: LocalRuntime };
@@ -100,8 +102,8 @@ interface TrustReceipt {
     /** Date-stamped PRICING_TABLE version the rates came from. */
     tableVersion: string;
   };
-  /** How the cost was added up and rounded. Absent on receipts from before 6.0.0. */
-  chargeFormula?: "exact-ceil-1";
+  /** How the cost was added up and rounded. Absent on receipts from before 6.0.0. The second name is on a receipt that carries toolFees. */
+  chargeFormula?: "exact-ceil-1" | "exact-ceil-1+tool-fees";
   budget?: { costCenter: string; remaining: number; fraction?: number };
 }
 ```
@@ -152,7 +154,27 @@ tier appears here as `inputPer1k`, never as `undefined` or `0`. Together with `R
 is the whole reconciliation surface: `max(1, ceil(sum(counts × rates / 1000)))`, added up in whole
 numbers with one rounding at the end (`chargeFormula: "exact-ceil-1"`), reproduces
 `TrustReceipt.cost` exactly, from the record alone. A receipt with no `chargeFormula` was written
-before exact charges and was priced by the earlier float arithmetic (`"float-ceil-0"`).
+before exact charges and was priced by the earlier float arithmetic (`"float-ceil-0"`). A receipt
+whose `chargeFormula` is `"exact-ceil-1+tool-fees"` adds each entry of its `toolFees` to the same sum,
+as `count × ratePer1k`, before the one division and the one rounding.
+
+## ToolFee
+
+One provider tool fee in a receipt's `cost`. See [Web search fees](/docs/api/pricing#web-search-fees).
+
+```ts
+interface ToolFee {
+  tool: "web_search";              // The tool: one use is one search
+  count: number;                   // How many uses were charged
+  ratePer1k: number;               // Usertokens per 1,000 uses (100000 is $10 per 1,000)
+  source: "provider" | "counted";  // The provider's own count, or counted from the response's items
+}
+```
+
+`chargeFormula` was the single literal `"exact-ceil-1"` before this field existed. Code that compares
+it with that one value to decide whether it can recompute a cost stays correct: a receipt with a fee
+names the other value. Code that assigns it to a variable typed as the single literal, or switches
+over it exhaustively, needs the second name added.
 
 ```typescript
 interface AppliedRates {

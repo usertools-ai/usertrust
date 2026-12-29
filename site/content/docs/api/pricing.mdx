@@ -403,7 +403,9 @@ read as the decimal it is written as (at most six decimal places per 1,000 token
 `tokens × ratePer1k` is added up as an integer, and there is **one** division and **one** rounding,
 at the end. The answer is the true ceiling of the true sum, so the order of the tiers cannot move
 it. This is the formula the [receipt schema](https://usertrust.ai/schemas/receipt.v2.schema.json)
-publishes, and a receipt names it in its `chargeFormula` field: `"exact-ceil-1"`.
+publishes, and a receipt names it in its `chargeFormula` field: `"exact-ceil-1"`. A call that was
+charged a provider's fee for web searches names `"exact-ceil-1+tool-fees"`: the same sum with the fee
+as one more term (see [Web search fees](#web-search-fees)).
 
 Receipts written before this version have no `chargeFormula` and were priced by the earlier float
 arithmetic, named `"float-ceil-0"`: each term multiplied then divided, summed as binary floats, then
@@ -532,18 +534,77 @@ per-model rates by design, except `claude-haiku-5-5` and the xAI rows, which are
 Opus 4.8 fast $10 / $50; `speed` is a usage field, not a model id); per-call `ceil` + 1-UT floor
 differs from provider-side aggregation. Estimates never model cache state.
 
-## Provider tool fees are not metered
+## Web search fees
 
-usertrust prices tokens only. Some tools run on the provider's side and carry a fee of their own on
-top of the tokens: web search, file search, code execution and containers, for example. Those fees
-are not in a receipt's `cost`, and they do not count against a budget. The tokens such a call uses
-are priced as usual.
+Some tools run on the provider's side and carry a fee of their own on top of the tokens. usertrust
+charges one of them: web search. A call through `trust()` that searched the web costs its tokens plus
+the provider's fee for each search, added up in one sum and rounded once:
 
-Anthropic and OpenAI each list web search at $10 per 1,000 searches (checked 2026-12-28; OpenAI's
-older `web_search_preview` tool is $25 with models that do not reason). So 1,000 searches add about
-$10 to the provider's bill that usertrust does not show. If your agents search a lot, cap the searches
-in the request (`max_uses` on Anthropic's web search tool, `max_tool_calls` on OpenAI's Responses API)
-and watch the provider's own usage page.
+`cost = max(1, ceil((sum(counts × rates) + searches × ratePer1k) / 1000))`
+
+The fee rate is in usertokens per 1,000 searches, so $10 per 1,000 searches is `100000` and one search
+is 100 usertokens ($0.01).
+
+| Client | Tool in the request | Per 1,000 searches | `ratePer1k` |
+|---|---|---:|---:|
+| Anthropic | `web_search_20250305` and later dated versions | $10 | 100000 |
+| OpenAI Responses | `web_search` | $10 | 100000 |
+| OpenAI Responses | `web_search_preview` with a reasoning model | $10 | 100000 |
+| OpenAI Responses | `web_search_preview` with any other model | $25 | 250000 |
+
+Prices are the providers' list prices, read on 2026-12-28. For `web_search_preview`, a model usertrust
+does not know to be a reasoning model is charged the $25 rate.
+
+**Which calls.** `messages.create`, `messages.stream`, `messages.parse` and their `beta` forms on an
+Anthropic client, and `responses.create` (plain or streamed) on an OpenAI client, at a cloud endpoint.
+A local endpoint is charged no fee.
+
+**How searches are counted.** On Anthropic, the count is `usage.server_tool_use.web_search_requests`.
+A stream reports it as a running total, so the largest figure seen is the count; it is never added
+up. On OpenAI, the count is the response's `tool_usage.web_search.num_requests`. When the response
+carries no such figure, usertrust counts the `web_search_call` items in its output that completed and
+whose action was a search. Opening a page, finding text in a page and a search that failed are not
+counted.
+
+**On the receipt.** A call that was charged a fee carries a root `toolFees` list, and its
+`chargeFormula` is `"exact-ceil-1+tool-fees"`:
+
+```json
+"toolFees": [{ "tool": "web_search", "count": 3, "ratePer1k": 100000, "source": "provider" }],
+"chargeFormula": "exact-ceil-1+tool-fees"
+```
+
+`source` is `"provider"` when the count is the provider's own figure and `"counted"` when usertrust
+counted the items. With `usage` and `pricing`, that is everything the cost was made of, so it can
+still be recomputed from the receipt alone. The audit event carries the same two fields. A call that
+was charged no fee has no `toolFees`, and its receipt and audit event are what they were before.
+
+**The hold.** A request that declares a web search tool reserves room for the fee before the call. If
+the request caps its searches (`max_uses` on an Anthropic web search tool, `max_tool_calls` on OpenAI's
+Responses API), the hold grows by that many searches at the rate above. If it does not, the hold grows
+by 1,000 usertokens ($0.10). That part of the hold is checked against your budget and your policy
+rules like the rest of it. A request with no web search tool reserves exactly what it did before.
+When a call searches more than its hold covers, the ledger posts the hold, the receipt's `cost` is the
+true cost, and a `settlement_shortfall` event records the difference, as for tokens.
+
+**A count that cannot be used.** A count that is not a whole number of at least 0, or is above 10,000
+for one response, is charged no fee. The call's tokens are priced as usual, and a `usage_implausible`
+event records the refused figure with `toolFee: "none"`. `usertrust health` lists such calls.
+
+**What is not charged.**
+
+- Any other tool fee: code execution, file search and containers are not in a receipt's `cost` and do
+  not count against a budget.
+- A web search through OpenAI's Chat Completions API, a Google client, or the headless controller.
+- The fixed block of input tokens OpenAI adds per search with `gpt-4o-mini` and `gpt-4.1-mini`, when
+  the response's usage does not already include it.
+- A search made by a call that is charged its estimate: one with no usage report, an incomplete one, or
+  one whose token counts were refused.
+- A search the provider had not yet reported when a stream was stopped. Anthropic reports the count
+  near the end of a stream, so a stream stopped early is usually charged no fee for searches the
+  provider may still bill.
+
+If your agents search a lot, cap the searches in the request and watch the provider's own usage page.
 
 ## Cost Estimation Flow
 

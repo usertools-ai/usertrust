@@ -586,6 +586,21 @@ persisted spend. Recovery is `docs/runaway-spend.md`.
 and refusing every later call in the vault until the file was hand-edited. The ledger already capped the posted money at the
 hold; the earlier "overstatement is fail-safe" reasoning held for money and not for availability.
 
+**A provider tool fee is one more term of the call's exact sum, never a second charge.**
+`ledger/tool-fees.ts` holds the web search rates (usertokens per 1,000 searches), reads the count and sizes the hold; `costFromRates`
+takes the fee as extra terms of the same `exactSum`, so tokens and fee are rounded up once. A record that was charged a fee carries a ROOT
+`toolFees: [{ tool, count, ratePer1k, source }]` and names `chargeFormula: "exact-ceil-1+tool-fees"`; a record with no fee carries
+neither and stays byte for byte what it was (`tests/govern/no-search-records.test.ts` holds a fixture written before the change). Only
+`trust()` charges it, at a cloud endpoint, for an Anthropic client and for OpenAI's Responses API, and only when a complete provider
+usage report priced the call. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
+whole number `>= 0`, or is above `MAX_TOOL_USES_PER_RESPONSE` (10,000), charges no fee and is recorded on a `usage_implausible` event
+with `toolFee: "none"` (and no `charged`, unless the token counts were refused too); the raw figure never reaches `canonicalize()`.
+The hold grows only when the REQUEST declares a web search tool; the metered pre-call estimate, which is what a call with no usage
+report is charged, never includes it. `packages/verify`'s printout, `packages/ui`'s charge and the weekly report each read `toolFees`
+on their own: change the record and all three change with it.
+*Prevents:* a fee rounded apart from its tokens (one usertoken of drift per call), a cumulative stream count charged several times,
+and a reader that knows only `exact-ceil-1` recomputing a cost that holds a term it cannot see.
+
 **Cost is floored at 1 usertoken and clamped against non-finite input.**
 `costFromRates` treats any token count that is not a finite number `> 0` as `0`, then returns
 `Math.max(1, Math.ceil(...))`.

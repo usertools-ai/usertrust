@@ -64,8 +64,17 @@ The boundary covers the governed client object. It does not cover the original
 client you passed to `trust()`, a client you construct separately, or transports
 that take a client and open their own connection (OpenAI's Realtime and
 Responses WebSocket classes read the client's API key and talk to the provider
-directly). Governed calls price tokens only: server-side tool fees (web search,
-code execution, file search, containers) are not metered.
+directly).
+
+A call through `trust()` that searches the web is charged the provider's fee for
+each search on top of its tokens, on an Anthropic client and on OpenAI's
+Responses API, at a cloud endpoint ("Web search fees" at `/docs/api/pricing`).
+No other server-side tool fee is metered: code execution, file search and
+containers are not in a receipt's `cost`. Nor is a web search made through
+OpenAI's Chat Completions API, a Google client or the headless controller, or by
+a call that is charged its estimate (no usable usage report). A stream stopped
+before the provider reports its searches is charged for the searches it had
+reported by then, which can be none.
 
 A Google client (`@google/genai` 1.52.0 or later) has the same default-deny
 boundary. Its free methods are the reads, lists and deletes (`models.list`,
