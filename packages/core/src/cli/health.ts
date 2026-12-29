@@ -435,9 +435,21 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	//
 	// This is also why the ORDER changed: verification and spend used to be
 	// computed AFTER the score that needed them.
+	//
+	// A chain whose last record is not in the head anchor yet is neither intact nor broken, so with
+	// nothing else wrong the chain is left out of the score, as an unreadable ledger's spend is.
+	const { unsealedTail } = verification;
+	const chainWalkOk = verification.valid || unsealedTail !== undefined;
 	const report = computeEntropyScore(entropyEvents, {
 		budget: { total: config.budget, spent: spent ?? Number.NaN },
-		chain: { valid: verification.valid, errors: [...verification.errors, ...completenessErrors] },
+		...(unsealedTail !== undefined && completenessErrors.length === 0
+			? {}
+			: {
+					chain: {
+						valid: chainWalkOk,
+						errors: [...verification.errors, ...completenessErrors],
+					},
+				}),
 	});
 
 	// THE LINE AND THE HEADLINE READ THE SAME SIGNAL — not two computations of one
@@ -450,7 +462,7 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	const chainSignal = report.signals.find((s) => s.condition === "chain_integrity");
 	// The chain input FAILED (one hit) when verification failed OR an event is missing.
 	const chainInputFailed =
-		!verification.valid || verification.errors.length > 0 || completenessErrors.length > 0;
+		!chainWalkOk || verification.errors.length > 0 || completenessErrors.length > 0;
 	const ambiguousTransfers = (chainSignal?.hits ?? 0) - (chainInputFailed ? 1 : 0);
 	const ambiguousSuffix =
 		ambiguousTransfers > 0
@@ -462,10 +474,17 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 			: missingEvents > 0
 				? `, ${missingEvents} event${missingEvents === 1 ? "" : "s"} MISSING (dead-lettered)`
 				: "";
-	const chainLabel = !verification.valid
+	const chainLabel = !chainWalkOk
 		? `FAILED${completenessLabel}`
-		: `verified${completenessLabel}${ambiguousSuffix}`;
-	const chainStatus = chainSignal?.critical === true ? "[critical]" : "[ok]";
+		: unsealedTail !== undefined
+			? `not sealed yet (record ${unsealedTail.sequence} is not in the anchor)${completenessLabel}${ambiguousSuffix}`
+			: `verified${completenessLabel}${ambiguousSuffix}`;
+	const chainStatus =
+		chainSignal?.critical === true
+			? "[critical]"
+			: unsealedTail !== undefined
+				? "[check again]"
+				: "[ok]";
 
 	// Signal values
 	const policySignal = report.signals.find((s) => s.condition === "policy_violations");
@@ -523,7 +542,8 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 						// I found this by asking, of my own fix, whether the distinction it
 						// draws is drawn on every member of its class. It was drawn on two
 						// of three.
-						chainIntegrity: chainSignal?.critical !== true,
+						chainIntegrity: chainSignal?.critical !== true && unsealedTail === undefined,
+						...(unsealedTail !== undefined ? { unsealedTail } : {}),
 						...(ambiguousTransfers > 0 ? { ambiguousSettlements: ambiguousTransfers } : {}),
 						// null: the dead-letter queue could not be read, so the count is unknown.
 						missingEvents,
@@ -649,7 +669,9 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	const chainColored =
 		chainStatus === "[ok]"
 			? pc.green(`${chainLabel} ${chainStatus}`)
-			: pc.red(`${chainLabel} ${chainStatus}`);
+			: chainStatus === "[check again]"
+				? pc.yellow(`${chainLabel} ${chainStatus}`)
+				: pc.red(`${chainLabel} ${chainStatus}`);
 	console.log(`  Chain integrity:         ${chainColored}`);
 
 	// Signal 4: PII detections

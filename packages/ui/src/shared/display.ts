@@ -10,16 +10,29 @@ import type { SummaryPayload } from "./api.js";
 import { formatUsd, formatUt } from "./format.js";
 import type { LedgerRow } from "./rows.js";
 
-export type ChainStatus = "empty" | "verified" | "broken";
+export type ChainStatus = "empty" | "verified" | "broken" | "unsealed";
 
 /**
  * A failure always wins: `empty` never quiets one. Before this state existed, a project with no vault yet showed a red
  * CHAIN INTEGRITY FAILURE, and an empty audit directory showed "verified".
+ * `unsealed`: the last record is on the chain and the vault's own head anchor does not name it yet. It is neither
+ * verified nor broken, and only while nothing else is wrong.
  */
-export function chainStatus(chain: SummaryPayload["chain"]): ChainStatus {
-	if (!chain.valid) return "broken";
+export function chainStatus(
+	chain: SummaryPayload["chain"] & { unsealedTail?: { sequence: number } | undefined },
+): ChainStatus {
+	if (!chain.valid) {
+		return chain.unsealedTail !== undefined &&
+			chain.errors.length === 0 &&
+			chain.breakIndex === null
+			? "unsealed"
+			: "broken";
+	}
 	return chain.empty ? "empty" : "verified";
 }
+
+/** The line for an `unsealed` chain, under a pill with no tone. The server reads the vault again on its own while it lasts. */
+export const UNSEALED_NOTE = "the last record isn't sealed yet, checking again";
 
 /**
  * When the integrity verdict was last derived from a full read of the vault, in the reader's local time. Between full

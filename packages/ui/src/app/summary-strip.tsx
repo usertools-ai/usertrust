@@ -13,7 +13,7 @@ import {
 } from "react";
 import markUrl from "../../brand/usertrust-mark.svg?inline";
 import type { AtPayload, SummaryPayload } from "../shared/api.js";
-import { windowNote } from "../shared/asof.js";
+import { pastChainStatus, windowNote } from "../shared/asof.js";
 import {
 	budgetAsOf,
 	budgetDisplay,
@@ -27,6 +27,7 @@ import {
 	CHAINED_TITLE,
 	chainStatus,
 	NOT_ANCHORED_NOTE,
+	UNSEALED_NOTE,
 	verifiedAsOf,
 } from "../shared/display.js";
 import {
@@ -630,15 +631,33 @@ export function PastBudgetFact(props: { at: AtPayload }): React.JSX.Element {
 	);
 }
 
+/** The chain's last record is not sealed yet: no verdict, so the pill has no tone, neither the green nor the red one. */
+function UnsealedPill(): React.JSX.Element {
+	return (
+		<span className="ut-pill">
+			<i />
+			not sealed yet
+		</span>
+	);
+}
+
 /**
- * The Integrity fact at a past position, read from `at.chain` only: the server never reads a position as intact when
- * the vault fails for a reason no record marks. "chained", never "verified", as live.
+ * The Integrity fact at a past position, read from `at.chain`: the server never reads a position as intact when the
+ * vault fails for a reason no record marks. "chained", never "verified", as live. The live summary only settles the
+ * unsealed state (`pastChainStatus`).
  */
-function PastIntegrityFact(props: {
-	at: AtPayload;
-	anchorFile: SummaryPayload["anchorFile"];
-}): React.JSX.Element {
+function PastIntegrityFact(props: { at: AtPayload; s: SummaryPayload }): React.JSX.Element {
 	const { chain, pos } = props.at;
+	const status = pastChainStatus(props.at, chainStatus(props.s.chain));
+	if (status === "unsealed")
+		return (
+			<div className="ut-fact">
+				<b>Integrity</b>
+				<UnsealedPill />
+				<FactLine className="ut-sub" text={UNSEALED_NOTE} />
+				<Reserve line="why" />
+			</div>
+		);
 	const why = chain.valid
 		? "the links up to this point are intact"
 		: chain.breakIndex !== null && pos >= chain.breakIndex
@@ -654,7 +673,7 @@ function PastIntegrityFact(props: {
 						chained
 					</span>
 					{/* As live: "chained" is the hash links only, and the vault has no anchor file (today). */}
-					{props.anchorFile !== "present" ? (
+					{props.s.anchorFile !== "present" ? (
 						<FactLine className="ut-sub" text={NOT_ANCHORED_NOTE} />
 					) : (
 						<Reserve line="sub" />
@@ -688,7 +707,7 @@ export function IntegrityFact(props: {
 	anchorLine?: boolean;
 }): React.JSX.Element {
 	const { s } = props;
-	if (props.at !== null) return <PastIntegrityFact at={props.at} anchorFile={s.anchorFile} />;
+	if (props.at !== null) return <PastIntegrityFact at={props.at} s={s} />;
 	const status = chainStatus(s.chain);
 	// In UTC, as every time on the page is: never the reader's own clock or date order.
 	const checked = verifiedAsOf(s.verifiedAt, (d) => formatUtc(d.toISOString()));
@@ -715,9 +734,12 @@ export function IntegrityFact(props: {
 					no events
 				</span>
 			)}
+			{status === "unsealed" && <UnsealedPill />}
 			{/* The pill's line under it, in every state (held empty when it has nothing to say), so the fact keeps its
 			    height. */}
-			{status === "verified" && s.anchorFile !== "present" ? (
+			{status === "unsealed" ? (
+				<FactLine className="ut-sub" text={UNSEALED_NOTE} />
+			) : status === "verified" && s.anchorFile !== "present" ? (
 				<FactLine className="ut-sub" text={NOT_ANCHORED_NOTE} />
 			) : status === "verified" && props.anchorLine === true ? (
 				<FactLine className="ut-sub" text={ANCHOR_RECORDED} />

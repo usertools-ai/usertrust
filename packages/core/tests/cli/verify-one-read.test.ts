@@ -31,7 +31,7 @@ import {
 const seam = vi.hoisted(() => ({
 	afterVerify: undefined as (() => void) | undefined,
 	beforeVerify: undefined as (() => void) | undefined,
-	beforeMirror: undefined as (() => void) | undefined,
+	beforeAnchors: undefined as (() => void) | undefined,
 	fired: 0,
 }));
 
@@ -42,7 +42,7 @@ function fire(hook: (() => void) | undefined): void {
 }
 
 // Every verdict function the CLIs call, wrapped where they call it (calls inside the module are not:
-// the anchored verification's own walk runs unwrapped, and its seam is the anchor mirror's read).
+// the anchored verification's own walk runs unwrapped, and its seam is the anchors' evaluation).
 vi.mock("../../src/audit/verify.js", async (importOriginal) => {
 	const orig = await importOriginal<Record<string, unknown>>();
 	const wrapped: Record<string, unknown> = { ...orig };
@@ -64,16 +64,16 @@ vi.mock("../../src/audit/verify.js", async (importOriginal) => {
 	return wrapped;
 });
 
-// The anchored verification reads the vault's anchor mirror after its walk and before it evaluates
-// the anchors: a log swapped here is one the walk never saw. The standalone verifier has its own copy
-// of the module (the parity contract), with the same seam.
+// The anchored verification evaluates the anchors after its walk: a log swapped here is one the walk
+// never saw. The standalone verifier has its own copy of the module (the parity contract), with the
+// same seam.
 vi.mock("../../src/audit/anchor-verify.js", async (importOriginal) => {
 	const orig = await importOriginal<typeof import("../../src/audit/anchor-verify.js")>();
 	return {
 		...orig,
-		readAnchorMirror: (vaultPath: string) => {
-			fire(seam.beforeMirror);
-			return orig.readAnchorMirror(vaultPath);
+		evaluateAnchoredVault: (input: Parameters<typeof orig.evaluateAnchoredVault>[0]) => {
+			fire(seam.beforeAnchors);
+			return orig.evaluateAnchoredVault(input);
 		},
 	};
 });
@@ -81,9 +81,9 @@ vi.mock("../../../verify/src/anchor-verify.js", async (importOriginal) => {
 	const orig = await importOriginal<typeof import("../../../verify/src/anchor-verify.js")>();
 	return {
 		...orig,
-		readAnchorMirror: (vaultPath: string) => {
-			fire(seam.beforeMirror);
-			return orig.readAnchorMirror(vaultPath);
+		evaluateAnchoredVault: (input: Parameters<typeof orig.evaluateAnchoredVault>[0]) => {
+			fire(seam.beforeAnchors);
+			return orig.evaluateAnchoredVault(input);
 		},
 	};
 });
@@ -99,7 +99,7 @@ beforeEach(() => {
 	process.exitCode = 0;
 	seam.afterVerify = undefined;
 	seam.beforeVerify = undefined;
-	seam.beforeMirror = undefined;
+	seam.beforeAnchors = undefined;
 	seam.fired = 0;
 	vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
 		out.push(args.map(String).join(" "));
@@ -312,7 +312,7 @@ describe("verify: the anchors are checked against the hashes of the events walke
 		const genuine = capture(s.root);
 		// The other chain is what the walk reads; the genuine one returns before the anchors are evaluated.
 		put(await otherChain(), s.root);
-		seam.beforeMirror = () => put(genuine, s.root);
+		seam.beforeAnchors = () => put(genuine, s.root);
 		await verifyRun(s.root, { json: true }, args);
 		expect(seam.fired).toBe(1);
 		const r = json();
@@ -328,7 +328,7 @@ describe("verify: the anchors are checked against the hashes of the events walke
 		const other = await otherChain();
 		const params = { externalAnchorsRaw: [readFileSync(s.storeFile, "utf-8")], trust: s.trust };
 		put(other, s.root);
-		seam.beforeMirror = () => put(genuine, s.root);
+		seam.beforeAnchors = () => put(genuine, s.root);
 		const standalone = standaloneVerifyVaultWithAnchors(s.vaultPath, params);
 		put(other, s.root);
 		const core = coreVerifyVaultWithAnchors(s.vaultPath, params);

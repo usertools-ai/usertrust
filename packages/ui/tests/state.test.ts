@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAuditWriter } from "../../core/src/audit/chain.js";
 import { recordEffectiveBudget } from "../../core/src/budget/effective-record.js";
 import { loadState, readRemoteSettings } from "../src/server/state.js";
+import { chainStatus } from "../src/shared/display.js";
 
 describe("loadState", () => {
 	let tempDir: string;
@@ -63,6 +64,56 @@ describe("loadState", () => {
 		expect(state.summary.chain.errors.join(" ")).toContain("malformed JSON");
 		expect(state.rows).toHaveLength(1);
 		expect(state.rows[0]?.integrity).toBe("verified");
+	});
+
+	/** The anchor as the writer leaves it between its append and its anchor update for the last event. */
+	function anchorOneBehind(): string {
+		const metaPath = `${logPath}.meta`;
+		const sealed = readFileSync(metaPath, "utf-8");
+		const { sequence } = JSON.parse(sealed) as { sequence: number };
+		const last = JSON.parse(readFileSync(logPath, "utf-8").trim().split("\n").at(-1) as string) as {
+			previousHash: string;
+		};
+		writeFileSync(
+			metaPath,
+			JSON.stringify({ lastHash: last.previousHash, sequence: sequence - 1 }),
+		);
+		return sealed;
+	}
+
+	it("the last record not in the anchor yet: no verdict, no error, and a load to be tried again", async () => {
+		await seed(3);
+		const sealed = anchorOneBehind();
+		const state = loadState(vaultPath);
+		expect(state.summary.chain).toMatchObject({
+			valid: false,
+			events: 3,
+			errors: [],
+			breakIndex: null,
+			unsealedTail: { sequence: 3 },
+		});
+		expect(chainStatus(state.summary.chain)).toBe("unsealed");
+		expect(state.summary.verifiedAt).toBeNull();
+		expect(state.verified).toBe(false);
+		// What the watcher retries on, with nothing changed on disk.
+		expect(state.loadSucceeded).toBe(false);
+
+		writeFileSync(`${logPath}.meta`, sealed);
+		const again = loadState(vaultPath);
+		expect(chainStatus(again.summary.chain)).toBe("verified");
+		expect(again.summary.chain).not.toHaveProperty("unsealedTail");
+		expect(again.summary.verifiedAt).not.toBeNull();
+		expect(again.loadSucceeded).toBe(true);
+	});
+
+	it("a changed record beside the unsealed one: broken, and the state is not offered", async () => {
+		await seed(3);
+		anchorOneBehind();
+		tamperLine(1);
+		const { chain } = loadState(vaultPath).summary;
+		expect(chainStatus(chain)).toBe("broken");
+		expect(chain).not.toHaveProperty("unsealedTail");
+		expect(chain.errors.length).toBeGreaterThan(0);
 	});
 
 	it("truncation: break before the visible slice marks every visible row after-break", async () => {

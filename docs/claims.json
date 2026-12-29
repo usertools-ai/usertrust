@@ -1246,6 +1246,121 @@
 					"test": "a vault-written model carrying a forged Merkle row behind a line separator: the real check still reads unanchored"
 				}
 			]
+		},
+		{
+			"id": "live-writer-is-not-an-alarm",
+			"kind": "guarantee",
+			"claim": "Verifying an honest vault while its writer appends reads verified or not sealed, never an anchor mismatch; the comparison used before reports one in the same rounds.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "**Verifying a vault while a process writes to it no longer reports tampering.** A record is appended first and the head sidecar (`events.jsonl.meta`) is updated second, so a check that landed between the two, or that read a record appended after it had read the sidecar, reported `anchor mismatch` (truncation) on an honest log."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "500+ rounds: verified or unsealed, never an alarm; the old rule alarms in the same rounds"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: the anchor written while it looks again: verified"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what: $verdict"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-is-not-verified",
+			"kind": "guarantee",
+			"claim": "A log exactly one correctly chained record past its .meta sidecar reads NOT SEALED: valid false, no error, the record named, exit 1 from both verify commands. Two or more records ahead, a different hash, or a log shorter than its sidecar is an anchor mismatch. quarantine-tail brings the sidecar to the verified head.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "If it still is not, the result is a state of its own, `NOT SEALED`: not verified (`valid: false`, and exit 1 from `usertrust verify` and `usertrust-verify`), with no error listed and the record named in `unsealedTail: { sequence }`. A script that takes an empty `errors` list for a pass must read `valid` instead. Two or more records ahead, a different hash, or a log shorter than its sidecar fail with the same errors as before."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "if the last record is still not in the sidecar it prints `Vault integrity: NOT SEALED`, names the record and exits `1`: not verified, and not a failure."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "run `usertrust audit quarantine-tail`, which brings the sidecar to the verified head. Only one record can be in this state: a log two or more records ahead of its sidecar fails."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "Decide on `valid`, not on an empty `errors` list: an unsealed last record is not an error, and it is not verified either."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: between the append and the anchor: unsealed; anchored later: verified"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust verify, %s: exit 1, the line, no FAILED, and the field in --json"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust-verify: exit 1 and the line, in every mode; a transaction not found stays exit 2"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: a second record lands with the anchor still behind both: the alarm"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "quarantine-tail, with no torn line, brings the anchor to the head and says so"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "one behind, on the hash the last event links to: both not valid, no error, the event named"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "$what: both alarm, in the same words"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-does-not-say-who",
+			"kind": "caveat",
+			"claim": "NOT SEALED does not say who wrote the last record: one correctly chained record appended by hand, or a sidecar put back by exactly one record, reads the same as a writer stopped between its two steps.",
+			"statements": [
+				{
+					"file": "LIMITATIONS.md",
+					"text": "If the sidecar has not caught up after the check looks again for a moment, that reads `NOT SEALED`: exit 1, not verified, with the record named. Someone who can write to the log can produce the same picture by appending one correctly chained record of their own (its hash needs no key), or by putting the sidecar back by exactly one record, and the check cannot tell that from a writer stopped halfway. It allows one record only: two or more ahead, a different hash, or a log shorter than its sidecar is still reported as an anchor mismatch."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: between the append and the anchor: unsealed; anchored later: verified"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "one behind, on the hash the last event links to: both not valid, no error, the event named"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust verify, %s: exit 1, the line, no FAILED, and the field in --json"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "$what: both alarm, in the same words"
+				}
+			]
 		}
 	],
 	"nonclaims": [

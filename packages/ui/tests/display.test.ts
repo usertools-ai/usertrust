@@ -10,6 +10,7 @@ import {
 	ESTIMATED_TITLE,
 	listState,
 	transferView,
+	UNSEALED_NOTE,
 	usageView,
 	verifiedAsOf,
 	windowNotice,
@@ -46,6 +47,21 @@ describe("chainStatus", () => {
 	it("an invalid chain is BROKEN, even with no events and even if flagged empty", () => {
 		expect(chainStatus({ ...chain, valid: false, empty: false })).toBe("broken");
 		expect(chainStatus({ ...chain, valid: false, empty: true })).toBe("broken");
+	});
+
+	it("a last record the anchor does not name yet is UNSEALED: not verified, not broken", () => {
+		const unsealed = {
+			...chain,
+			events: 3,
+			valid: false,
+			empty: false,
+			unsealedTail: { sequence: 3 },
+		};
+		expect(chainStatus(unsealed)).toBe("unsealed");
+		// It never quiets anything else that is wrong.
+		expect(chainStatus({ ...unsealed, errors: ["anything"] })).toBe("broken");
+		expect(chainStatus({ ...unsealed, breakIndex: 1 })).toBe("broken");
+		expect(UNSEALED_NOTE).toBe("the last record isn't sealed yet, checking again");
 	});
 });
 

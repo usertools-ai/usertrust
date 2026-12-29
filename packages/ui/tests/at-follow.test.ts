@@ -252,6 +252,27 @@ describe("AtFollower", () => {
 		expect(h.views.length).toBe(published);
 	});
 
+	it("a re-read that turns broken into unsealed, or back, is shown, though neither is valid or names a break", async () => {
+		const broken = { valid: false, breakIndex: null };
+		const unsealed = { ...broken, unsealedTail: { sequence: 100 } };
+		const h = harness();
+		h.follower.want(40);
+		h.calls[0]?.resolve(at({ pos: 40, chain: broken }));
+		await h.flush();
+		for (const [i, chain] of [unsealed, broken].entries()) {
+			h.follower.refresh();
+			h.calls[i + 1]?.resolve(at({ pos: 40, chain }));
+			await h.flush();
+			expect(h.last().at?.chain).toEqual(chain);
+		}
+		// The same state again changes nothing.
+		const before = h.last().at;
+		h.follower.refresh();
+		h.calls[3]?.resolve(at({ pos: 40, chain: { ...broken } }));
+		await h.flush();
+		expect(h.last().at).toBe(before);
+	});
+
 	it("a re-read that changes where the budget came from or when is shown, though its figure is the same", async () => {
 		const budget = (over: Partial<AtPayload["budget"]>): AtPayload["budget"] => ({
 			ut: 1_000_000,

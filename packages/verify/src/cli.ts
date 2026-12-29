@@ -323,6 +323,11 @@ async function buildAnchorParams(): Promise<AnchorVerifyParams> {
 	};
 }
 
+/** The verdict for a chain whose last record is not in the head anchor yet: what it means, and what to do. */
+function describeUnsealedTail(tail: { sequence: number }): string {
+	return `NOT SEALED: record ${tail.sequence} is on the chain but not yet recorded in the anchor. Run usertrust-verify again. If this stays, the writer stopped between the two steps: \`usertrust audit quarantine-tail\` brings the anchor to the verified head.`;
+}
+
 function printAnchorSection(result: AnchoredVaultVerificationResult): void {
 	const a = result.anchoring;
 	if (result.anchorState === "UNANCHORED") {
@@ -389,7 +394,9 @@ if (txId !== undefined) {
 	// drain it, so a long error list reached `| tool` truncated, losing the named range appended last.
 	writeAllSync(
 		1,
-		`${result.receipt}\n${result.errors.map((error) => `  - ${forDisplay(error)}\n`).join("")}`,
+		`${result.receipt}\n${result.errors.map((error) => `  - ${forDisplay(error)}\n`).join("")}${
+			result.unsealedTail !== undefined ? `${describeUnsealedTail(result.unsealedTail)}\n` : ""
+		}`,
 	);
 	// Exit 0: verified, 1: tampered/corrupted, 2: not found
 	if (!result.found) process.exit(2);
@@ -413,6 +420,8 @@ if (!anchorMode) {
 	const result = verifiedOrFail(() => verifyVault(vaultPath));
 	if (result.valid) {
 		console.log("Vault integrity: VERIFIED (UNANCHORED — internal consistency only)");
+	} else if (result.unsealedTail !== undefined) {
+		console.log(`Vault integrity: ${describeUnsealedTail(result.unsealedTail)}`);
 	} else {
 		console.log("Vault integrity: FAILED");
 		for (const error of result.errors) {
@@ -438,6 +447,8 @@ if (result.valid) {
 			? `Vault integrity: VERIFIED (${result.anchoring.anchorSource === "external" ? "externally anchored" : "vault-mirror anchors only"})`
 			: `Vault integrity: VERIFIED (${result.anchorState})`,
 	);
+} else if (result.unsealedTail !== undefined) {
+	console.log(`Vault integrity: ${describeUnsealedTail(result.unsealedTail)}`);
 } else {
 	console.log(`Vault integrity: FAILED (${result.anchorState})`);
 	for (const error of result.errors) {

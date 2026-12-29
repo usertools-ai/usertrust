@@ -529,6 +529,10 @@ function loadPass(
 	const tip = tipHash(events);
 	const noUniqueTip = tip === undefined && events.some((e) => typeof e.hash === "string");
 	const verified = loadSucceeded && readValid && !noUniqueTip;
+	// The last record is not in the head anchor yet, and nothing else is wrong. No verdict was reached, so the load
+	// counts as one that did not succeed: that is what makes the watcher read the vault again without waiting for a change.
+	const unsealedTail =
+		integrity.valid && errors.length === 0 && !deletionDetected ? vault.unsealedTail : undefined;
 
 	// Kept before the slice's re-derivation below, which moves the index to the first row held.
 	const fullBreakIndex = integrity.breakIndex;
@@ -576,12 +580,13 @@ function loadPass(
 				empty: valid && events.length === 0,
 				breakIndex: fullBreakIndex,
 				errors,
+				...(unsealedTail !== undefined ? { unsealedTail } : {}),
 			},
 			anchorFile: anchorFile(vaultPath),
 			remote: readRemoteSettings(vaultPath),
 			rowCount: rows.length,
 			truncated,
-			verifiedAt: loadSucceeded ? new Date().toISOString() : null,
+			verifiedAt: loadSucceeded && unsealedTail === undefined ? new Date().toISOString() : null,
 		},
 		lastHash: events.at(-1)?.hash ?? GENESIS,
 		lastSequence:
@@ -623,7 +628,7 @@ function loadPass(
 							evidence.events,
 					}
 				: undefined,
-		loadSucceeded,
+		loadSucceeded: loadSucceeded && unsealedTail === undefined,
 		verified,
 	};
 	loadSeam.afterPass?.({ consistent, readSucceeded, contained });

@@ -238,6 +238,17 @@ const REGISTRY: Readonly<Record<string, ParseSiteDisposition>> = {
 	// The parity contract holds the two implementations byte-identical and §13 rules
 	// a split worse than a shared bug, so any change here is a coordinated
 	// core+verify ship. Per-file disposition is tracked internally, not in this repo.
+	// The one mirrored file that does check its literals: a record appended during a check is judged
+	// here first, and only the writer's own bytes are accepted.
+	"anchor-relation.ts": {
+		sites: 2,
+		policy:
+			"`parses` — asks only whether a last line is finished; the parsed value is discarded, so no " +
+			"number leaves it. `verifiedHash` — an appended record's `sequence` is compared with its " +
+			"position and every number in it is re-hashed, so the line must equal its own canonical " +
+			"form byte for byte: a literal `JSON.parse` rounds is not accepted, and the whole log is " +
+			"read again by the walk in index.ts or verify.ts, under the disposition written there.",
+	},
 	"index.ts": {
 		sites: 3,
 		policy:

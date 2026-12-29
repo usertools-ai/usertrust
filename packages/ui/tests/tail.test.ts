@@ -101,6 +101,42 @@ describe("live tail", () => {
 		expect(rows.some((r) => r.transferId === "tx_live")).toBe(true);
 	});
 
+	it("a last record not in the anchor yet is looked at again with nothing changed, and turns verified once it is", async () => {
+		const metaPath = join(tempDir, ".usertrust", "audit", "events.jsonl.meta");
+		const sealed = readFileSync(metaPath, "utf-8");
+		writeFileSync(metaPath, JSON.stringify({ lastHash: "0".repeat(64), sequence: 0 }));
+		const retry = __tailTestSeam.failedReadRetryMs;
+		__tailTestSeam.failedReadRetryMs = 200;
+		try {
+			ui = await createUiServer(tempDir, { port: 0 });
+			const chainOf = (data: string) =>
+				(JSON.parse(data) as { chain: Record<string, unknown> }).chain;
+			const again = await readSse(
+				ui.port,
+				(name) => name === "summary",
+				async () => {},
+				10_000,
+			);
+			expect(chainOf(again.data)).toMatchObject({
+				valid: false,
+				errors: [],
+				unsealedTail: { sequence: 1 },
+			});
+			writeFileSync(metaPath, sealed);
+			const deadline = Date.now() + 10_000;
+			let chain: Record<string, unknown> = {};
+			while (Date.now() < deadline && chain.valid !== true) {
+				const res = await fetch(`http://127.0.0.1:${ui.port}/api/summary`);
+				chain = chainOf(await res.text());
+				await new Promise((r) => setTimeout(r, 50));
+			}
+			expect(chain).toMatchObject({ valid: true, errors: [] });
+			expect(chain).not.toHaveProperty("unsealedTail");
+		} finally {
+			__tailTestSeam.failedReadRetryMs = retry;
+		}
+	}, 30_000);
+
 	it("red-first (deletion read as a first run): deleting the audit directory under an open dashboard turns it red", async () => {
 		ui = await createUiServer(tempDir, { port: 0 });
 		const { data } = await readSse(

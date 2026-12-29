@@ -11,6 +11,7 @@ import {
 	chainAt,
 	createCutter,
 	cutRows,
+	pastChainStatus,
 	pastRows,
 	rowsAsAnswered,
 	vaultKey,
@@ -180,6 +181,30 @@ describe("chainAt", () => {
 	it("the list's chain at T is the position's, never the live verdict", () => {
 		expect(chainAt(at({ chain: { valid: true, breakIndex: null } }))).toBe("verified");
 		expect(chainAt(at({ chain: { valid: false, breakIndex: 3 } }))).toBe("broken");
+	});
+
+	const tail = { unsealedTail: { sequence: 5 } };
+	const unsealed = at({ chain: { valid: false, breakIndex: null, ...tail } });
+
+	it("an unsealed last record is neither, and a break beside it is broken", () => {
+		expect(chainAt(unsealed)).toBe("unsealed");
+		expect(chainAt(at({ chain: { valid: false, breakIndex: 3, ...tail } }))).toBe("broken");
+	});
+
+	it("beside a newer summary: never unsealed over a broken vault, never verified over an unsealed one", () => {
+		const intact = at();
+		const broken = at({ chain: { valid: false, breakIndex: null } });
+		expect(pastChainStatus(unsealed, "unsealed")).toBe("unsealed");
+		expect(pastChainStatus(unsealed, "broken")).toBe("broken");
+		expect(pastChainStatus(unsealed, "verified")).toBe("unsealed");
+		expect(pastChainStatus(intact, "unsealed")).toBe("unsealed");
+		expect(pastChainStatus(intact, "verified")).toBe("verified");
+		// A position before a break is still intact while the whole vault is broken.
+		expect(pastChainStatus(at({ chain: { valid: true, breakIndex: 3 } }), "broken")).toBe(
+			"verified",
+		);
+		for (const live of ["verified", "unsealed", "broken", "empty"] as const)
+			expect(pastChainStatus(broken, live)).toBe("broken");
 	});
 });
 

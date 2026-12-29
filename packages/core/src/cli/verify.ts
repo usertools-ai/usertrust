@@ -494,6 +494,11 @@ function printIncompleteness(d: ChainDeadLetters | ChainDeadLettersUnreadable): 
 	}
 }
 
+/** The line for a chain whose last record is not in the head anchor yet: what it means, and what to do. */
+function describeUnsealedTail(tail: { sequence: number }): string {
+	return `NOT SEALED: record ${tail.sequence} is on the chain but not yet recorded in the anchor. Run \`usertrust verify\` again. If this stays, the writer stopped between the two steps: \`usertrust audit quarantine-tail\` brings the anchor to the verified head.`;
+}
+
 export async function run(rootDir?: string, opts?: CliOptions, args?: string[]): Promise<void> {
 	const json = opts?.json === true;
 
@@ -649,6 +654,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 						...(receipts !== undefined ? { receipts } : {}),
 						chainLength: result.chainLength,
 						errors: result.errors,
+						...(result.unsealedTail !== undefined ? { unsealedTail: result.unsealedTail } : {}),
 						merkleRoot: result.merkleRoot,
 						anchorState: result.anchorState,
 						anchoring: result.anchoring,
@@ -662,6 +668,8 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 		}
 		if (result.valid) {
 			console.log(pc.green(`Chain verified: ${result.chainLength} events, all hashes valid.`));
+		} else if (result.unsealedTail !== undefined) {
+			console.log(pc.yellow(describeUnsealedTail(result.unsealedTail)));
 		} else {
 			console.log(pc.red(`Chain verification FAILED: ${result.errors.length} error(s) found.`));
 			for (const err of result.errors) {
@@ -713,6 +721,7 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 					...(receipts !== undefined ? { receipts } : {}),
 					chainLength: result.chainLength,
 					errors: result.errors,
+					...(result.unsealedTail !== undefined ? { unsealedTail: result.unsealedTail } : {}),
 					merkleRoot: result.merkleRoot,
 					anchorState: "UNANCHORED",
 					vaultPath: verifiedVault,
@@ -736,7 +745,11 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 			),
 		);
 	} else {
-		console.log(pc.red(`Chain verification FAILED: ${result.errors.length} error(s) found.`));
+		console.log(
+			result.unsealedTail !== undefined
+				? pc.yellow(describeUnsealedTail(result.unsealedTail))
+				: pc.red(`Chain verification FAILED: ${result.errors.length} error(s) found.`),
+		);
 		console.log(`Events checked: ${result.chainLength}`);
 		for (const err of result.errors) {
 			console.log(pc.red(`  - ${scrubForTerminal(err)}`));
