@@ -1,7 +1,7 @@
 {
 	"name": "usertrust",
 	"version": "6.2.0",
-	"description": "Financial governance for AI agents. Every LLM call becomes an immutable, auditable transaction.",
+	"description": "Open source budget limits for AI calls, in TypeScript. Refuses a call before it is sent when its estimated cost is over your spending limit, and keeps a tamper-evident record.",
 	"license": "Apache-2.0",
 	"author": "Usertools, Inc. <hello@usertools.ai> (https://usertrust.ai)",
 	"homepage": "https://usertrust.ai",
