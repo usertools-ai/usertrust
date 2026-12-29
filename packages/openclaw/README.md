@@ -62,7 +62,7 @@ agent call → OpenClaw → usertrust wrapStreamFn
 | `aliases` | `string[]` | Provider ids whose `wrapStreamFn` this plugin attaches to. Default: `anthropic`, `openai`, `google` — the `Model.provider` values live OpenClaw/pi-ai calls actually use. Not `openai-completions` / `openai-responses` (those are API transports on `model.api`). Pass `[]` to wrap only calls routed to `id`. |
 | `costCenters` | `object` | Operator-declared tool→envelope attribution + scarcity injection. See below. Absent: no attribution, no scarcity block. |
 
-A provider's web search fee is charged when the host hands the provider's own stream chunk through: its search count is passed to the settle, and a web search tool among the request's tools is stated at authorize so the hold reserves for it. The pinned host's own events carry no search count, so a call through them is charged for its tokens only.
+A provider's web search fee is charged when the host hands the provider's own stream chunk through: its search count is passed to the settle, with the web search tool the response itself lists (which sets the rate when the request showed none, as with a stored prompt's tool), and a web search tool among the request's tools is stated at authorize so the hold reserves for it. The pinned host's own events carry no search count, so a call through them is charged for its tokens only.
 
 Budget enforcement is **pre-spend**: because a stream's cost isn't known until it finishes, the estimate assumes the model's full output budget, so calls are denied conservatively rather than allowed to overshoot. Size `budget` accordingly.
 

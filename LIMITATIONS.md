@@ -90,9 +90,12 @@ can be none.
 
 What the integrations on the headless controller cover:
 
-- `usertrust-server` passes `webSearch` and `webSearches` through, and lists
-  `web-search-fees` in its capabilities. An older server strips both and
-  charges no fee.
+- `usertrust-server` passes `webSearch`, `webSearches` and `webSearchTool`
+  through, and lists `web-search-fees` in its capabilities. An older server
+  strips them and charges no fee.
+- An OpenAI call through the controller that names its tool neither at
+  authorize nor at settle is charged at the dearest rate for its model: the
+  controller sees neither the request nor the response.
 - The Claude Code plugin, with a server, sends the count a transcript response
   states, and states the same count at authorize so the hold covers the fee.
   The searches of Claude Code's own WebSearch tool are not in any transcript response and are

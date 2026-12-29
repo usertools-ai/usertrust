@@ -622,7 +622,9 @@ them, so a `toolFees` count can be above 10,000 on such a record.
 
 [`createGovernor()`](/docs/api/governor#web-searches) charges the same fee by the same rule, from what
 the caller states: `webSearch` at `authorize()` for the hold, and `webSearches` at `settle()` for the
-count. The provider is the model's maker, read from the model id.
+count. The provider is the model's maker, read from the model id. For an OpenAI call that named no tool
+at `authorize()`, `webSearchTool` at `settle()` names the tool the response lists, and the rate is that
+tool's, as above.
 
 - **usertrust-server** takes the same fields on `POST /v1/authorize` and `POST /v1/settle`, and lists
   `web-search-fees` in `/v1/health` `capabilities`. An older server strips the fields, reserves nothing
@@ -633,7 +635,8 @@ count. The provider is the model's maker, read from the model id.
   request that is not written to the transcript as a response, so they are not sent; the plugin's daily
   limit counts their fee.
 - **The openclaw integration** passes on the count of a provider's own stream chunk when the host
-  hands one through, and states a web search tool it finds among the request's tools. The host's own
+  hands one through, with the web search tool that response lists, and states a web search tool it
+  finds among the request's tools. The host's own
   events carry no search count, so a call through them is charged no fee.
 - **The OpenShell integration** reports no searches, and its calls are charged no fee.
 

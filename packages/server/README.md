@@ -148,7 +148,11 @@ on top of its tokens. `/v1/authorize` takes `webSearch`: `{ "tool": "web_search"
 or a flat 1,000 usertokens ($0.10) when no usable cap is stated. `/v1/settle` takes `webSearches`, the
 count the provider reports (Anthropic's `usage.server_tool_use.web_search_requests`, or
 `tool_usage.web_search.num_requests` on OpenAI's Responses API; in a stream the last, largest one, never
-a sum), and `webSearchSource` (`"provider"`, the default, or `"counted"`). The fee is one more term of
+a sum), `webSearchSource` (`"provider"`, the default, or `"counted"`) and `webSearchTool`, the OpenAI
+web search tool the response lists in its own `tools` (`"web_search"` or `"web_search_preview"`, the
+preview one when it lists both; any other value is a `400`). A tool named at authorize sets the rate;
+when none was named there, `webSearchTool` does, and with neither the searches are charged at the
+dearest rate for the model. The fee is one more term of
 the call's cost, and the receipt lists it in `toolFees` with `chargeFormula: "exact-ceil-1+tool-fees"`.
 It applies to a model that is Anthropic's or OpenAI's own, at a cloud endpoint, when the settle reports
 complete token counts. A count that is not a whole number from 0 to 10,000 still settles the tokens: no

@@ -597,7 +597,9 @@ held nor charged), and only when a complete provider usage report priced the cal
 functions from what its caller STATES (`AuthorizeParams.webSearch`, `SettleParams.webSearches`): the provider is the model's maker
 (`webSearchProviderOf`), the plan is fixed at authorize and kept on the capture, and the server, openclaw and the Claude Code plugin
 only pass the two fields on (the server behind the `web-search-fees` capability). A new caller reuses `planStatedWebSearch` and
-`statedWebSearches`; it never writes a second copy of a rate or a bound. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
+`statedWebSearches`; it never writes a second copy of a rate or a bound. The rate of a stated call is `webSearchSettleRate`'s, as in `trust()`:
+fixed at authorize when the caller names its tool (`webSearch.tool`; Anthropic's is always fixed), else that of the tool the response lists, which
+a settle states as `webSearchTool` and a reading carries as `listed`. A path that reads a response passes `listed` on; it never drops it. A stream's count is a running total: the largest reading stands, never the sum. A count that is not a
 whole number `>= 0`, or is above `MAX_TOOL_USES_PER_RESPONSE` (10,000), charges no fee and is recorded on a `usage_implausible` event
 with `toolFee: "none"` (and no `charged`, unless the token counts were refused too); the raw figure never reaches `canonicalize()`.
 The bound is per response: a headless settle that states `responses` sums that many, so its count is held to `toolUseCeiling(responses)`,
