@@ -444,10 +444,10 @@ describe("counting", () => {
 		});
 
 		/** Start a hook that pauses while it saves, and wait until it has. `go` lets it finish. */
-		async function paused(where: string, event = "Stop") {
+		async function paused(where: string, event = "Stop", session = "s1") {
 			const [stopped, go] = [join(home, `paused-${where}`), join(home, `go-${where}`)];
 			const helper = pathToFileURL(join(import.meta.dirname, "helpers", "pause-save.mjs")).href;
-			const ran = fire(event, call(), {
+			const ran = fire(event, call(session), {
 				...LIMIT_20,
 				NODE_OPTIONS: `${PRELOADS} --import=${helper}`,
 				TEST_PAUSE: where,
@@ -527,6 +527,106 @@ describe("counting", () => {
 			expect((await fire("SessionEnd", { ...base(), reason: "other" })).code).toBe(0);
 			expect((await saved()).cost).toBe(30_000);
 			expect(await today("s1")).toBe("$3.00");
+		});
+
+		describe("what was saved beside the session's file", () => {
+			const day = () => join(stateDir(), dayOf(now).name);
+			const states = async () =>
+				(await readdir(day())).filter((name) => /^session-.*\.json$/.test(name)).sort();
+			/** Save beside s1's file what it holds and `more`, as a hook that could not have the lock does. */
+			async function beside(more: Record<string, unknown>, tag = "a") {
+				const file = (await states()).find((name) => name.length === 45) as string;
+				const state = JSON.parse(await readFile(join(day(), file), "utf-8"));
+				const name = file.replace(".json", `-${tag.repeat(12)}.json`);
+				const messages = { ...state.messages, ...(more.messages as object) };
+				await writeFile(join(day(), name), JSON.stringify({ ...state, ...more, messages }));
+				return name;
+			}
+			const told = async (session: string) => {
+				await append(transcript(session), response(`${session}_1`, 1));
+				return (await fire("PreToolUse", call(session))).answer?.systemMessage;
+			};
+			beforeEach(async () => {
+				await append(transcript("s1"), response("m1", 1));
+				await fire("Stop", base());
+			});
+
+			it("a count that ran out of time with the lock taken is not told of once all is counted", async () => {
+				const lock = join(day(), `${(await states())[0]}.lock`);
+				await mkdir(lock);
+				await append(transcript("s1"), response("m2", 2));
+				const none = { ...LIMIT_20, CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS: "1" };
+				await fire("SessionEnd", { ...base(), reason: "other" }, none);
+				expect(await told("s2")).toContain("(out of time)");
+				await rm(lock, { recursive: true });
+				expect(await today("s1")).toBe("$4.00");
+				expect(await told("s3")).toBeUndefined();
+				expect((await saved()).cost).toBe(50_000);
+			});
+
+			it("with nothing new to count, it is taken in and removed: its costs, its prompt and what it lost", async () => {
+				const messages = { m1: [10_000, now, 0], m7: [40_000, now, 0] };
+				await beside({ messages, unread: "out of time", prompt: now + 1 });
+				await beside({ lost: "damaged line" }, "b");
+				await fire("PostToolUse", call());
+				expect(await states()).toHaveLength(3);
+				await fire("PreToolUse", call());
+				const [file, ...others] = await states();
+				expect(others).toEqual([]);
+				const state = JSON.parse(await readFile(join(day(), file as string), "utf-8"));
+				expect(state).toMatchObject({ messages, prompt: now + 1, lost: "damaged line" });
+				expect(state.unread).toBeUndefined();
+				expect((await saved()).cost).toBe(50_000);
+				expect(await told("s2")).toContain("(damaged line)");
+			});
+
+			it("one that cannot be read is left, and still told of", async () => {
+				const name = await beside({});
+				await writeFile(join(day(), name), "");
+				await append(transcript("s1"), response("m2", 2));
+				await fire("Stop", base());
+				expect(await states()).toContain(name);
+				expect(await told("s2")).toContain("(damaged)");
+			});
+
+			it("one that appears during the save is left for the next", async () => {
+				await beside({});
+				await append(transcript("s1"), response("m2", 2));
+				const finish = await paused("rename");
+				const later = await beside({ messages: { m7: [40_000, now, 0] } }, "b");
+				await finish();
+				expect((await states()).slice(0, -1)).toEqual([later]);
+				expect((await saved()).cost).toBe(70_000);
+				await fire("Stop", base());
+				expect(await states()).toHaveLength(1);
+				expect((await saved()).cost).toBe(70_000);
+			});
+
+			it("with the lock taken it stays, and no more are saved for it", async () => {
+				await mkdir(join(day(), `${(await states())[0]}.lock`));
+				const name = await beside({ messages: { m7: [40_000, now, 0] } });
+				expect(await today("s1")).toBe("$5.00");
+				expect(await states()).toHaveLength(2);
+				// Nor is it removed for what is saved beside it: a reader may have listed it, and not that.
+				await append(transcript("s1"), response("m2", 2));
+				expect(await today("s1")).toBe("$7.00");
+				expect(await states()).toHaveLength(3);
+				expect(await states()).toContain(name);
+			});
+
+			it.each([true, false])(
+				"a session that reads while it is taken in misses nothing (the main file there before: %s)",
+				async (there) => {
+					const [file] = await states();
+					await beside({ messages: { m7: [40_000, now, 0] } });
+					if (!there) await rm(join(day(), file as string));
+					await append(transcript("s2"), response("m9", 1));
+					const finish = await paused("beside", "Stop", "s2");
+					await fire("Stop", base("s1"));
+					expect(await states()).toHaveLength(2);
+					expect((await finish()).answer?.systemMessage).toContain("today $6.00");
+				},
+			);
 		});
 	});
 

@@ -25,8 +25,11 @@
 // the other had read further, those bytes are read again and count nothing twice, while its offset
 // for a transcript since replaced by a shorter one would skip some. The session's lock keeps another
 // save from landing between that look and the rename. A hook that cannot have the lock soon (its
-// holder is slow, or was killed) saves beside the file instead, as `session-<hash>-<random>.json`:
-// the day's total adds every such file, and the hooks after it only read those bytes again.
+// holder is slow, or was killed) saves beside the file instead, as `session-<hash>-<random>.json`,
+// and the day's total adds every such file. The session's next hook that has the lock takes in what
+// those files hold, but for their `unread`, which its own count decides afresh. It writes the main
+// file first and only then removes the ones it read: killed in between, it leaves costs the next hook
+// takes in again under the same ids. One that cannot be read is left, and told of.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
@@ -47,8 +50,8 @@ const MAX_LINE = 64 << 20;
 const READ_MS = 4_000;
 /** How long a save waits for another hook's: many times what one takes. */
 const LOCK_WAIT_MS = 500;
-/** A session's state file, or one saved beside it. */
-const STATE_FILE = /^session-[0-9a-f]{32}(?:-[0-9a-f]{12})?\.json$/;
+/** A session's state file, or one saved beside it: its session's name, and what one beside adds. */
+const STATE_FILE = /^(session-[0-9a-f]{32})(-[0-9a-f]{12})?\.json$/;
 
 /** The local calendar day of a time, `shift` days away: its name, and its first and last ms. */
 export function dayOf(ms, shift = 0) {
@@ -316,6 +319,29 @@ async function readState(path) {
 /** This session's own file, or null when there is none to use: its transcripts are then read again. */
 const ownState = (path) => readState(path).catch(() => null);
 
+/** What this session's hooks saved beside its file, as `{ path, state }`: each one that can be read. */
+async function savedBeside(dir, own) {
+	const names = await readdir(dir).catch(() => []);
+	const beside = names.filter((name) => {
+		const [, session, added] = STATE_FILE.exec(name) ?? [];
+		return session === own && added !== undefined;
+	});
+	const read = beside.map(async (name) => {
+		const path = join(dir, name);
+		return { path, state: await ownState(path) };
+	});
+	return (await Promise.all(read)).filter(({ state }) => state !== null);
+}
+
+/** Add to `state` what another hook of the session saved: all but how far it read, and `unread`. */
+function addSaved(state, saved) {
+	state.prompt = Math.max(state.prompt, saved.prompt);
+	state.lost ??= saved.lost;
+	for (const [id, [cost, at, estimated]] of saved.messages) {
+		takeCost(state, at, id, { cost, estimated });
+	}
+}
+
 /** Why something could not be read, in a word or two: an error's code, or its fixed text. */
 const whyOf = (err) => String(err?.code ?? err?.message ?? "error");
 
@@ -326,7 +352,9 @@ const whyOf = (err) => String(err?.code ?? err?.message ?? "error");
  * saved, when the session's own transcript is what could not be read.
  */
 export async function countSession(input, day, dir, deadline = Date.now() + READ_MS) {
-	const path = join(dir, `session-${hashOf(input.session_id)}.json`);
+	const own = `session-${hashOf(input.session_id)}`;
+	const path = join(dir, `${own}.json`);
+	const beside = await savedBeside(dir, own);
 	const state = (await ownState(path)) ?? {
 		v: 1,
 		offsets: {},
@@ -334,6 +362,7 @@ export async function countSession(input, day, dir, deadline = Date.now() + READ
 		prompt: 0,
 		messages: new Map(),
 	};
+	for (const saved of beside) addSaved(state, saved.state);
 	const before = state.unread;
 	state.unread = undefined;
 	const skip = (why) => {
@@ -358,7 +387,8 @@ export async function countSession(input, day, dir, deadline = Date.now() + READ
 			if (err?.code !== "ENOENT") skip(whyOf(err));
 		}
 	}
-	if (changed || state.unread !== before) await save(path, state, deadline);
+	const isNew = changed || state.unread !== before;
+	if (isNew || beside.length > 0) await save(path, state, { beside, isNew, deadline });
 	if (failure !== null) throw failure;
 	return state;
 }
@@ -366,23 +396,21 @@ export async function countSession(input, day, dir, deadline = Date.now() + READ
 /**
  * Save `state` without losing what another hook of the session saved since it was read (see the top
  * of this file), and add that to it. It waits for the lock at most LOCK_WAIT_MS, and never past
- * `deadline`.
+ * `deadline`. `beside` is what `state` has taken in from beside the file; when that is all there is to
+ * save (not `isNew`), it is left to the next hook when the lock is taken.
  */
-async function save(path, state, deadline) {
-	const waitMs = Math.max(0, Math.min(LOCK_WAIT_MS, deadline - Date.now()));
+async function save(path, state, { beside, isNew, deadline }) {
+	const waitMs = isNew ? Math.max(0, Math.min(LOCK_WAIT_MS, deadline - Date.now())) : 0;
 	const release = await acquireLock(path, { waitMs });
+	if (release === null && !isNew) return;
 	try {
 		const saved = await ownState(path);
-		if (saved !== null) {
-			state.prompt = Math.max(state.prompt, saved.prompt);
-			state.lost ??= saved.lost;
-			for (const [id, [cost, at, estimated]] of saved.messages) {
-				takeCost(state, at, id, { cost, estimated });
-			}
-		}
+		if (saved !== null) addSaved(state, saved);
 		const to = release ? path : path.replace(/\.json$/, `-${randomBytes(6).toString("hex")}.json`);
 		const messages = Object.fromEntries(state.messages);
 		await writeFileAtomic(to, JSON.stringify({ ...state, messages }));
+		if (release === null) return;
+		for (const taken of beside) await rm(taken.path, { force: true }).catch(() => {});
 	} finally {
 		await release?.();
 	}
@@ -409,23 +437,25 @@ function merge(all, more) {
 /**
  * The day's total: `state` (this session's, as just counted) and every other session's file. With
  * `gap`, it lacks what a file or a transcript held that could not be read, and says why. A file that is gone by the
- * time it is read is no gap.
+ * time it is read is no gap. The files saved beside a session's are read first, and then its own,
+ * listed or not: one removed meanwhile was taken into that (`save`), so its costs are there.
  */
 export async function dayTotal(state, dir) {
 	const all = new Map(state.messages);
 	let gap = state.unread ?? state.lost;
-	const names = (await readdir(dir)).filter((name) => STATE_FILE.test(name));
-	const read = names.map(async (name) => {
+	const add = async (name) => {
 		try {
 			const other = await readState(join(dir, name));
 			gap ??= other.unread ?? other.lost;
-			return other.messages;
+			merge(all, other.messages);
 		} catch (err) {
 			if (err?.code !== "ENOENT") gap ??= whyOf(err);
-			return [];
 		}
-	});
-	for (const messages of await Promise.all(read)) merge(all, messages);
+	};
+	const files = (await readdir(dir)).map((name) => STATE_FILE.exec(name)).filter(Boolean);
+	await Promise.all(files.filter(([, , added]) => added).map(([name]) => add(name)));
+	const sessions = new Set(files.map(([, session]) => session));
+	await Promise.all([...sessions].map((session) => add(`${session}.json`)));
 	return { ...sumOf(all), gap };
 }
 
