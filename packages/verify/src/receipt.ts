@@ -368,11 +368,60 @@ const rate = (v: unknown): string | undefined =>
 const token = (v: unknown, re: RegExp): string | undefined =>
 	typeof v === "string" && re.test(v) ? v : undefined;
 
+/** The `chargeFormula` of a record whose cost includes provider tool fees (core: `ledger/tool-fees.ts`). */
+const TOOL_FEES_FORMULA = "exact-ceil-1+tool-fees";
+/**
+ * The formulas whose rule is printed: the two a cost with no fee was added up with (an absent field is the older one),
+ * and the one with fees. Any other value is a formula this version does not know, and it prints no rule for it.
+ */
+const KNOWN_FORMULAS: ReadonlySet<unknown> = new Set([
+	undefined,
+	"float-ceil-0",
+	"exact-ceil-1",
+	TOOL_FEES_FORMULA,
+]);
+/** More fee entries than any record carries: a longer list prints as invalid, never row by row. */
+const MAX_FEE_ROWS = 8;
+
+/**
+ * The rows of a record's `toolFees`: for a web search fee, the count, the usertoken rate per 1,000 searches and where
+ * the count came from. Its term of the Spend is count x rate / 1000. Read like every other row: a missing member is
+ * "not in receipt", a wrong-typed one "invalid", and the name of a tool this version does not know is never printed.
+ */
+function feeRows(d: Record<string, unknown>): Array<[string, string]> {
+	const fees = d.toolFees;
+	if (fees === undefined)
+		return d.chargeFormula === TOOL_FEES_FORMULA ? [["Tool fees", ABSENT]] : [];
+	if (!Array.isArray(fees) || fees.length === 0 || fees.length > MAX_FEE_ROWS) {
+		return [["Tool fees", INVALID]];
+	}
+	const out: Array<[string, string]> = [];
+	for (const entry of fees) {
+		const fee = record(entry);
+		if (fee === undefined) return [["Tool fees", INVALID]];
+		if (fee.tool !== "web_search") {
+			out.push(["Tool fee", "unknown tool"]);
+			continue;
+		}
+		out.push(["Web searches", count(fee.count) ?? (fee.count === undefined ? ABSENT : INVALID)]);
+		out.push([
+			"Rate search /1k",
+			rate(fee.ratePer1k) ?? (fee.ratePer1k === undefined ? ABSENT : INVALID),
+		]);
+		out.push([
+			"Search count from",
+			fee.source === undefined ? ABSENT : (token(fee.source, /^(provider|counted)$/) ?? INVALID),
+		]);
+	}
+	return out;
+}
+
 /**
  * The token counts, the applied rates and the pricing table version a settled call carries, as label/value rows, so a
  * metered cost can be rebuilt by hand when the receipt carries them (a receipt with no usage record prints
  * "No token counts in this receipt" instead; a charge capped at its hold is lower): `Spend = max(1, ceil(sum(tokens x rate / 1000)))` over the input, output, cache-read
- * and cache-write terms (the 1-hour part of the write at its own rate, the rest at the write rate).
+ * and cache-write terms (the 1-hour part of the write at its own rate, the rest at the write rate), and one more
+ * term for each provider tool fee the receipt carries (`feeRows`).
  *
  * EVERY value is read from the event and from nowhere else. A field the receipt does not carry prints
  * "not in receipt", and nothing is recomputed or looked up in a live table: the receipt is a frozen format. A value
@@ -414,6 +463,7 @@ function meterRows(data: object): Array<[string, string]> {
 			"Rate 1 h write /1k",
 			rate(w1h.ratePer1k) ?? (w1h.ratePer1k === undefined ? ABSENT : INVALID),
 		]);
+	out.push(...feeRows(d));
 	out.push([
 		"Pricing table",
 		d.pricingTableVersion === undefined
@@ -501,8 +551,16 @@ export function renderReceipt(data: ReceiptData): string {
 		}
 		// The rule describes a charge priced from counts. A receipt with no `usage` (an estimate-priced settle, or an
 		// older record) was not shown to be priced that way, so it gets no rule to check against.
-		if (record((event.data as Record<string, unknown>).usage) !== undefined) {
+		// A formula this version does not know gets no rule either: its Spend may hold terms these rows do not show.
+		const formula = (event.data as Record<string, unknown>).chargeFormula;
+		if (!KNOWN_FORMULAS.has(formula)) {
+			lines.push(row(pad("  Formula not known to this version: Spend")));
+			lines.push(row(pad("  cannot be rebuilt from these fields.")));
+		} else if (record((event.data as Record<string, unknown>).usage) !== undefined) {
 			lines.push(row(pad("  Spend = ceil(sum(n x rate / 1000)), min 1")));
+			if (formula === TOOL_FEES_FORMULA) {
+				lines.push(row(pad("  Web searches are one term of that sum.")));
+			}
 		} else {
 			lines.push(row(pad("  No token counts in this receipt: Spend")));
 			lines.push(row(pad("  cannot be rebuilt from counts.")));
