@@ -1287,7 +1287,7 @@
 				},
 				{
 					"file": "site/content/docs/verify/index.mdx",
-					"text": "run `usertrust audit quarantine-tail`, which brings the sidecar to the verified head. Only one record can be in this state: a log two or more records ahead of its sidecar fails."
+					"text": "run `usertrust audit quarantine-tail`, which brings the sidecar to the verified head."
 				},
 				{
 					"file": "site/content/docs/verify/index.mdx",
@@ -1326,6 +1326,72 @@
 				{
 					"file": "packages/core/tests/harden/differential.test.ts",
 					"test": "$what: both alarm, in the same words"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-only-at-the-live-logs-end",
+			"kind": "guarantee",
+			"claim": "NOT SEALED is only for the last line of events.jsonl, the file the writer appends to. One extra record in another segment file, with events.jsonl holding the rest, absent or empty, is an anchor mismatch in both packages.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "So does one extra record anywhere but at the end of `events.jsonl`, the only file the writer appends to."
+				},
+				{
+					"file": "LIMITATIONS.md",
+					"text": "The record must also be the last line of `events.jsonl`, the only file the writer appends to: one extra record in another segment file is an anchor mismatch."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "Only one record can be in this state, and only at the end of `events.jsonl`: a log two or more records ahead of its sidecar fails, and so does one extra record in another segment file."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: one behind, the last record not at the live log's end ($what): the alarm"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: one behind, the last record in the live log: unsealed"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-is-never-healthy",
+			"kind": "guarantee",
+			"claim": "usertrust health never calls an unsealed vault healthy: its level is not sealed yet, or the worse one found elsewhere, its score is at least 30 and chainIntegrity is false. report and export stay not verified and give the reason.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "In this state `usertrust health` never reads `healthy`: its level is `not sealed yet` (a worse level found elsewhere is kept) and its score is at least 30, so a script that alerts only on `critical` must also read `chainIntegrity`, which is `false`. `usertrust report` stays UNVERIFIED (exit 2) and `usertrust export` stays BROKEN, and both give the reason."
+				},
+				{
+					"file": "site/content/docs/cli/index.mdx",
+					"text": "While the last record is [not sealed yet](/docs/verify), the score is at least 30 and a vault that would otherwise read `healthy` has the level `not sealed yet`."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust health: a state of its own, never healthy, never critical, and no score that reads healthy"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust health: a level that is %s for another reason stays so"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust report: UNVERIFIED says why, in every format, and exits 2"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust export: BROKEN says why"
 				}
 			]
 		},

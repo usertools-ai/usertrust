@@ -41,8 +41,10 @@ import { canonicalize } from "../../src/audit/canonical.js";
 import { createAuditWriter, writeAnchorAtomically } from "../../src/audit/chain.js";
 import { quarantineTornTail } from "../../src/audit/quarantine.js";
 import { verifyChain, verifyVaultReading, verifyVaultWithAnchors } from "../../src/audit/verify.js";
+import { run as exportRun } from "../../src/cli/export.js";
 import { run as healthRun } from "../../src/cli/health.js";
 import { run as inspectRun } from "../../src/cli/inspect.js";
+import { run as reportRun } from "../../src/cli/report.js";
 import { run as verifyRun } from "../../src/cli/verify.js";
 import { exportMarkdown } from "../../src/export/markdown.js";
 import { GENESIS_HASH, VAULT_DIR } from "../../src/shared/constants.js";
@@ -493,18 +495,41 @@ describe("a last line that is still being written", () => {
 describe("a vault with rotated segments", () => {
 	const segment = () => join(vaultDir(), "audit", "events-0001.jsonl");
 
-	it.each(VAULT_ONLY)(
-		"%s: one behind: unsealed, in the live log and when the live log is absent",
-		(name) => {
-			const recs = chainOf(4);
-			writeFileSync(segment(), text(recs.slice(0, 2)));
-			writeFileSync(logPath(), text(recs.slice(2)));
-			anchorAt(recs, 3);
-			expect(judge(name)).toMatchObject(unsealedAt(4));
+	it.each(VAULT_ONLY)("%s: one behind, the last record in the live log: unsealed", (name) => {
+		const recs = chainOf(4);
+		writeFileSync(segment(), text(recs.slice(0, 2)));
+		writeFileSync(logPath(), text(recs.slice(2)));
+		anchorAt(recs, 3);
+		expect(judge(name)).toMatchObject(unsealedAt(4));
+	});
 
-			writeFileSync(segment(), text(recs));
-			unlinkSync(logPath());
-			expect(judge(name)).toMatchObject(unsealedAt(4));
+	const four = chainOf(4);
+	/** The writer appends to the live log only, so it leaves none of these. `live` null: no such file. */
+	const elsewhere: { what: string; live: string | null; other: string }[] = [
+		{
+			what: "the live log holds the others",
+			live: text(four.slice(0, 3)),
+			other: text(four.slice(3)),
+		},
+		{ what: "the live log is absent", live: null, other: text(four) },
+		{ what: "the live log is empty", live: "", other: text(four) },
+		{
+			what: "the live log holds it, but not as its last line",
+			live: at(four, 4).line + at(four, 3).line,
+			other: text(four.slice(0, 2)),
+		},
+	];
+	it.each(VAULT_ONLY.flatMap((name) => elsewhere.map((r) => ({ name, ...r }))))(
+		"$name: one behind, the last record not at the live log's end ($what): the alarm",
+		({ name, live, other }) => {
+			writeFileSync(segment(), other);
+			if (live !== null) writeFileSync(logPath(), live);
+			anchorAt(four, 3);
+			expect(seen(judge(name))).toEqual({
+				valid: false,
+				errors: [cutLine(at(four, 3).hash, at(four, 4).hash), countLine(3, 4)],
+				unsealedTail: undefined,
+			});
 		},
 	);
 
@@ -641,6 +666,7 @@ it("an appended record counts only as the writer's own bytes: a number the parse
 			sequences: "sequenced",
 			logPath: logPath(),
 			snapshot,
+			lastIsInLog: true,
 			rereadAnchor: () => ({ lastHash: next.hash, sequence: 5 }),
 		});
 	};
@@ -663,7 +689,7 @@ it("the rule is one file: core's copy and the standalone verifier's are the same
 
 describe("the unsealed state, where it is shown", () => {
 	const LINE =
-		"NOT SEALED: record 3 is on the chain but not yet recorded in the anchor. Run `usertrust verify` again. If this stays, the writer stopped between the two steps: `usertrust audit quarantine-tail` brings the anchor to the verified head.";
+		"NOT SEALED: record 3 is on the chain but not yet recorded in the anchor. Run `usertrust verify` again. If nothing is writing and this stays, look at the last record first: it may not be yours. Only once you know it is, seal it: `usertrust audit quarantine-tail` brings the anchor to the verified head.";
 	let out: string[];
 
 	beforeEach(() => {
@@ -770,15 +796,99 @@ describe("the unsealed state, where it is shown", () => {
 		}
 	});
 
-	it("usertrust health: neither [ok] nor [critical], and chainIntegrity is not true", async () => {
+	const health = async () => {
+		out = [];
 		await healthRun(root);
-		const chain = out.find((l) => l.includes("Chain integrity:"));
-		expect(chain).toContain("not sealed yet (record 3 is not in the anchor) [check again]");
+		const printed = out.join("\n");
 		out = [];
 		await healthRun(root, { json: true });
-		const { level, signals } = json().data as { level: string; signals: Record<string, unknown> };
-		expect(level).not.toBe("critical");
-		expect(signals).toMatchObject({ chainIntegrity: false, unsealedTail: { sequence: 3 } });
+		const { data } = json() as unknown as {
+			data: { score: number; level: string; signals: Record<string, unknown> };
+		};
+		return { printed, ...data };
+	};
+
+	it("usertrust health: a state of its own, never healthy, never critical, and no score that reads healthy", async () => {
+		const h = await health();
+		expect(h.printed).toContain("Entropy score: 30/100 (not sealed yet, checked again)");
+		expect(h.printed).toContain("not sealed yet (record 3 is not in the anchor) [check again]");
+		expect(h.printed).not.toMatch(/healthy|critical|FAILED/);
+		expect(h).toMatchObject({ score: 30, level: "not sealed yet" });
+		expect(h.signals).toMatchObject({ chainIntegrity: false, unsealedTail: { sequence: 3 } });
+
+		anchorAt(chainOf(3), 3);
+		const sealed = await health();
+		expect(sealed.printed).toContain("Entropy score: 0/100 (healthy)");
+		expect(sealed).toMatchObject({ score: 0, level: "healthy" });
+	});
+
+	it.each([
+		["elevated", 900],
+		["critical", 1000],
+	] as const)(
+		"usertrust health: a level that is %s for another reason stays so",
+		async (level, budgetSpent) => {
+			writeFileSync(logPath(), "");
+			unlinkSync(metaPath());
+			const writer = createAuditWriter(root);
+			let before = "";
+			for (let i = 0; i < 3; i++) {
+				before = readFileSync(metaPath(), { encoding: "utf-8", flag: "a+" });
+				await writer.appendEvent({
+					kind: "policy_denied",
+					actor: "local",
+					data: { decision: "deny" },
+				});
+			}
+			writer.release();
+			writeFileSync(metaPath(), before);
+			writeFileSync(join(vaultDir(), "usertrust.config.json"), JSON.stringify({ budget: 1000 }));
+			writeFileSync(join(vaultDir(), "spend-ledger.json"), JSON.stringify({ budgetSpent }));
+			const h = await health();
+			expect(h.level).toBe(level);
+			expect(h.signals).toMatchObject({ chainIntegrity: false, unsealedTail: { sequence: 3 } });
+		},
+	);
+
+	const REASON = "Not sealed yet: record 3 is on the chain but not yet recorded in the anchor.";
+
+	it("usertrust report: UNVERIFIED says why, in every format, and exits 2", async () => {
+		let written = "";
+		vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+			written += String(chunk);
+			return true;
+		});
+		const report = async (format: string) => {
+			written = "";
+			process.exitCode = 0;
+			await reportRun(root, {}, ["--week", "--end", "2026-01-02T00:00:00Z", "--format", format]);
+			return written;
+		};
+		for (const format of ["md", "html"]) {
+			expect(await report(format), format).toContain(`UNVERIFIED: 0 problem(s). ${REASON}`);
+			expect(process.exitCode).toBe(2);
+		}
+		expect(JSON.parse(await report("json"))).toMatchObject({
+			integrity: { verified: false, errors: [], unsealedTail: { sequence: 3 } },
+		});
+
+		anchorAt(chainOf(3), 3);
+		for (const format of ["md", "html", "json"]) {
+			expect(await report(format), format).not.toMatch(/UNVERIFIED|ot sealed|unsealedTail/);
+			expect(process.exitCode).toBe(0);
+		}
+	});
+
+	it("usertrust export: BROKEN says why", async () => {
+		await exportRun(root, {}, ["--markdown", join(root, "export")]);
+		expect(out.join("\n")).toContain("Chain integrity: BROKEN");
+		expect(out.join("\n")).toContain(REASON);
+
+		out = [];
+		anchorAt(chainOf(3), 3);
+		await exportRun(root, {}, ["--markdown", join(root, "export")]);
+		expect(out.join("\n")).toContain("Chain integrity: verified");
+		expect(out.join("\n")).not.toContain("ot sealed");
 	});
 
 	it("usertrust inspect: not sealed yet, no failure, no pass", async () => {

@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAuditWriter } from "../../core/src/audit/chain.js";
 import { recordEffectiveBudget } from "../../core/src/budget/effective-record.js";
 import { CLOSE_GRACE_MS, createUiServer, type UiServer } from "../src/server/server.js";
-import { fileIdentity } from "../src/server/state.js";
+import { fileIdentity, loadSeam } from "../src/server/state.js";
 import { __tailTestSeam, watchLedger } from "../src/server/tail.js";
 
 async function readSse(
@@ -101,41 +101,165 @@ describe("live tail", () => {
 		expect(rows.some((r) => r.transferId === "tx_live")).toBe(true);
 	});
 
-	it("a last record not in the anchor yet is looked at again with nothing changed, and turns verified once it is", async () => {
-		const metaPath = join(tempDir, ".usertrust", "audit", "events.jsonl.meta");
-		const sealed = readFileSync(metaPath, "utf-8");
-		writeFileSync(metaPath, JSON.stringify({ lastHash: "0".repeat(64), sequence: 0 }));
-		const retry = __tailTestSeam.failedReadRetryMs;
-		__tailTestSeam.failedReadRetryMs = 200;
-		try {
-			ui = await createUiServer(tempDir, { port: 0 });
-			const chainOf = (data: string) =>
-				(JSON.parse(data) as { chain: Record<string, unknown> }).chain;
-			const again = await readSse(
-				ui.port,
-				(name) => name === "summary",
-				async () => {},
-				10_000,
-			);
-			expect(chainOf(again.data)).toMatchObject({
-				valid: false,
-				errors: [],
-				unsealedTail: { sequence: 1 },
+	describe("a last record not in the anchor yet", () => {
+		const saved = { ...__tailTestSeam };
+		const FAR = 60 * 60 * 1000;
+		const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+		let logPath: string;
+		let metaPath: string;
+		/** The anchor that covers both records; the one on disk covers the first only. */
+		let sealed: string;
+		let lines: string[];
+		let loads: number;
+
+		beforeEach(async () => {
+			logPath = join(tempDir, ".usertrust", "audit", "events.jsonl");
+			metaPath = `${logPath}.meta`;
+			const behind = readFileSync(metaPath, "utf-8");
+			const writer = createAuditWriter(tempDir);
+			await writer.appendEvent({
+				kind: "llm_call",
+				actor: "local",
+				data: { cost: 2, transferId: "tx_second" },
 			});
-			writeFileSync(metaPath, sealed);
-			const deadline = Date.now() + 10_000;
-			let chain: Record<string, unknown> = {};
-			while (Date.now() < deadline && chain.valid !== true) {
-				const res = await fetch(`http://127.0.0.1:${ui.port}/api/summary`);
-				chain = chainOf(await res.text());
-				await new Promise((r) => setTimeout(r, 50));
-			}
-			expect(chain).toMatchObject({ valid: true, errors: [] });
-			expect(chain).not.toHaveProperty("unsealedTail");
-		} finally {
-			__tailTestSeam.failedReadRetryMs = retry;
-		}
-	}, 30_000);
+			writer.release();
+			sealed = readFileSync(metaPath, "utf-8");
+			lines = readFileSync(logPath, "utf-8").trimEnd().split("\n");
+			writeFileSync(metaPath, behind);
+			loads = 0;
+			loadSeam.afterPass = () => {
+				loads += 1;
+			};
+			// Only the interval checks run: no event from the file system, and no periodic re-verify.
+			__tailTestSeam.watch = (() =>
+				Object.assign(new EventEmitter(), { close: () => {} })) as unknown as typeof saved.watch;
+			__tailTestSeam.backstopMs = 25;
+			__tailTestSeam.reverifyMs = FAR;
+			__tailTestSeam.failedReadRetryMs = FAR;
+		});
+
+		afterEach(() => {
+			Object.assign(__tailTestSeam, saved);
+			loadSeam.afterPass = undefined;
+			loadSeam.afterReaders = undefined;
+		});
+
+		const chainNow = async (): Promise<Record<string, unknown>> => {
+			const res = await fetch(`http://127.0.0.1:${ui?.port}/api/summary`);
+			return ((await res.json()) as { chain: Record<string, unknown> }).chain;
+		};
+		const unsealed = { valid: false, errors: [], unsealedTail: { sequence: 2 } };
+		const becomes = (want: Record<string, unknown>) =>
+			vi.waitFor(async () => expect(await chainNow()).toMatchObject(want), {
+				timeout: 10_000,
+				interval: 50,
+			});
+		const renameIntoPlace = (text: string): void => {
+			writeFileSync(`${metaPath}.new`, text);
+			renameSync(`${metaPath}.new`, metaPath);
+		};
+
+		it("an unchanged vault is not loaded again, however many retry windows pass", async () => {
+			__tailTestSeam.failedReadRetryMs = 100;
+			ui = await createUiServer(tempDir, { port: 0 });
+			// Positive control: the load at startup was counted.
+			expect(loads).toBeGreaterThanOrEqual(1);
+			loads = 0;
+			await wait(1500);
+			expect(await chainNow()).toMatchObject(unsealed);
+			expect(loads).toBe(0);
+		}, 30_000);
+
+		it.each([
+			["renamed into place", (): void => renameIntoPlace(sealed)],
+			["rewritten in place", (): void => writeFileSync(metaPath, sealed)],
+		])(
+			"the anchor alone catching up (%s) is seen with no retry and no periodic re-verify",
+			async (_how, seal) => {
+				ui = await createUiServer(tempDir, { port: 0 });
+				await wait(200);
+				expect(await chainNow()).toMatchObject(unsealed);
+				seal();
+				await becomes({ valid: true, errors: [], events: 2 });
+				expect(await chainNow()).not.toHaveProperty("unsealedTail");
+				// Verified again: the anchor is no longer watched, and nothing more is loaded.
+				loads = 0;
+				await wait(300);
+				expect(loads).toBe(0);
+			},
+			30_000,
+		);
+
+		it.each(["the first load", "a load the watcher asked for"])(
+			"the anchor catching up during %s, after it was read, is seen",
+			async (which) => {
+				const sealDuringLoad = (): void => {
+					loadSeam.afterReaders = () => {
+						loadSeam.afterReaders = undefined;
+						renameIntoPlace(sealed);
+					};
+				};
+				if (which === "the first load") {
+					sealDuringLoad();
+					ui = await createUiServer(tempDir, { port: 0 });
+				} else {
+					ui = await createUiServer(tempDir, { port: 0 });
+					await wait(200);
+					expect(await chainNow()).toMatchObject(unsealed);
+					loads = 0;
+					// The same bytes in another file at the log's path: the watcher asks for a full load.
+					writeFileSync(`${logPath}.new`, `${lines.join("\n")}\n`);
+					sealDuringLoad();
+					renameSync(`${logPath}.new`, logPath);
+				}
+				await becomes({ valid: true, errors: [], events: 2 });
+				// The load the anchor landed in did not see it: a second one did.
+				expect(loads).toBeGreaterThanOrEqual(2);
+				expect(loadSeam.afterReaders).toBeUndefined();
+			},
+			30_000,
+		);
+
+		it.each([
+			[
+				"an append",
+				async (): Promise<void> => {
+					const writer = createAuditWriter(tempDir);
+					await writer.appendEvent({ kind: "llm_call", actor: "local", data: { cost: 3 } });
+					writer.release();
+				},
+				{ valid: true, errors: [], events: 3 },
+			],
+			[
+				"a truncation",
+				async (): Promise<void> => writeFileSync(logPath, `${lines[0]}\n`),
+				{ valid: false, events: 1 },
+			],
+		])(
+			"%s is seen, and nothing is loaded before it",
+			async (_what, change, want) => {
+				__tailTestSeam.failedReadRetryMs = 100;
+				ui = await createUiServer(tempDir, { port: 0 });
+				loads = 0;
+				await wait(1000);
+				expect(loads).toBe(0);
+				await change();
+				await becomes(want);
+			},
+			30_000,
+		);
+
+		it("another segment file appearing is seen with no retry and no periodic re-verify", async () => {
+			ui = await createUiServer(tempDir, { port: 0 });
+			await wait(200);
+			expect(await chainNow()).toMatchObject(unsealed);
+			writeFileSync(join(tempDir, ".usertrust", "audit", "2020-01.jsonl"), "not an event\n");
+			await vi.waitFor(async () => expect((await chainNow()).errors).not.toEqual([]), {
+				timeout: 10_000,
+				interval: 50,
+			});
+		}, 30_000);
+	});
 
 	it("red-first (deletion read as a first run): deleting the audit directory under an open dashboard turns it red", async () => {
 		ui = await createUiServer(tempDir, { port: 0 });

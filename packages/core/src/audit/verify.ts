@@ -227,6 +227,7 @@ function verifyChainOnce(logPath: string, last: boolean): ChainVerificationResul
 					sequences: "unchecked",
 					logPath,
 					snapshot,
+					lastIsInLog: true,
 					rereadAnchor: () => readAnchor(`${logPath}.meta`),
 				})
 			: "alarm";
@@ -522,6 +523,7 @@ function readVaultOnce(vaultPath: string, last: boolean): VaultReading | null {
 					sequences: legacy ? "legacy" : "sequenced",
 					logPath: mainLog,
 					snapshot,
+					lastIsInLog: events.filter((e) => e.sourceFile === mainLog).at(-1) === ordered.at(-1),
 					rereadAnchor: () => readAnchor(`${mainLog}.meta`),
 				})
 			: "alarm";

@@ -178,14 +178,16 @@ export interface TailInput {
 	/** The live log, and the snapshot of it that was walked (null when it did not exist). */
 	logPath: string;
 	snapshot: Omit<LogSnapshot, "text"> | null;
+	/** The last walked record is the last one in the live log, the only file the writer appends to. */
+	lastIsInLog: boolean;
 	/** Read the anchor again, now. */
 	rereadAnchor: () => AnchorReading;
 }
 
 /**
  * - `sealed`: the anchor covers the walked chain.
- * - `unsealed`: the last record is on the chain and the anchor still names the one before it.
- * - `alarm`: the anchor and the chain disagree.
+ * - `unsealed`: the live log's last record is on the chain and the anchor still names the one before it.
+ * - `alarm`: the anchor and the chain disagree, in a way no writer leaves.
  * - `changed`: the log is not the one that was walked, plus appended records. Read it all again.
  */
 export type TailVerdict = "sealed" | "unsealed" | "alarm" | "changed";
@@ -236,7 +238,7 @@ export function judgeTail(input: TailInput): TailVerdict {
 	// it, which no writer leaves: that is not the one-record state.
 	const appended = appendedSince(input);
 	if (appended === null) return "changed";
-	if (finishedLines(appended).length === 0) return "unsealed";
+	if (finishedLines(appended).length === 0) return input.lastIsInLog ? "unsealed" : "alarm";
 	const verdict = look();
 	return verdict === "unsealed" ? "changed" : verdict;
 }

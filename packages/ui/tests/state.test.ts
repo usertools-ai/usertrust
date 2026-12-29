@@ -10,6 +10,7 @@ import {
 	readFileSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAuditWriter } from "../../core/src/audit/chain.js";
 import { recordEffectiveBudget } from "../../core/src/budget/effective-record.js";
-import { loadState, readRemoteSettings } from "../src/server/state.js";
+import { loadSeam, loadState, readRemoteSettings } from "../src/server/state.js";
 import { chainStatus } from "../src/shared/display.js";
 
 describe("loadState", () => {
@@ -81,7 +82,7 @@ describe("loadState", () => {
 		return sealed;
 	}
 
-	it("the last record not in the anchor yet: no verdict, no error, and a load to be tried again", async () => {
+	it("the last record not in the anchor yet: no verdict, no error, and not a failed read", async () => {
 		await seed(3);
 		const sealed = anchorOneBehind();
 		const state = loadState(vaultPath);
@@ -95,8 +96,9 @@ describe("loadState", () => {
 		expect(chainStatus(state.summary.chain)).toBe("unsealed");
 		expect(state.summary.verifiedAt).toBeNull();
 		expect(state.verified).toBe(false);
-		// What the watcher retries on, with nothing changed on disk.
+		// Not a verdict, and not a failed read either: the watcher waits for a change instead of retrying on a schedule.
 		expect(state.loadSucceeded).toBe(false);
+		expect(state.unsealedSegments).toBeDefined();
 
 		writeFileSync(`${logPath}.meta`, sealed);
 		const again = loadState(vaultPath);
@@ -104,7 +106,26 @@ describe("loadState", () => {
 		expect(again.summary.chain).not.toHaveProperty("unsealedTail");
 		expect(again.summary.verifiedAt).not.toBeNull();
 		expect(again.loadSucceeded).toBe(true);
+		expect(again.unsealedSegments).toBeUndefined();
 	});
+
+	it("the last record not in the anchor yet, in a log that kept changing under the load: a failed read, still retried", async () => {
+		await seed(3);
+		anchorOneBehind();
+		let tick = 0;
+		loadSeam.afterDescriptor = () => {
+			tick += 1;
+			utimesSync(logPath, 2_000_000_000 + tick, 2_000_000_000 + tick);
+		};
+		try {
+			const state = loadState(vaultPath);
+			expect(state.summary.chain).toMatchObject({ unsealedTail: { sequence: 3 } });
+			expect(state.loadSucceeded).toBe(false);
+			expect(state.unsealedSegments).toBeUndefined();
+		} finally {
+			loadSeam.afterDescriptor = undefined;
+		}
+	}, 30_000);
 
 	it("a changed record beside the unsealed one: broken, and the state is not offered", async () => {
 		await seed(3);

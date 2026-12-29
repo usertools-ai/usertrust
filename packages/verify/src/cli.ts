@@ -325,7 +325,7 @@ async function buildAnchorParams(): Promise<AnchorVerifyParams> {
 
 /** The verdict for a chain whose last record is not in the head anchor yet: what it means, and what to do. */
 function describeUnsealedTail(tail: { sequence: number }): string {
-	return `NOT SEALED: record ${tail.sequence} is on the chain but not yet recorded in the anchor. Run usertrust-verify again. If this stays, the writer stopped between the two steps: \`usertrust audit quarantine-tail\` brings the anchor to the verified head.`;
+	return `NOT SEALED: record ${tail.sequence} is on the chain but not yet recorded in the anchor. Run usertrust-verify again. If nothing is writing and this stays, look at the last record first: it may not be yours. Only once you know it is, seal it: \`usertrust audit quarantine-tail\` brings the anchor to the verified head.`;
 }
 
 function printAnchorSection(result: AnchoredVaultVerificationResult): void {

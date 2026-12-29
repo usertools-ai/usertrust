@@ -175,6 +175,7 @@ function verifyChainOnce(logPath: string, last: boolean): ChainVerificationResul
 					sequences: "unchecked",
 					logPath,
 					snapshot,
+					lastIsInLog: true,
 					rereadAnchor: () => readAnchor(`${logPath}.meta`),
 				})
 			: "alarm";

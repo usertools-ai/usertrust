@@ -15,6 +15,7 @@ import { checkedEvents } from "../audit/complete.js";
 import { describeMissingEvents, readChainDeadLetters } from "../audit/dead-letters.js";
 import {
 	computeEntropyScore,
+	ELEVATED_SCORE,
 	type EntropyEventInput,
 	type EntropyLevel,
 } from "../audit/entropy.js";
@@ -451,6 +452,10 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 					},
 				}),
 	});
+	// "low" reads as healthy, and an unsealed chain was not verified. Its score leaves the healthy
+	// band too, for a reader of the number alone. A worse level found elsewhere is kept.
+	const notSealed = unsealedTail !== undefined && report.level === "low";
+	const score = notSealed ? ELEVATED_SCORE : report.score;
 
 	// THE LINE AND THE HEADLINE READ THE SAME SIGNAL — not two computations of one
 	// fact. My first attempt at this counted `settlement_ambiguous` EVENTS here
@@ -502,8 +507,8 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 				command: "health",
 				success: true,
 				data: {
-					score: report.score,
-					level: levelLabel(report.level),
+					score,
+					level: notSealed ? "not sealed yet" : levelLabel(report.level),
 					policy: {
 						path: policyStatus.path,
 						...(policyStatus.configError !== undefined
@@ -573,7 +578,10 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 		return;
 	}
 
-	console.log(`Entropy score: ${report.score}/100 (${coloredLevel(report.level)})`);
+	const shownLevel = notSealed
+		? pc.yellow("not sealed yet, checked again")
+		: coloredLevel(report.level);
+	console.log(`Entropy score: ${score}/100 (${shownLevel})`);
 
 	// The policy PATH is config-supplied (`policies` in usertrust.config.json), so
 	// it is untrusted text on a terminal exactly like an issue message. Bound once

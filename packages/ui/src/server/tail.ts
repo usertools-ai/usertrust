@@ -3,7 +3,7 @@
 
 import { type BigIntStats, existsSync, type FSWatcher, statSync, watch } from "node:fs";
 import { join } from "node:path";
-import { anchorStamp, fileIdentity, type LogTimes } from "./state.js";
+import { anchorStamp, fileIdentity, type LogTimes, segmentsState } from "./state.js";
 
 export interface TailEvents {
 	/** Byte range grew: caller reads/verifies the appended lines itself. */
@@ -80,6 +80,9 @@ export const __tailTestSeam: {
  * log before it renames the anchor into place). Once the log holds bytes AND a load has seen an anchor, the anchor is
  * not watched: the writer rewrites it after every append, and each append would be a full reload. A vault whose anchor
  * never appears costs one stat of it per check, and no reload while it stays absent.
+ * `unsealedOf` is the rotated segments' fingerprint at the last full load, given only while that load found the last
+ * record not in the anchor yet: the anchor and the segments are then compared on every check, whatever the log's size,
+ * so the anchor catching up is a resync, and an unchanged vault is not read again before the periodic re-verify.
  * With `events.onReverify`, the whole vault is also re-verified every `REVERIFY_MS`, whatever the checks saw.
  */
 export function watchLedger(
@@ -91,6 +94,7 @@ export function watchLedger(
 	timesOf?: () => LogTimes | undefined,
 	reloadPending?: () => boolean,
 	anchorOf?: () => string | undefined,
+	unsealedOf?: () => string | undefined,
 ): (() => void) & { checkNow: () => void } {
 	const auditDir = join(vaultPath, "audit");
 	const logPath = join(auditDir, "events.jsonl");
@@ -112,8 +116,8 @@ export function watchLedger(
 
 	/**
 	 * The log's stat (none where it failed), and a key of every field of it a check compares, or of its error, of the
-	 * audit directory's state, and, while the anchor is watched, of the anchor's (`anchorWatched`): two equal keys are a
-	 * vault no check could tell apart. The log's fields come from ONE
+	 * audit directory's state, and, while they are watched, of the anchor's (`anchorWatched`) and the
+	 * segments': two equal keys are a vault no check could tell apart. The log's fields come from ONE
 	 * BigInt stat: a JS number cannot hold a 64-bit file id (Windows' exceed 2^53), and two ids that round to one value
 	 * would let a key hide a replacement.
 	 */
@@ -126,16 +130,20 @@ export function watchLedger(
 		} catch (err) {
 			key = `error:${(err as NodeJS.ErrnoException).code ?? "unknown"}`;
 		}
-		return { st, key: `${key}|${auditDirNow()}|${anchorWatched() ? anchorStamp(metaPath) : "-"}` };
+		const anchor = anchorWatched() ? anchorStamp(metaPath) : "-";
+		const segments = unsealedOf?.() === undefined ? "-" : segmentsState(auditDir).fingerprint;
+		return { st, key: `${key}|${auditDirNow()}|${anchor}|${segments}` };
 	};
 
 	/**
-	 * Whether the anchor is compared: only where the caller records one, and only while the known log size is 0 or the
-	 * last full load saw no anchor ("absent"). The second keeps a first append's anchor watched when a load landed
-	 * between its log write and its anchor rename; the load that sees the anchor records its stamp, and watching stops.
+	 * Whether the anchor is compared: only where the caller records one, and only while the known log size is 0, the
+	 * last full load saw no anchor ("absent"), or it found the last record not in the anchor yet (`unsealedOf`). The
+	 * second keeps a first append's anchor watched when a load landed between its log write and its anchor rename; the
+	 * load that sees the anchor records its stamp, and watching stops.
 	 */
 	const anchorWatched = (): boolean =>
-		anchorOf !== undefined && (sizeOf() === 0 || anchorOf() === "absent");
+		anchorOf !== undefined &&
+		(sizeOf() === 0 || anchorOf() === "absent" || unsealedOf?.() !== undefined);
 
 	/**
 	 * An anchor that appeared, went, or changed (another inode, a new ctime) since the last full load, while it is watched
@@ -144,6 +152,12 @@ export function watchLedger(
 	const anchorMoved = (): boolean => {
 		const known = anchorOf?.();
 		return known !== undefined && anchorWatched() && anchorStamp(metaPath) !== known;
+	};
+
+	/** A rotated segment that appeared, went or changed since a load that found the last record not in the anchor yet. */
+	const segmentsMoved = (): boolean => {
+		const known = unsealedOf?.();
+		return known !== undefined && segmentsState(auditDir).fingerprint !== known;
 	};
 
 	/** The audit directory as a stat sees it: its identity, "absent", or "unknown" (another error, or inode 0). */
@@ -240,7 +254,7 @@ export function watchLedger(
 		}
 		// An anchor written beside no log, or after a load that saw the log but no anchor yet, changes no size, identity or
 		// timestamp of the log. After the size and identity checks: a grow is still a grow.
-		else if (anchorMoved()) events.onResync();
+		else if (anchorMoved() || segmentsMoved()) events.onResync();
 		// A read that failed is not a verdict: a check `failedReadRetry` let through reloads in full, whatever changed (a
 		// permission restored changes neither the log's size nor its identity).
 		else if (reloadPending?.() === true) events.onResync();
@@ -306,7 +320,8 @@ export function watchLedger(
 		// the events do. It checks the log by PATH, so it also sees a directory replaced under the watcher.
 		// The memo stops a torn last line (a writer that died mid-line) from being re-read in full every tick: check()
 		// runs only when the log's size, timestamps or identity, its stat error, the audit directory's identity (or
-		// absence), the anchor's stamp while it is watched (`anchorWatched`), or the known size moved since the last call, while a timestamp change waits for its second check or
+		// absence), the anchor's stamp while it is watched (`anchorWatched`), the segments while `unsealedOf` gives
+		// them, or the known size moved since the last call, while a timestamp change waits for its second check or
 		// for the same-size limit, or, while the last full load failed, once a retry of it is due (`failedReadRetry`).
 		// Every field check() compares is in the key (`readLog`'s, and the known size), or a skip could hide it.
 		let memo: string | undefined;

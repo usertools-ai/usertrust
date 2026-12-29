@@ -426,7 +426,8 @@ export async function createUiServer(
 	 * Whether the last full load read the whole vault (`loadState`'s `loadSucceeded`), set by every full load. While it
 	 * is false, the watcher retries the read in full: at once on any change it sees, and otherwise at most every ten
 	 * seconds (`watchLedger`), until a load succeeds again. A read that succeeded of a chain that does not verify is not
-	 * retried on that schedule: reading it again changes nothing until the vault changes.
+	 * retried on that schedule: reading it again changes nothing until the vault changes. Nor is one that found the last
+	 * record not in the anchor yet (`unsealedSegments`): the watcher waits for a change to the log, anchor or segments.
 	 */
 	let lastLoadSucceeded = state.loadSucceeded;
 	/**
@@ -1043,8 +1044,9 @@ export async function createUiServer(
 		() => state.logId,
 		() => auditDirId,
 		() => state.logTimes,
-		() => !lastLoadSucceeded,
+		() => !lastLoadSucceeded && state.unsealedSegments === undefined,
 		() => state.anchorStamp,
+		() => state.unsealedSegments,
 	);
 	// The budget's two sources live OUTSIDE `audit/`, which watchLedger watches: a governor writes its record when it
 	// starts, and an operator edits the config. Each change re-reads the budget, and the config's `remote` section, and

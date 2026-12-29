@@ -565,7 +565,13 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 				budgetUnreadable: unknownReason !== null || configUnknown,
 			},
 		);
-		const text = render(model, parsed.format);
+		const { unsealedTail } = result;
+		const text = render(
+			unsealedTail === undefined
+				? model
+				: { ...model, integrity: { ...model.integrity, unsealedTail } },
+			parsed.format,
+		);
 		if (parsed.out !== undefined) {
 			const target = userPath(root, parsed.out);
 			assertOutsideVault(target, vaultPath);
