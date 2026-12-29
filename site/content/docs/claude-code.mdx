@@ -1,21 +1,77 @@
 ---
 title: Claude Code
-description: Meter what each Claude Code session costs and keep a record of it, with an optional stop at your budget. Needs a usertrust server you run yourself.
+description: See what Claude Code costs and set a daily limit that asks you when you reach it. With a usertrust server of your own, also keep a record and stop at a budget.
 ---
 
-## What you get
+The usertrust plugin for Claude Code (version 3.3.0) has two parts. They work alone or together:
 
-The usertrust plugin for Claude Code (version 3.2.1) sits beside your sessions and does three things:
+- **[A daily limit](#set-a-daily-limit).** Install the plugin and type one number. Each reply shows what it cost, and Claude Code asks you when today's total reaches your limit. No server, account or key.
+- **[Metering against your own server](#meter-against-your-own-server).** For a record of every tool action and a budget that can refuse one. It needs a usertrust server that you run, and it does nothing until you set it up.
+
+Nothing is routed through usertrust: your requests still go from Claude Code to Anthropic as before.
+
+## Install the plugin
+
+In Claude Code (v2.1.275 or later):
+
+```txt
+/plugin install usertrust --marketplace usertools-ai/usertrust
+```
+
+Claude Code shows the marketplace source and asks you to confirm before it adds it, then asks for a scope (user, project or local). On an older Claude Code, run `/plugin marketplace add usertools-ai/usertrust` and then `/plugin install usertrust@usertrust`.
+
+## Set a daily limit
+
+Claude Code asks for two settings when you enable the plugin. You can change them later in `/config`.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| Daily limit in US dollars | empty | Claude Code asks you when today's total reaches this amount. Empty or 0 means it never asks. |
+| Show the cost after each reply | on | Adds one line after each reply. |
+
+After a reply you see:
+
+```txt
+usertrust: this reply $0.03 · today $4.12 of $20.00 · at API prices
+```
+
+Once today's total has reached the limit, the next action shows this in Claude Code's own permission prompt:
+
+```txt
+usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is $20.00. Yes allows this action and raises today's limit to $40.00. No stops this action.
+```
+
+- **Yes** allows the action and raises today's limit by your daily limit, or by as many times that as it takes to be above the total. The raise covers every session and ends at midnight.
+- **No** stops that one action. The next action asks again.
+
+The total covers every session that ran with the plugin on this computer today, subagents included. It asks in every permission mode, `bypassPermissions` included.
+
+### What the total counts
+
+The total is the tokens in Claude Code's own transcripts at API list prices, plus the fee for each web search. It is not a bill, and on a subscription it is not what you pay. A figure that starts with `~` includes a model the plugin has no price for, counted at the highest price it knows.
+
+It leaves out the extra price of fast speed, a service tier or an inference region, and any request Claude Code does not write to a transcript. The request behind a web search is one of those: its fee is counted, and its tokens are not.
+
+Nothing leaves your computer.
+
+### It is a reminder, not a security control
+
+- It checks between actions, so the total can pass the limit. The check can also run one action behind, because Claude Code may write down a reply's cost after that reply's action was checked.
+- A reply that uses no tool is not asked about.
+- With nobody there to answer, as in `claude -p`, Claude Code refuses an action that asks.
+- When the plugin cannot read or count something, it asks nothing and stops nothing, and says so once in the session.
+
+## Meter against your own server
+
+With a server configured, the plugin does three more things:
 
 - **Cost.** It reads the token counts Claude Code already writes to its own transcripts, per model and per subagent, and settles them against a budget on your usertrust server.
 - **A record.** Each tool action asks the server for a spend hold first and settles it afterwards. The server writes how it ended to its audit chain: settled, failed, released or refused. Placing the hold is not itself recorded.
 - **A stop at the budget, if you ask for it.** In enforce mode a tool action the server refuses is blocked. In watch mode, the default, nothing is blocked and refusals are only written down.
 
-Nothing is routed through usertrust: your requests still go from Claude Code to Anthropic as before.
-
 ## What you need first
 
-The plugin does not work alone. It talks to a **usertrust server that you run**, on your machine or one you host. With no server running, the plugin still loads but it can meter nothing (see the table below for what each mode does about that).
+This part talks to a **usertrust server that you run**, on your machine or one you host. If the plugin is set up for a server that is not running, it can meter nothing (see the table below for what each mode does about that).
 
 The shortest way to start one is in dry run, which needs no ledger. Dry run keeps the audit chain and the policy engine and skips TigerBeetle, so it suits a first trial. Real money limits need the full mode described in the [server README](https://github.com/usertools-ai/usertrust/tree/master/packages/server).
 
@@ -52,19 +108,9 @@ Check it from another terminal. `"ledger":"none"` is what dry run reports:
 curl -s localhost:4519/v1/health
 ```
 
-## Install the plugin
-
-In Claude Code (v2.1.275 or later):
-
-```txt
-/plugin install usertrust --marketplace usertools-ai/usertrust
-```
-
-Claude Code shows the marketplace source and asks you to confirm before it adds it, then asks for a scope (user, project or local). On an older Claude Code, run `/plugin marketplace add usertools-ai/usertrust` and then `/plugin install usertrust@usertrust`.
-
 ## The settings file
 
-The plugin reads one JSON file, `~/.config/usertrust/claude-code.json`. It has four required fields:
+For your server, the plugin reads one JSON file, `~/.config/usertrust/claude-code.json`. It has four required fields:
 
 ```json
 {
@@ -98,7 +144,7 @@ Start a session. Its first line names the mode: `usertrust: watch-only — nothi
 
 Three things follow:
 
-- The plugin never approves anything. It can only deny, so Claude Code's own permission prompts still apply to every action it lets through.
+- The plugin never approves anything. It can only deny, or ask you when you set a daily limit, so Claude Code's own permission prompts still apply to every action it lets through.
 - In enforce mode with `failOpen` off, a stopped server blocks every tool action until it is back. Turn `failOpen` on where staying available matters more than the budget.
 - Watch mode is the place to start. Work for a while, read `watch.jsonl`, and switch to `"mode": "enforce"` once the `would_block` lines are the actions you want stopped and the `gap` lines are explained.
 
@@ -122,7 +168,7 @@ npx usertrust-verify .usertrust-server/me/.usertrust
 
 Tool input goes to your server as message content, its first 16 KiB, so the server's PII policy can scan it. Set `"sendContent": false` to send `{"redacted":true}` instead; budgets stay accurate either way.
 
-## What it does not do
+## What the server part does not do
 
 - **It acts before tool actions, so it cannot stop a reply that is only text.** A turn that calls no tool passes no hook that can block. Its cost is posted when the turn ends, so the next tool action is the first one the budget can stop.
 - **It does not block in watch mode.** That is the default.
@@ -133,6 +179,7 @@ Tool input goes to your server as message content, its first 16 KiB, so the serv
 
 ## Turn it off
 
+- To turn the daily limit off, empty it or set it to 0 in `/config`.
 - To stop blocking and keep the record, set `"mode": "watch"` and start a new session.
 - To stop the plugin without removing it: `claude plugin disable usertrust@usertrust`, then restart Claude Code.
 - To remove it: `/plugin uninstall usertrust@usertrust`.
