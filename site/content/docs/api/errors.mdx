@@ -175,7 +175,7 @@ class LedgerUnavailableError extends Error {
 
 **Hint:** the hint depends on what the controller found. It says to:
 
-- Nothing listening at the default ledger (`127.0.0.1:3001`, cluster 0): run `npx usertrust tb start`, or pass `{ dryRun: true }` to skip the ledger
+- Nothing listening at the default ledger (`127.0.0.1:3001`, cluster 0): start TigerBeetle 0.17.x there (`npx usertrust tb start` prints the commands), or pass `{ dryRun: true }` to skip the ledger
 - Nothing listening at any other address or cluster: start TigerBeetle at the named address and cluster, or pass `{ dryRun: true }` to skip the ledger
 - Something listens, but no usertrust ledger answers: run `npx usertrust tb status`, or pass `{ dryRun: true }` to skip the ledger
 - The cluster evicts the client: run a TigerBeetle server of the same release as the bundled client (`0.17.9`)
