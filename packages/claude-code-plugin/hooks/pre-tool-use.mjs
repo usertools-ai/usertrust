@@ -114,6 +114,7 @@ import {
 	estimatePrincipalFor,
 	holdEstimate,
 	holdModelFor,
+	holdSearches,
 	isoOf,
 	OUTCOME_NOTES,
 	prepareWindow,
@@ -673,6 +674,8 @@ async function reserve(input) {
 								toolOutput: MAX_OUTPUT_TOKENS,
 							})
 						: { estimatedInputTokens, maxOutputTokens: MAX_OUTPUT_TOKENS }),
+					// The searches the window's settle will state, so the hold covers their fee.
+					...(window ? holdSearches(window.counts, capabilities) : {}),
 					params: window
 						? {
 								hook: "PreToolUse",

@@ -622,7 +622,9 @@ transcripts under `<session>/subagents/agent-<agentId>.jsonl`, beside a
   carries its tokens, to a server that lists `web-search-fees`; the server charges the provider's fee for
   each ($10 per 1,000) on the same receipt. One response's count is its largest reading, a settle of
   several responses sends their sum, and a figure that is not a whole number from 1 to 10,000 is not sent.
-  An older server gets the settle it always got. The hold is not raised for searches. The searches of
+  An older server gets the settle it always got. The authorize of that settle states the same count
+  (`webSearch.maxSearches`), so the hold reserves the whole fee; the fee itself comes from the settle's
+  count, whatever the hold reserved. The searches of
   Claude Code's own WebSearch tool are not sent: their request is not written to the transcript as a
   response. The daily limit counts their fee; the server does not.
 - **Denied usage.** If the remainder's authorize is refused (402 budget, 403

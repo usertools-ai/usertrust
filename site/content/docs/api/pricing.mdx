@@ -626,8 +626,8 @@ count. The provider is the model's maker, read from the model id.
   `web-search-fees` in `/v1/health` `capabilities`. An older server strips the fields, reserves nothing
   and charges no fee, so a client sends them only to a server that lists the capability.
 - **The Claude Code plugin**, with a server, sends the count a response in the transcript states
-  (`usage.server_tool_use.web_search_requests`) on the settle that carries that response's tokens. It
-  does not raise the hold for searches. The searches of Claude Code's own WebSearch tool run in a
+  (`usage.server_tool_use.web_search_requests`) on the settle that carries that response's tokens, and
+  states the same count at authorize so the hold covers the fee. The searches of Claude Code's own WebSearch tool run in a
   request that is not written to the transcript as a response, so they are not sent; the plugin's daily
   limit counts their fee.
 - **The openclaw integration** passes on the count of a provider's own stream chunk when the host

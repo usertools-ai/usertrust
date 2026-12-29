@@ -772,6 +772,21 @@ export function holdEstimate(counts, capabilities, { toolInput = 0, toolOutput =
 	};
 }
 
+/**
+ * The authorize field that sizes a hold for the web searches its settle will state: `webSearch.maxSearches` is
+ * exactly `counts.webSearches`, the count the settle sends, so the hold reserves the whole fee. Stated only to a
+ * server known to list `web-search-fees` (the one the settle sends the count to), and only for a count the server
+ * will charge: one above its bound is refused at the settle, and reserves nothing here. With no searches the
+ * authorize is the one it always was. The fee itself never depends on this: the settle states the count
+ * whatever the hold reserved.
+ */
+export function holdSearches(counts, capabilities) {
+	const searches = count(counts?.webSearches);
+	return capabilities?.has(WEB_SEARCH_FEES) && searches > 0 && searches <= MAX_SEARCHES_PER_RESPONSE
+		? { webSearch: { maxSearches: searches } }
+		: {};
+}
+
 function isAgentId(agentId) {
 	return agentId === "main" || (typeof agentId === "string" && AGENT_ID.test(agentId));
 }
@@ -4287,6 +4302,9 @@ async function postGroup({
 			{
 				model,
 				...holdEstimate(counts, capabilities),
+				// Read as the settle below reads it (one cached answer per hook), so the hold is sized for the
+				// count that settle sends.
+				...holdSearches(counts, await serverCapabilities()),
 				params: {
 					hook,
 					usageOrigin: "transcript",

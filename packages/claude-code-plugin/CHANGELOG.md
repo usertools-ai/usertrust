@@ -22,8 +22,15 @@ npm, and its version is its own: the `usertrust` packages and their
 
   Not sent: the searches of Claude Code's own WebSearch tool. Claude Code makes them in a request it does not
   write to the transcript as a response, so no settle carries its usage. The daily limit counts their fee; the
-  server is not told of them. The hold is not raised for searches either, so a settle with many can be posted
-  at the hold, with the gap on record (`settlement_shortfall`). The daily limit is unchanged.
+  server is not told of them. The daily limit is unchanged.
+
+  The hold covers the fee. The authorize of such a settle states `webSearch: { maxSearches }` with exactly the
+  count the settle will send, to the same server, so the hold reserves the whole fee. A response that arrives
+  after a hold was placed is not added to that hold: it is held and settled on its own. A retry authorizes
+  under the same key for the same count. The fee never depends on the hold: the settle states the count
+  whatever was reserved. When the capabilities could not be read at the authorize, or the server handed back a
+  hold it sized before it listed the capability, nothing was reserved for the searches, and a fee above that
+  hold is posted at the hold with the gap on record (`settlement_shortfall`).
 
 ## [3.3.0] - 2026-12-28
 

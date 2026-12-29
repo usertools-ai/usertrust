@@ -94,9 +94,8 @@ What the integrations on the headless controller cover:
   `web-search-fees` in its capabilities. An older server strips both and
   charges no fee.
 - The Claude Code plugin, with a server, sends the count a transcript response
-  states and does not raise the hold for it, so a settle with many searches can
-  be posted at its hold with a `settlement_shortfall` record. The searches of
-  Claude Code's own WebSearch tool are not in any transcript response and are
+  states, and states the same count at authorize so the hold covers the fee.
+  The searches of Claude Code's own WebSearch tool are not in any transcript response and are
   not sent. The plugin's daily limit counts their fee, so its total and the
   server's can differ.
 - The openclaw integration charges a fee only when the host hands a provider's

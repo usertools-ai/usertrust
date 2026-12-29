@@ -944,9 +944,17 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await run("stop.mjs", stopInput());
 			expect(settles()).toHaveLength(2);
 			for (const settle of settles()) expect(settle.body).not.toHaveProperty("webSearches");
+			for (const authorize of authorizes()) expect(authorize.body).not.toHaveProperty("webSearch");
 		});
 
-		it("the authorize states nothing about searches: the hold is the one of a response with none", async () => {
+		/** The hold each settle was sent to, by the authorize that issued it. */
+		const statedFor = (settle: Recorded) =>
+			authorizes().find(
+				(a) =>
+					(a.response as { transferId?: unknown } | null)?.transferId === settle.body.transferId,
+			)?.body.webSearch;
+
+		it("the authorize states the count its settle will send, and is otherwise the one of a response with none", async () => {
 			capabilities = [FEES];
 			await startServer(okResponder);
 			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
@@ -954,8 +962,109 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await appendMain(responseEntries("msg_b", SONNET, u(10, 20, 3_000, 400)));
 			await run("stop.mjs", stopInput());
 			const [first, second] = authorizes().map((a) => ({ ...a.body, idempotencyKey: "" }));
-			expect(first).not.toHaveProperty("webSearch");
-			expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+			expect(first?.webSearch).toEqual({ maxSearches: 3 });
+			expect(settles()[0]?.body.webSearches).toBe(3);
+			expect(second).not.toHaveProperty("webSearch");
+			const { webSearch: _stated, ...rest } = first as Record<string, unknown>;
+			expect(JSON.stringify(rest)).toBe(JSON.stringify(second));
+		});
+
+		it("a settle of several responses is held for the sum it sends", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain([
+				...responseEntries("msg_a", SONNET, searching(3)),
+				...responseEntries("msg_b", SONNET, searching(2)),
+			]);
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[0]?.body.webSearch).toEqual({ maxSearches: 5 });
+			expect(settles()[0]?.body.webSearches).toBe(5);
+		});
+
+		it("a response that arrives between a hold's authorize and its settle is held and settled on its own", async () => {
+			capabilities = [FEES];
+			await startServer(okResponder);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("pre-tool-use.mjs", preInput("tu_1"));
+			// A later line of the response the hold carries, and a new response: neither changes the hold's count.
+			await appendMain([
+				...responseEntries("msg_a", SONNET, searching(9), {}, { partials: 0 }),
+				...responseEntries("msg_b", SONNET, searching(2)),
+			]);
+			await run("post-tool-use.mjs", postInput("tu_1"));
+			await run("stop.mjs", stopInput());
+			const searched = settles().filter((s) => s.body.webSearches !== undefined);
+			expect(searched.map((s) => s.body.webSearches)).toEqual([3, 2]);
+			for (const settle of searched) {
+				expect(statedFor(settle)).toEqual({ maxSearches: settle.body.webSearches });
+			}
+			expect(authorizes().filter((a) => a.body.webSearch !== undefined)).toHaveLength(2);
+		});
+
+		it("a hold the server sized before it listed the capability is settled with the count all the same", async () => {
+			// The key's hold is the one its FIRST authorize sized: a server that honours keys hands it back to a replay.
+			capabilities = [...ALL_CAPABILITIES];
+			const server = keyedServer();
+			server.faults.set("tx_1", "500-before-post");
+			await startServer((path, body) =>
+				path === "/v1/release" || path === "/v1/abort"
+					? { status: 500, json: { error: "internal" } }
+					: server.responder(path, body),
+			);
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
+			expect(settles()[0]?.body).not.toHaveProperty("webSearches");
+			capabilities = [...ALL_CAPABILITIES, FEES];
+			await run("stop.mjs", stopInput());
+			const replay = authorizes().at(-1);
+			expect(replay?.body.idempotencyKey).toBe(keyOf("main", ["msg_a"]));
+			expect(replay?.body.webSearch).toEqual({ maxSearches: 3 });
+			// The hold handed back is the first one, which reserved nothing for searches.
+			expect(replay?.response).toMatchObject({ transferId: "tx_1" });
+			expect(settles().at(-1)?.body).toMatchObject({ transferId: "tx_1", webSearches: 3 });
+			expect(server.charges).toHaveLength(1);
+		});
+
+		it("against a REAL usertrust-server: the hold covers the fee, and the fee is on the receipt", async () => {
+			const KEY = "ut_plugin_search_key";
+			const serverState = await mkdtemp(join(tmpdir(), "utcc-search-srv-"));
+			real = createUsertrustServer({
+				config: {
+					host: "127.0.0.1",
+					port: 0,
+					stateDir: serverState,
+					enforcement: "enforce",
+					pendingTtlMs: 240_000,
+					dryRun: true,
+					tenants: [{ id: "t", keyHash: hashKey(KEY), budget: 10_000_000 }],
+				},
+			});
+			const { port: realPort } = await real.listen();
+			await startServer({ forwardTo: `http://127.0.0.1:${realPort}`, key: KEY });
+			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
+			await run("stop.mjs", stopInput());
+			await appendMain(responseEntries("msg_b", SONNET, u(10, 20, 3_000, 400)));
+			await run("stop.mjs", stopInput());
+			const holds = authorizes().map(
+				(a) => (a.response as { estimatedCost: number }).estimatedCost,
+			);
+			const receipts = settles().map(
+				(s) => s.response as { cost: number; toolFees?: unknown; chargeFormula: string },
+			);
+			expect(settles().map((s) => s.status)).toEqual([200, 200]);
+			// Three searches at 100 usertokens each, in the hold and in the cost.
+			expect((holds[0] ?? 0) - (holds[1] ?? 0)).toBe(300);
+			expect((receipts[0]?.cost ?? 0) - (receipts[1]?.cost ?? 0)).toBe(300);
+			expect(receipts[0]?.toolFees).toEqual([
+				{ tool: "web_search", count: 3, ratePer1k: 100_000, source: "provider" },
+			]);
+			expect(receipts[0]?.chargeFormula).toBe("exact-ceil-1+tool-fees");
+			expect(receipts[1]).not.toHaveProperty("toolFees");
+			// The hold is at least the cost: nothing of the fee is left to a capped post.
+			expect(holds[0]).toBeGreaterThanOrEqual(receipts[0]?.cost ?? Number.POSITIVE_INFINITY);
+			await real.close();
+			real = undefined;
 		});
 
 		it.each([[-1], [2.5], [10_001], [1e300], ["3"], [null], [{ count: 3 }]])(
@@ -968,6 +1077,7 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 				expect(settles()).toHaveLength(1);
 				expect(settles()[0]?.body).toMatchObject({ inputTokens: 10, outputTokens: 20 });
 				expect(settles()[0]?.body).not.toHaveProperty("webSearches");
+				expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
 			},
 		);
 
@@ -976,6 +1086,8 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await startServer(okResponder);
 			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
 			await run("stop.mjs", stopInput());
+			// Decided before any hold is placed: nothing is authorized, so nothing has to be given back.
+			expect(requests.filter((r) => r.path !== "/v1/health")).toHaveLength(0);
 			expect(settles()).toHaveLength(0);
 			// A group with no searches does not need the capability and still settles.
 			await appendMain(responseEntries("msg_b", HAIKU, u(5, 6, 700, 80)));
@@ -992,7 +1104,7 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await startServer(okResponder);
 			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
 			await run("pre-tool-use.mjs", preInput("tu_1"));
-			expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
+			expect(authorizes()[0]?.body.webSearch).toEqual({ maxSearches: 3 });
 			expect(authorizes()[0]?.body).not.toHaveProperty("webSearches");
 			await run("post-tool-use.mjs", postInput("tu_1"));
 			await run("stop.mjs", stopInput());
@@ -1005,11 +1117,17 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await startServer(okResponder);
 			await writeMain(responseEntries("msg_a", SONNET, searching(3)));
 			await run("pre-tool-use.mjs", preInput("tu_1"));
+			// The server could not be asked, so the hold states no searches.
+			expect(authorizes()).toHaveLength(1);
+			expect(authorizes()[0]?.body).not.toHaveProperty("webSearch");
 			await run("post-tool-use.mjs", postInput("tu_1"));
 			expect(settles().filter((s) => s.body.inputTokens !== 0)).toHaveLength(0);
 			capabilities = [FEES];
 			await run("stop.mjs", stopInput());
-			expect(settles().filter((s) => s.body.webSearches === 3)).toHaveLength(1);
+			// The count goes with the settle whatever the hold reserved: the server charges from the count.
+			const sent = settles().filter((s) => s.body.webSearches === 3);
+			expect(sent).toHaveLength(1);
+			expect(statedFor(sent[0] as Recorded)).toBeUndefined();
 		});
 
 		it("a response with no searches is stored as it was: no count is written for it", async () => {
@@ -1044,6 +1162,12 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await run("stop.mjs", stopInput());
 			expect(settles().length).toBeGreaterThanOrEqual(2);
 			for (const settle of settles()) expect(settle.body.webSearches).toBe(3);
+			// The retry authorizes under the same key, for the same count.
+			expect(authorizes().length).toBeGreaterThanOrEqual(2);
+			for (const authorize of authorizes()) {
+				expect(authorize.body.idempotencyKey).toBe(keyOf("main", ["msg_a"]));
+				expect(authorize.body.webSearch).toEqual({ maxSearches: 3 });
+			}
 			expect(server.charges).toHaveLength(1);
 			expect(((await readCursor()) as CursorV2).unresolved).toEqual({});
 		});
@@ -1064,6 +1188,9 @@ describe("the normal path — the hold is the settlement vehicle", () => {
 			await run("stop.mjs", stopInput());
 			expect(settles().length).toBeGreaterThanOrEqual(2);
 			for (const settle of settles()) expect(settle.body.webSearches).toBe(3);
+			for (const authorize of authorizes()) {
+				expect(authorize.body.webSearch).toEqual({ maxSearches: 3 });
+			}
 			expect(server.charges).toHaveLength(1);
 		});
 	});
