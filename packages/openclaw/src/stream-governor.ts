@@ -631,14 +631,20 @@ function declaredWebSearch(modelId: string, context: Context): Pick<AuthorizePar
 /**
  * The search count of a stream, as `settle()` takes it. No reading, or a count of zero, states nothing. A refused
  * reading is passed on as a figure the governor refuses again (its own figure, or -1 when it has none), so the
- * refusal is the governor's to record and no fee is charged.
+ * refusal is the governor's to record and no fee is charged. The search tool the response itself lists goes with
+ * a count: it sets the rate of a call whose request showed no search tool (a stored prompt's), as `trust()` reads it.
  */
 function searchSettleFields(
 	reading: AccumulatedUsage["webSearches"],
-): Pick<SettleParams, "webSearches" | "webSearchSource"> {
+): Pick<SettleParams, "webSearches" | "webSearchSource" | "webSearchTool"> {
 	if (reading === undefined) return {};
 	if (reading.refused === undefined) {
-		return reading.count > 0 ? { webSearches: reading.count, webSearchSource: reading.source } : {};
+		if (reading.count < 1) return {};
+		return {
+			webSearches: reading.count,
+			webSearchSource: reading.source,
+			...(reading.listed === undefined ? {} : { webSearchTool: reading.listed }),
+		};
 	}
 	return {
 		webSearches: reading.refused > 0 ? reading.refused : -1,

@@ -8,8 +8,21 @@
  * The host's own events carry no search count, so a stream of them settles with the parameters it always had.
  */
 
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AuthorizeParams, Governor, SettleParams } from "usertrust";
-import { describe, expect, it, vi } from "vitest";
+import { createGovernor, trust } from "usertrust";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	asEngine,
+	create,
+	dataOf,
+	destroy,
+	makeCappingEngine,
+	makeRecordingAudit,
+	openaiClient,
+} from "../../core/tests/govern/search-fee-fakes.js";
 import { wrapCompleteWithGovernance, wrapStreamWithGovernance } from "../src/stream-governor.js";
 import { createAccumulator } from "../src/token-extractor.js";
 import type { Context, StreamEvent } from "../src/types.js";
@@ -36,10 +49,14 @@ const anthropicDelta = (searches: unknown) =>
 		type: "message_delta",
 		usage: { output_tokens: 5, server_tool_use: { web_search_requests: searches } },
 	});
-const openaiCompleted = (searches: unknown) =>
+const openaiCompleted = (searches: unknown, tools?: unknown[]) =>
 	raw({
 		type: "response.completed",
-		response: { output: [], tool_usage: { web_search: { num_requests: searches } } },
+		response: {
+			output: [],
+			...(tools === undefined ? {} : { tools }),
+			tool_usage: { web_search: { num_requests: searches } },
+		},
 	});
 
 function accumulate(events: StreamEvent[]) {
@@ -141,6 +158,47 @@ describe("a governed stream settles with the searches its chunks reported", () =
 			webSearches: 3,
 			webSearchSource: "provider",
 		});
+	});
+
+	it("passes on the search tool the response lists, the dearer when it lists both", async () => {
+		const settledWith = async (chunk: StreamEvent) => {
+			const { governor, settled } = recordingGovernor();
+			const events = [startEvent(), chunk, doneEvent(makeUsage(100, 50))];
+			await drain(
+				await wrapStreamWithGovernance(streamOf(events), governor)(
+					{ ...makeModel(), id: "gpt-4o" },
+					makeContext(),
+				),
+			);
+			return settled[0];
+		};
+		expect(await settledWith(openaiCompleted(3, [{ type: "web_search" }]))).toMatchObject({
+			webSearches: 3,
+			webSearchSource: "provider",
+			webSearchTool: "web_search",
+		});
+		expect(
+			await settledWith(
+				openaiCompleted(3, [{ type: "web_search" }, { type: "web_search_preview" }]),
+			),
+		).toMatchObject({ webSearches: 3, webSearchTool: "web_search_preview" });
+		// A response that lists no search tool, and one that is Anthropic's, name none.
+		for (const chunk of [
+			openaiCompleted(3),
+			openaiCompleted(3, [{ type: "function", name: "lookup" }]),
+			anthropicDelta(3),
+		]) {
+			const settle = await settledWith(chunk);
+			expect(settle).toMatchObject({ webSearches: 3 });
+			expect(settle).not.toHaveProperty("webSearchTool");
+		}
+		// No searches, or a count that cannot be used: nothing is named.
+		expect(await settledWith(openaiCompleted(0, [{ type: "web_search" }]))).not.toHaveProperty(
+			"webSearchTool",
+		);
+		expect(await settledWith(openaiCompleted(20_000, [{ type: "web_search" }]))).not.toHaveProperty(
+			"webSearchTool",
+		);
 	});
 
 	it("a refused reading reaches the governor as a figure it refuses and records", async () => {
@@ -252,5 +310,94 @@ describe("a request that shows a web search tool states it at authorize", () => 
 		expect(authorized[0]?.webSearch).toEqual({ maxSearches: 2 });
 		expect(settled[0]).toMatchObject({ inputTokens: 100, outputTokens: 50 });
 		expect(settled[0]).not.toHaveProperty("webSearches");
+	});
+});
+
+describe("a search tool that only the response lists, through a real controller", () => {
+	let dir: string;
+	beforeEach(() => {
+		// A directory of its own for each test, left in the system's temporary folder.
+		dir = mkdtempSync(join(tmpdir(), "openclaw-search-"));
+		process.env.USERTRUST_TEST = "1";
+	});
+	afterEach(() => {
+		process.env.USERTRUST_TEST = "";
+	});
+
+	const vault = (name: string) => {
+		const base = join(dir, name);
+		mkdirSync(join(base, ".usertrust"), { recursive: true });
+		return base;
+	};
+	/** One governed stream by gpt-4o: what its `llm_call` record says it cost. */
+	async function throughOpenclaw(name: string, chunks: StreamEvent[]) {
+		const audit = makeRecordingAudit();
+		const governor = await createGovernor({
+			budget: 10_000_000,
+			vaultBase: vault(name),
+			_engine: asEngine(makeCappingEngine()),
+			_audit: audit,
+		});
+		const events = [startEvent(), ...chunks, doneEvent(makeUsage(1200, 340))];
+		await drain(
+			await wrapStreamWithGovernance(streamOf(events), governor)(
+				{ ...makeModel(), id: "gpt-4o" },
+				makeContext(),
+			),
+		);
+		await governor.destroy();
+		return dataOf(audit, "llm_call")[0] ?? {};
+	}
+	/** The same response, not streamed, through `trust()`. */
+	async function throughTrust(name: string, response: Record<string, unknown>) {
+		const audit = makeRecordingAudit();
+		const governed = await trust(
+			openaiClient({
+				response: { ...response, usage: { input_tokens: 1200, output_tokens: 340 } },
+			}).client,
+			{
+				budget: 10_000_000,
+				vaultBase: vault(name),
+				_engine: asEngine(makeCappingEngine()),
+				_audit: audit,
+			},
+		);
+		await create(governed, ["responses"], { model: "gpt-4o", input: "Hi", max_output_tokens: 64 });
+		await destroy(governed);
+		return dataOf(audit, "llm_call")[0] ?? {};
+	}
+	const money = (data: Record<string, unknown>) => ({
+		cost: data.cost,
+		toolFees: data.toolFees,
+		chargeFormula: data.chargeFormula,
+	});
+	const searched = (tools: unknown[]) => ({
+		output: [],
+		tools,
+		tool_usage: { web_search: { num_requests: 3 } },
+	});
+
+	it("three searches by gpt-4o with `web_search` from a stored prompt cost 300, as through trust()", async () => {
+		const response = searched([{ type: "web_search" }]);
+		const plain = await throughOpenclaw("plain", []);
+		const viaOpenclaw = await throughOpenclaw("oc", [
+			raw({ type: "response.completed", response }),
+		]);
+		expect(viaOpenclaw.toolFees).toEqual([
+			{ tool: "web_search", count: 3, ratePer1k: 100_000, source: "provider" },
+		]);
+		expect((viaOpenclaw.cost as number) - (plain.cost as number)).toBe(300);
+		expect(money(viaOpenclaw)).toEqual(money(await throughTrust("trust", response)));
+	});
+
+	it("a response that lists both tools is charged as trust() charges it, at the dearer rate", async () => {
+		const response = searched([{ type: "web_search" }, { type: "web_search_preview" }]);
+		const viaOpenclaw = await throughOpenclaw("oc", [
+			raw({ type: "response.completed", response }),
+		]);
+		expect(viaOpenclaw.toolFees).toEqual([
+			{ tool: "web_search", count: 3, ratePer1k: 250_000, source: "provider" },
+		]);
+		expect(money(viaOpenclaw)).toEqual(money(await throughTrust("trust", response)));
 	});
 });
