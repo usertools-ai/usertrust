@@ -10,8 +10,9 @@
  * charge rounded on its own. A record that carries one names `TOOL_FEES_CHARGE_FORMULA` and lists the fee in its
  * root `toolFees`, so the cost can still be recomputed from the record alone.
  *
- * Only a cloud call through an Anthropic client, or through an OpenAI client's Responses API, is charged a fee. A
- * local endpoint is not, and nor is Chat Completions, for which OpenAI publishes no per-search fee.
+ * Only a cloud call through an Anthropic client, or through an OpenAI client's Responses API, is charged a fee, and
+ * only for a model that is that provider's own (`providerOwnsModel`). A local endpoint is not, and nor is Chat
+ * Completions, for which OpenAI publishes no per-search fee.
  */
 
 import type { ToolFee } from "../shared/types.js";
@@ -43,8 +44,8 @@ export const UNCAPPED_SEARCH_HOLD = 1_000;
  * - OpenAI `web_search`: $10 per 1,000 calls. `web_search_preview`: $10 per 1,000 calls with a reasoning model, $25
  *   with any other (developers.openai.com/api/docs/pricing).
  *
- * Not priced, because the pages above do not settle them: the fixed block of input tokens OpenAI bills per search
- * with `gpt-4o-mini` and `gpt-4.1-mini`, and searches made by a Chat Completions search model.
+ * Not priced: the fixed block of 8,000 input tokens OpenAI bills per call with `gpt-4o-mini` and `gpt-4.1-mini`
+ * through the non-preview tool, and searches made by a Chat Completions search model.
  */
 export const WEB_SEARCH_RATES = Object.freeze({
 	anthropic: 100_000,
@@ -52,27 +53,6 @@ export const WEB_SEARCH_RATES = Object.freeze({
 	openaiPreviewReasoning: 100_000,
 	openaiPreview: 250_000,
 });
-
-/**
- * The OpenAI models known to be reasoning models, for which `web_search_preview` is $10 per 1,000 and not $25. Matched
- * by exact id after one date suffix is stripped, never by prefix: `gpt-5-chat-latest` is not a reasoning model. A
- * model that is not listed pays the dearer rate, so an id this list does not know is never undercharged.
- */
-const OPENAI_REASONING_MODELS: ReadonlySet<string> = new Set([
-	"o1",
-	"o1-mini",
-	"o1-pro",
-	"o3",
-	"o3-mini",
-	"o3-pro",
-	"o4-mini",
-	"gpt-5",
-	"gpt-5-mini",
-	"gpt-5-nano",
-	"gpt-5-pro",
-	"gpt-5.1",
-	"gpt-5.2",
-]);
 
 /** The providers whose web search is priced: an Anthropic client, or an OpenAI client's Responses API. */
 export type ToolFeeProvider = "anthropic" | "openai";
@@ -82,11 +62,41 @@ const ANTHROPIC_WEB_SEARCH = /^web_search_\d{8}$/;
 const OPENAI_WEB_SEARCH = /^web_search(?:_\d{4}_\d{2}_\d{2})?$/;
 const OPENAI_WEB_SEARCH_PREVIEW = /^web_search_preview(?:_\d{4}_\d{2}_\d{2})?$/;
 
-/** The rate of `web_search_preview` for `model`, the dearest a search by that model can cost. */
+/**
+ * What an OpenAI id names: a fine-tune (`ft:<base>:<org>:...`) is its base model, and a dated snapshot is the model
+ * it is a snapshot of.
+ */
+function openaiBaseModel(model: string): string {
+	return canonicalModelId(model.startsWith("ft:") ? (model.slice(3).split(":")[0] ?? "") : model);
+}
+
+// OpenAI's own ids: `gpt-` (the open-weight `gpt-oss-` models are served by other hosts), the o-series, `chatgpt-`
+// and `codex-`, and the `chat-latest` alias.
+const OPENAI_OWN = /^(?:gpt-(?!oss-)|o\d|chatgpt-|codex-|chat-latest$)/;
+// The OpenAI models that do not reason, a closed set of older families: GPT-3.5, GPT-4 (with 4o, 4.1, 4.5 and
+// Turbo), and the chat aliases.
+const OPENAI_NOT_REASONING = /^(?:gpt-3\.5|gpt-4|chatgpt-|gpt-.+-chat-latest$|chat-latest$)/;
+
+/**
+ * Whether `model` is `provider`'s own model. A fee follows the model's maker: it is the price that maker publishes,
+ * so another maker's model reached through the same client shape (and an id a gateway prefixes, such as
+ * `openai/gpt-5.4`) is neither held nor charged for searches. The host is not looked at, as it is not for tokens.
+ */
+export function providerOwnsModel(provider: ToolFeeProvider, model: string): boolean {
+	if (typeof model !== "string") return false;
+	return provider === "anthropic"
+		? canonicalModelId(model).startsWith("claude-")
+		: OPENAI_OWN.test(openaiBaseModel(model));
+}
+
+/**
+ * The rate of `web_search_preview` for `model`, the dearest a search by that model can cost: $25 per 1,000 for the
+ * models that do not reason, $10 for every other of OpenAI's own, an id this file has not seen included.
+ */
 function previewRate(model: string): number {
-	return OPENAI_REASONING_MODELS.has(model) || OPENAI_REASONING_MODELS.has(canonicalModelId(model))
-		? WEB_SEARCH_RATES.openaiPreviewReasoning
-		: WEB_SEARCH_RATES.openaiPreview;
+	return OPENAI_NOT_REASONING.test(openaiBaseModel(model))
+		? WEB_SEARCH_RATES.openaiPreview
+		: WEB_SEARCH_RATES.openaiPreviewReasoning;
 }
 
 /**
@@ -132,8 +142,9 @@ function usableCap(value: unknown): number | undefined {
  * hold is never more than `MAX_TOOL_USES_PER_RESPONSE` searches' worth, the most one response can be charged.
  *
  * The rate: the dearest among the declared tools. A request that declares none (a response can still report searches,
- * from tools a stored prompt carries) is charged at the dearest rate a search by this model can cost, and reserves
- * nothing, so it holds exactly what it held before fees.
+ * from tools a stored prompt carries) reserves nothing, so it holds exactly what it held before fees; its rate here
+ * is the dearest a search by this model can cost, and `webSearchSettleRate` lowers it to the rate of the tool the
+ * response lists when it lists one.
  */
 export function planWebSearch(
 	provider: ToolFeeProvider,
@@ -178,6 +189,23 @@ export interface WebSearchReading {
 	 * No fee is charged for a refused reading.
 	 */
 	readonly refused?: number;
+	/**
+	 * OpenAI only, present when the response lists a web search tool among its own `tools` (a response repeats the
+	 * tools it ran with): the dearest of them.
+	 */
+	readonly listed?: "web_search" | "web_search_preview";
+}
+
+/**
+ * The rate a call's searches settle at. A request that declares its search tools settles at their rate, fixed when
+ * it was authorized. One that declares none settles at the rate of the dearest search tool the response lists, and
+ * at the dearest rate for its model when the response lists none.
+ */
+export function webSearchSettleRate(
+	plan: WebSearchPlan,
+	read: WebSearchReading | undefined,
+): number {
+	return !plan.declared && read?.listed === "web_search" ? WEB_SEARCH_RATES.openai : plan.ratePer1k;
 }
 
 /** One figure as a reading: a whole number in bounds is the count; anything else is refused. */
@@ -207,6 +235,24 @@ const asObject = (value: unknown): Record<string, unknown> | undefined =>
 		? (value as Record<string, unknown>)
 		: undefined;
 
+/** The dearest web search tool in an OpenAI response's own `tools`: the preview tool never costs less. */
+function listedSearchTool(tools: unknown): WebSearchReading["listed"] {
+	let listed: WebSearchReading["listed"];
+	for (const tool of Array.isArray(tools) ? tools : []) {
+		const type = asObject(tool)?.type;
+		if (typeof type !== "string") continue;
+		if (OPENAI_WEB_SEARCH_PREVIEW.test(type)) return "web_search_preview";
+		if (OPENAI_WEB_SEARCH.test(type)) listed = "web_search";
+	}
+	return listed;
+}
+
+/** An OpenAI reading with the search tool its response lists, when it lists one. */
+function listing(read: WebSearchReading, tools: unknown): WebSearchReading {
+	const listed = listedSearchTool(tools);
+	return listed === undefined ? read : { ...read, listed };
+}
+
 /**
  * Read the web searches a provider response reports, or `undefined` when it says nothing about them.
  *
@@ -229,7 +275,7 @@ export function readWebSearches(
 			return reported == null ? undefined : reading(reported, "provider");
 		}
 		const reported = asObject(asObject(r.tool_usage)?.web_search)?.num_requests;
-		if (reported != null) return reading(reported, "provider");
+		if (reported != null) return listing(reading(reported, "provider"), r.tools);
 		if (!Array.isArray(r.output)) return undefined;
 		let counted = 0;
 		for (const item of r.output) {
@@ -242,7 +288,7 @@ export function readWebSearches(
 				counted++;
 			}
 		}
-		return reading(counted, "counted");
+		return listing(reading(counted, "counted"), r.tools);
 	} catch {
 		return { count: 0, source: "provider", refused: 0 };
 	}

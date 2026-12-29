@@ -114,12 +114,14 @@ import {
 import {
 	largerWebSearchReading,
 	planWebSearch,
+	providerOwnsModel,
 	readStreamWebSearches,
 	readWebSearches,
 	TOOL_FEES_CHARGE_FORMULA,
 	type ToolFeeProvider,
 	type WebSearchReading,
 	webSearchFees,
+	webSearchSettleRate,
 	withRefusedToolUse,
 } from "./ledger/tool-fees.js";
 import {
@@ -2164,11 +2166,12 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 			const holdRates = holdTierRates(rateResolution.rates);
 			const holdRate = holdInputRate(holdRates, declares1h, rateResolution.rateSource !== "table");
 			// A provider's web search fee (`ledger/tool-fees.ts`) applies only to a CLOUD call through an Anthropic
-			// client or an OpenAI client's Responses API; `searchPlan` is undefined for every other call, which is then
-			// neither held nor charged for searches. For a call it applies to, the plan is read from the same snapshot
-			// that is sent: what the hold reserves for searches (only when the request declares a web search tool) and
-			// the rate a reported search settles at, both fixed here, at authorize, like the token rates (A3).
-			const searchProvider: ToolFeeProvider | undefined =
+			// client or an OpenAI client's Responses API, for a model that is that provider's OWN: the fee is the
+			// model's maker's price, as the token rates are. `searchPlan` is undefined for every other call, which is
+			// then neither held nor charged for searches. For a call it applies to, the plan is read from the same
+			// snapshot that is sent: what the hold reserves for searches (only when the request declares a web search
+			// tool) and the rate a reported search settles at, both fixed here, at authorize, like the token rates (A3).
+			const clientProvider: ToolFeeProvider | undefined =
 				endpoint.class !== "cloud"
 					? undefined
 					: kind === "anthropic"
@@ -2176,6 +2179,10 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						: kind === "openai" && surfaceKind === "openai-responses"
 							? "openai"
 							: undefined;
+			const searchProvider =
+				clientProvider !== undefined && providerOwnsModel(clientProvider, model)
+					? clientProvider
+					: undefined;
 			const searchPlan =
 				searchProvider === undefined ? undefined : planWebSearch(searchProvider, model, snapshot);
 			// The search reservation is a term of the hold's own sum, so the hold is still rounded once. It is in the
@@ -2752,7 +2759,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 				const searchReading = searchPlan === undefined ? undefined : completion.webSearch;
 				const toolFees =
 					searchPlan !== undefined && usageSnapshot.source === "provider"
-						? webSearchFees(searchReading, searchPlan.ratePer1k)
+						? webSearchFees(searchReading, webSearchSettleRate(searchPlan, searchReading))
 						: undefined;
 				const implausibleRecord = withRefusedToolUse(implausibleData, searchReading, {
 					model,
@@ -3590,7 +3597,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 					searchProvider === undefined ? undefined : readWebSearches(searchProvider, response);
 				const toolFees =
 					searchPlan !== undefined && usageSnapshot.source === "provider"
-						? webSearchFees(searchReading, searchPlan.ratePer1k)
+						? webSearchFees(searchReading, webSearchSettleRate(searchPlan, searchReading))
 						: undefined;
 				const implausibleRecord = withRefusedToolUse(implausibleData, searchReading, {
 					model,

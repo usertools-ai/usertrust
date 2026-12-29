@@ -9,17 +9,24 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { costFromRates, getModelRates } from "../../src/ledger/pricing.js";
+import {
+	costFromRates,
+	getModelRates,
+	modelsForProvider,
+	PRICING_TABLE,
+} from "../../src/ledger/pricing.js";
 import {
 	largerWebSearchReading,
 	MAX_TOOL_USES_PER_RESPONSE,
 	planWebSearch,
+	providerOwnsModel,
 	readStreamWebSearches,
 	readWebSearches,
 	refusedToolUseData,
 	TOOL_FEES_CHARGE_FORMULA,
 	UNCAPPED_SEARCH_HOLD,
 	webSearchFees,
+	webSearchSettleRate,
 	webSearchToolRate,
 } from "../../src/ledger/tool-fees.js";
 
@@ -65,22 +72,187 @@ describe("web search fee: the rate table", () => {
 		}
 	});
 
-	it("OpenAI: web_search_preview is $10 on a known reasoning model, else $25", () => {
+	it("OpenAI: web_search_preview is $25 on the older models that do not reason, and $10 on every other", () => {
+		const older = [
+			"gpt-3.5-turbo",
+			"gpt-4",
+			"gpt-4-turbo",
+			"gpt-4o",
+			"gpt-4o-mini",
+			"gpt-4.1",
+			"gpt-4.1-nano",
+			"gpt-4.5-preview",
+			"chatgpt-4o-latest",
+			"gpt-5-chat-latest",
+			"gpt-5.2-chat-latest",
+			"chat-latest",
+		];
+		const reasoning = [
+			"o1",
+			"o3",
+			"o3-pro",
+			"o3-deep-research",
+			"o4-mini",
+			"gpt-5",
+			"gpt-5-mini",
+			"gpt-5.1",
+			"gpt-5.4",
+			"gpt-5.5",
+			"gpt-5.6-sol",
+			"gpt-6-astra",
+			"gpt-7",
+			"codex-mini-latest",
+		];
 		for (const type of ["web_search_preview", "web_search_preview_2025_03_11"]) {
-			for (const model of ["o3", "o4-mini", "gpt-5", "gpt-5-mini", "gpt-5.1"]) {
-				expect(webSearchToolRate("openai", type, model), `${type} ${model}`).toBe(100_000);
-			}
-			for (const model of ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "gpt-5-chat-latest", "no-such"]) {
+			for (const model of older) {
 				expect(webSearchToolRate("openai", type, model), `${type} ${model}`).toBe(250_000);
+			}
+			for (const model of reasoning) {
+				expect(webSearchToolRate("openai", type, model), `${type} ${model}`).toBe(100_000);
 			}
 		}
 	});
 
-	it("OpenAI: a dated snapshot of a reasoning model is that model; a look-alike id is not", () => {
-		expect(webSearchToolRate("openai", "web_search_preview", "o3-2025-04-16")).toBe(100_000);
-		expect(webSearchToolRate("openai", "web_search_preview", "gpt-5-2025-08-07")).toBe(100_000);
-		for (const model of ["o3x", "o30", "gpt-5-turbo", "xo3", "toString", "__proto__"]) {
-			expect(webSearchToolRate("openai", "web_search_preview", model), model).toBe(250_000);
+	it("OpenAI: the family is read from the start of the id", () => {
+		for (const model of ["gpt-5-gpt-4o", "o3-chatgpt-", "gpt-6-gpt-3.5", "codex-chat-latest"]) {
+			expect(webSearchToolRate("openai", "web_search_preview", model), model).toBe(100_000);
+		}
+	});
+
+	it("OpenAI: a dated snapshot and a fine-tune are priced as their base model", () => {
+		const rows: [string, number][] = [
+			["o3-2025-04-16", 100_000],
+			["gpt-5-2025-08-07", 100_000],
+			["gpt-4o-2024-05-13", 250_000],
+			["gpt-4.1-mini-2025-04-14", 250_000],
+			["gpt-5.2-chat-latest-2026-01-15", 250_000],
+			["chatgpt-4o-latest-2025-03-27", 250_000],
+			["ft:gpt-4o-mini-2024-07-18:acme::abc123", 250_000],
+			["ft:gpt-4.1-2025-04-14:acme:name:abc123", 250_000],
+			["ft:gpt-5.4:acme::abc123", 100_000],
+			["ft:o4-mini-2025-04-16:acme::abc123", 100_000],
+		];
+		for (const [model, rate] of rows) {
+			expect(webSearchToolRate("openai", "web_search_preview", model), model).toBe(rate);
+		}
+	});
+
+	// What web_search_preview costs with each OpenAI row of the pricing table. A row added to the table has to be
+	// added here, classed, before this passes.
+	const OPENAI_ROWS: Record<string, number> = {
+		"gpt-4o": 250_000,
+		"gpt-4o-2024-05-13": 250_000,
+		"gpt-4o-mini": 250_000,
+		"gpt-4.1": 250_000,
+		"gpt-4.1-mini": 250_000,
+		"chat-latest": 250_000,
+		o3: 100_000,
+		"o4-mini": 100_000,
+		"gpt-5.1": 100_000,
+		"gpt-5.2": 100_000,
+		"gpt-5.3-codex": 100_000,
+		"gpt-5.4": 100_000,
+		"gpt-5.4-mini": 100_000,
+		"gpt-5.4-nano": 100_000,
+		"gpt-5.5": 100_000,
+		"gpt-5.5-cyber-preview": 100_000,
+		"gpt-5.6-sol": 100_000,
+		"gpt-5.6-terra": 100_000,
+		"gpt-5.6-luna": 100_000,
+		"gpt-5.6-cyber": 100_000,
+		"gpt-6-astra": 100_000,
+		"gpt-6-luna": 100_000,
+		"gpt-6-sol": 100_000,
+		"gpt-6-cyber": 100_000,
+		"gpt-6.1-sol": 100_000,
+		"gpt-6.1-terra": 100_000,
+		"gpt-6.2-astra": 100_000,
+		"gpt-6.2-sol": 100_000,
+		"gpt-6.3-astra": 100_000,
+	};
+
+	it("every OpenAI model in the pricing table is classed, and is OpenAI's own", () => {
+		const inTable = modelsForProvider("openai");
+		expect(inTable.length).toBeGreaterThan(20);
+		expect([...inTable].sort()).toEqual(Object.keys(OPENAI_ROWS).sort());
+		for (const model of inTable) {
+			expect(providerOwnsModel("openai", model), model).toBe(true);
+			expect(webSearchToolRate("openai", "web_search_preview", model), model).toBe(
+				OPENAI_ROWS[model],
+			);
+		}
+	});
+
+	it("no other model in the pricing table is OpenAI's own, and only the Claude rows are Anthropic's", () => {
+		const openai = new Set(modelsForProvider("openai"));
+		const anthropic = new Set(modelsForProvider("anthropic"));
+		expect(anthropic.size).toBeGreaterThan(20);
+		for (const model of Object.keys(PRICING_TABLE)) {
+			expect(providerOwnsModel("openai", model), model).toBe(openai.has(model));
+			expect(providerOwnsModel("anthropic", model), model).toBe(anthropic.has(model));
+		}
+	});
+
+	it("a fee follows the model's maker: which ids are a provider's own", () => {
+		const openai = [
+			"gpt-4o",
+			"gpt-5.4",
+			"gpt-5.4-2026-03-05",
+			"o1",
+			"o3-deep-research",
+			"o4-mini-2025-04-16",
+			"chatgpt-4o-latest",
+			"codex-mini-latest",
+			"chat-latest",
+			"ft:gpt-4o-mini-2024-07-18:acme::abc123",
+			"ft:o4-mini:acme::abc123",
+		];
+		const notOpenai = [
+			"gpt-oss-120b",
+			"gpt-oss-20b",
+			"ft:gpt-oss-120b:acme::abc123",
+			"openai/gpt-5.4",
+			"openai/gpt-oss-120b",
+			"grok-4.7",
+			"deepseek-chat",
+			"kimi-k3",
+			"claude-sonnet-4-6",
+			"omni-moderation-latest",
+			"o",
+			"ollama-3",
+			"xo3",
+			"gpt",
+			"my-gpt-4o",
+			"ft:",
+			"ft:grok-4.7:acme::abc123",
+			"",
+			"toString",
+			"__proto__",
+		];
+		for (const model of openai) expect(providerOwnsModel("openai", model), model).toBe(true);
+		for (const model of notOpenai) expect(providerOwnsModel("openai", model), model).toBe(false);
+
+		for (const model of [
+			"claude-sonnet-4-6",
+			"claude-opus-5-6-20260301",
+			"claude-3-5-haiku-20241022",
+		]) {
+			expect(providerOwnsModel("anthropic", model), model).toBe(true);
+		}
+		for (const model of [
+			"anthropic/claude-sonnet-4-6",
+			"anthropic.claude-sonnet-4-6-v1:0",
+			"kimi-k3",
+			"gpt-4o",
+			"claude",
+			"",
+		]) {
+			expect(providerOwnsModel("anthropic", model), model).toBe(false);
+		}
+		// A model that is not a string is no provider's own, and is never thrown on.
+		for (const model of [undefined, null, 5, {}, ["gpt-4o"]]) {
+			expect(providerOwnsModel("openai", model as unknown as string)).toBe(false);
+			expect(providerOwnsModel("anthropic", model as unknown as string)).toBe(false);
 		}
 	});
 
@@ -220,6 +392,29 @@ describe("web search fee: what a request reserves", () => {
 		expect(planWebSearch("openai", "gpt-4o", {}).ratePer1k).toBe(250_000);
 		expect(planWebSearch("openai", "o3", {}).ratePer1k).toBe(100_000);
 	});
+
+	it("a request that declares none settles at the rate of the dearest search tool the response lists", () => {
+		const undeclared = planWebSearch("openai", "gpt-4o", {});
+		const read = (listed?: "web_search" | "web_search_preview") => ({
+			count: 2,
+			source: "provider" as const,
+			...(listed === undefined ? {} : { listed }),
+		});
+		expect(webSearchSettleRate(undeclared, read("web_search"))).toBe(100_000);
+		expect(webSearchSettleRate(undeclared, read("web_search_preview"))).toBe(250_000);
+		// The response lists no search tool, or there is no reading: the dearest rate for the model.
+		expect(webSearchSettleRate(undeclared, read())).toBe(250_000);
+		expect(webSearchSettleRate(undeclared, undefined)).toBe(250_000);
+		expect(
+			webSearchSettleRate(planWebSearch("openai", "gpt-5.4", {}), read("web_search_preview")),
+		).toBe(100_000);
+		// A request that declares its tools settles at their rate, whatever the response lists.
+		const declared = planWebSearch("openai", "gpt-4o", { tools: [{ type: "web_search_preview" }] });
+		expect(webSearchSettleRate(declared, read("web_search"))).toBe(250_000);
+		const cheap = planWebSearch("openai", "gpt-4o", { tools: [{ type: "web_search" }] });
+		expect(webSearchSettleRate(cheap, read("web_search_preview"))).toBe(100_000);
+		expect(webSearchSettleRate(planWebSearch("anthropic", SONNET, {}), read())).toBe(100_000);
+	});
 });
 
 describe("web search fee: reading a response's count", () => {
@@ -327,6 +522,50 @@ describe("web search fee: reading a response's count", () => {
 		expect(
 			readWebSearches("openai", { ...response, tool_usage: { web_search: { num_requests: 0 } } }),
 		).toEqual({ count: 0, source: "provider" });
+	});
+
+	it("OpenAI: a reading names the dearest web search tool the response lists among its own tools", () => {
+		const response = (tools: unknown) => ({
+			tool_usage: { web_search: { num_requests: 2 } },
+			tools,
+		});
+		const rows: [unknown, string | undefined][] = [
+			[[{ type: "web_search" }], "web_search"],
+			[[{ type: "function", name: "f" }, { type: "web_search_2025_08_26" }], "web_search"],
+			[[{ type: "web_search_preview" }], "web_search_preview"],
+			[[{ type: "web_search_preview_2025_03_11" }, { type: "web_search" }], "web_search_preview"],
+			[[{ type: "web_search" }, { type: "web_search_preview" }], "web_search_preview"],
+			[[{ type: "file_search" }, null, "web_search", { type: 7 }], undefined],
+			[[], undefined],
+			[undefined, undefined],
+			["web_search", undefined],
+			[{ type: "web_search" }, undefined],
+		];
+		for (const [tools, listed] of rows) {
+			const read = readWebSearches("openai", response(tools));
+			expect(read?.listed, JSON.stringify(tools)).toBe(listed);
+			expect(read?.count).toBe(2);
+			expect(Object.hasOwn(read ?? {}, "listed"), JSON.stringify(tools)).toBe(listed !== undefined);
+		}
+		// The counted route names it too, and so does a stream's terminal event.
+		const counted = readWebSearches("openai", {
+			output: [call("completed", { type: "search" })],
+			tools: [{ type: "web_search" }],
+		});
+		expect(counted).toEqual({ count: 1, source: "counted", listed: "web_search" });
+		expect(
+			readStreamWebSearches("openai", {
+				type: "response.completed",
+				response: response([{ type: "web_search" }]),
+			}),
+		).toEqual({ count: 2, source: "provider", listed: "web_search" });
+		// An Anthropic response has no such list.
+		expect(
+			readWebSearches("anthropic", {
+				usage: { server_tool_use: { web_search_requests: 2 } },
+				tools: [{ type: "web_search" }],
+			}),
+		).toEqual({ count: 2, source: "provider" });
 	});
 
 	it("OpenAI: with no count from the provider, completed searches in the output are counted", () => {

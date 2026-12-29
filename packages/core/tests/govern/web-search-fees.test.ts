@@ -18,7 +18,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractPromptParts, trust } from "../../src/govern.js";
-import { holdInputTokens } from "../../src/ledger/pricing.js";
+import {
+	costFromRates,
+	getModelRates,
+	holdInputRate,
+	holdInputTokens,
+	holdTierRates,
+} from "../../src/ledger/pricing.js";
 import { evaluatePolicy } from "../../src/policy/gate.js";
 import { PolicyDeniedError } from "../../src/shared/errors.js";
 import type { TrustReceipt } from "../../src/shared/types.js";
@@ -713,6 +719,8 @@ describe("web search fees through trust()", () => {
 			["gpt-4o", 250_000, 64 + 500],
 			// o3 is 20 in / 80 out: (24,000 + 27,200) / 1000 = 51.2, and 2 x 100 more is 251.2, rounded up once.
 			["o3", 100_000, 252],
+			// gpt-5.4 is 25 in / 150 out: (30,000 + 51,000) / 1000 = 81.
+			["gpt-5.4", 100_000, 281],
 		];
 		for (const [model, rate, cost] of rows) {
 			const { governed } = await governedFor(
@@ -752,6 +760,196 @@ describe("web search fees through trust()", () => {
 			expect(receipt.cost).toBe(64 + ((fees as { count: number }[])[0]?.count ?? 0) * 100);
 			expect(receipt.chargeFormula).toBe("exact-ceil-1+tool-fees");
 			expect(dataOf(audit, "llm_call")[0]?.toolFees).toEqual(fees);
+		}
+	});
+
+	// ── Searches the request did not declare ──
+
+	it("OpenAI Responses: undeclared searches settle at the rate of the tool the response lists, with no hold for them", async () => {
+		const rows: [unknown, number][] = [
+			[[{ type: "web_search" }], 100_000],
+			[[{ type: "web_search_preview" }], 250_000],
+			[[{ type: "web_search" }, { type: "web_search_preview" }], 250_000],
+			// The response lists no search tool: the dearest rate a search by gpt-4o can cost.
+			[[{ type: "function", name: "f" }], 250_000],
+			[undefined, 250_000],
+		];
+		for (const [tools, rate] of rows) {
+			const response = { output: [], usage: USAGE, tool_usage: toolUsage(2), tools };
+			const { governed, engine, audit } = await governedFor(openaiClient({ response }).client);
+			const { receipt } = await create(governed, ["responses"], RESPONSE);
+			await destroy(governed);
+			expect(heldAmount(engine), JSON.stringify(tools)).toBe(tokenHold(RESPONSE, "openai"));
+			expect(receipt.toolFees, JSON.stringify(tools)).toEqual(fee(2, rate));
+			expect(receipt.cost, JSON.stringify(tools)).toBe(64 + (2 * rate) / 1000);
+			expect(dataOf(audit, "settlement_shortfall")).toHaveLength(1);
+
+			const streamed = await governedFor(
+				openaiClient({
+					streamEvents: [{ type: "response.completed", response: { id: "resp_1", ...response } }],
+				}).client,
+			);
+			const viaStream = await drain(
+				await create(streamed.governed, ["responses"], { ...RESPONSE, stream: true }),
+			);
+			await destroy(streamed.governed);
+			expect(heldAmount(streamed.engine)).toBe(tokenHold(RESPONSE, "openai"));
+			expect(viaStream.toolFees, JSON.stringify(tools)).toEqual(fee(2, rate));
+		}
+	});
+
+	it("OpenAI Responses: a request that declares its search tool settles at that tool's rate, whatever the response lists", async () => {
+		const response = {
+			output: [],
+			usage: USAGE,
+			tool_usage: toolUsage(2),
+			tools: [{ type: "web_search_preview" }],
+		};
+		const { governed } = await governedFor(openaiClient({ response }).client);
+		const { receipt } = await create(governed, ["responses"], RESPONSE_SEARCHING);
+		await destroy(governed);
+		expect(receipt.toolFees).toEqual(fee(2, 100_000));
+	});
+
+	// ── The fee follows the model's maker ──
+
+	const GATEWAY = "https://gateway.example.com/v1";
+
+	/** What a call holds for its tokens alone, from its model's own rates. */
+	function plainHold(request: Record<string, unknown>, kind: "anthropic" | "openai"): number {
+		const tokens = holdInputTokens(
+			extractPromptParts(request, kind),
+			JSON.parse(JSON.stringify(request)),
+		);
+		const rates = holdTierRates(getModelRates(request.model as string));
+		return costFromRates({ ...rates, inputPer1k: holdInputRate(rates, false) }, tokens, 64);
+	}
+
+	it("a model of the provider's own on another host is held and charged for its searches", async () => {
+		expect(plainHold(RESPONSE_SEARCHING, "openai")).toBe(tokenHold(RESPONSE_SEARCHING, "openai"));
+		expect(plainHold(SEARCHING, "anthropic")).toBe(tokenHold(SEARCHING, "anthropic"));
+
+		const openai = await governedFor(
+			openaiClient({
+				baseURL: GATEWAY,
+				response: { output: [], usage: USAGE, tool_usage: toolUsage(4) },
+			}).client,
+		);
+		const viaOpenai = await create(openai.governed, ["responses"], RESPONSE_SEARCHING);
+		await destroy(openai.governed);
+		expect(heldAmount(openai.engine)).toBe(plainHold(RESPONSE_SEARCHING, "openai") + 500);
+		expect(viaOpenai.receipt.toolFees).toEqual(fee(4));
+		expect(viaOpenai.receipt.cost).toBe(464);
+
+		const anthropic = await governedFor(
+			anthropicClient({ baseURL: GATEWAY, usage: searches(3) }).client,
+		);
+		const viaAnthropic = await create(anthropic.governed, ["messages"], SEARCHING);
+		await destroy(anthropic.governed);
+		expect(heldAmount(anthropic.engine)).toBe(plainHold(SEARCHING, "anthropic") + 500);
+		expect(viaAnthropic.receipt.toolFees).toEqual(fee(3));
+		expect(viaAnthropic.receipt.cost).toBe(387);
+	});
+
+	it("a dated snapshot and a fine-tune of the provider's own model are charged as that model", async () => {
+		const rows: [string, number][] = [
+			["gpt-4o-2024-08-06", 250_000],
+			["ft:gpt-4o-2024-08-06:acme::abc123", 250_000],
+			["gpt-5.4-2026-03-05", 100_000],
+			["ft:gpt-5.4:acme::abc123", 100_000],
+		];
+		for (const [model, rate] of rows) {
+			const request = {
+				...RESPONSE,
+				model,
+				tools: [{ type: "web_search_preview" }],
+				max_tool_calls: 2,
+			};
+			const { governed, engine } = await governedFor(
+				openaiClient({ response: { output: [], usage: USAGE, tool_usage: toolUsage(2) } }).client,
+			);
+			const { receipt } = await create(governed, ["responses"], request);
+			await destroy(governed);
+			expect(receipt.toolFees, model).toEqual(fee(2, rate));
+			expect(heldAmount(engine), model).toBe(plainHold(request, "openai") + (2 * rate) / 1000);
+		}
+	});
+
+	it("another maker's model is neither held nor charged for searches, and no count of its is refused", async () => {
+		const responses = (model: string) => ({ ...RESPONSE_SEARCHING, model });
+		const rows: [string, "anthropic" | "openai", Record<string, unknown>, boolean][] = [
+			["grok-4.7 on the Responses API", "openai", responses("grok-4.7"), false],
+			["grok-4.7 on the Responses API, streamed", "openai", responses("grok-4.7"), true],
+			["gpt-oss-120b", "openai", responses("gpt-oss-120b"), false],
+			["a gateway's openai/gpt-5.4", "openai", responses("openai/gpt-5.4"), false],
+			[
+				"kimi-k3 through an Anthropic client",
+				"anthropic",
+				{ ...SEARCHING, model: "kimi-k3" },
+				false,
+			],
+			[
+				"kimi-k3 through an Anthropic client, streamed",
+				"anthropic",
+				{ ...SEARCHING, model: "kimi-k3" },
+				true,
+			],
+		];
+		for (const [name, kind, request, streamed] of rows) {
+			/** One call, with `count` searches reported by the provider, or none at all. */
+			const run = async (count?: unknown) => {
+				const body =
+					count === undefined
+						? { output: [], usage: USAGE }
+						: { output: OUTPUT, usage: USAGE, tool_usage: toolUsage(count) };
+				const usage = count === undefined ? USAGE : searches(count);
+				const client =
+					kind === "openai"
+						? openaiClient({
+								baseURL: GATEWAY,
+								response: body,
+								streamEvents: [{ type: "response.completed", response: { id: "resp_1", ...body } }],
+							}).client
+						: anthropicClient({
+								baseURL: GATEWAY,
+								usage,
+								streamEvents: [
+									{ type: "message_start", message: { usage: { input_tokens: 1200 } } },
+									{ type: "message_delta", usage: { output_tokens: 340, ...(usage as object) } },
+								],
+							}).client;
+				const { governed, engine, audit } = await governedFor(client);
+				const path = kind === "openai" ? ["responses"] : ["messages"];
+				const receipt = streamed
+					? await drain(await create(governed, path, { ...request, stream: true }))
+					: (await create(governed, path, request)).receipt;
+				await destroy(governed);
+				return {
+					receipt,
+					held: heldAmount(engine),
+					kinds: audit.events.map((e) => e.kind),
+					callKeys: Object.keys(dataOf(audit, "llm_call")[0] ?? {}).sort(),
+				};
+			};
+			const plain = await run();
+			expect(plain.held, name).toBe(
+				plainHold(streamed ? { ...request, stream: true } : request, kind),
+			);
+			expect(plain.receipt.usageSource, name).toBe("provider");
+			for (const count of [4, 10_001, -1]) {
+				const searched = await run(count);
+				expect(searched.held, name).toBe(plain.held);
+				expect(searched.receipt.toolFees, name).toBeUndefined();
+				expect(searched.receipt.chargeFormula, name).toBe("exact-ceil-1");
+				expect(searched.receipt.cost, name).toBe(plain.receipt.cost);
+				expect(searched.receipt.postedCost, name).toBe(plain.receipt.postedCost);
+				expect(Object.keys(searched.receipt).sort(), name).toEqual(
+					Object.keys(plain.receipt).sort(),
+				);
+				expect(searched.kinds, name).toEqual(plain.kinds);
+				expect(searched.kinds, name).not.toContain("usage_implausible");
+				expect(searched.callKeys, name).toEqual(plain.callKeys);
+			}
 		}
 	});
 
