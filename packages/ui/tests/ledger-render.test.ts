@@ -198,9 +198,12 @@ describe("the panel's arithmetic", () => {
 			expect(html).not.toContain("ledger.panel-sum");
 			expect(html).toContain(fig("panel-cost", "415 UT"));
 			expect(html).toContain("Web search count: not recorded");
-			expect(table(searched({ toolFees: [{}] }))).toContain(
-				"Cannot be added up: the tool-fee count and the tool-fee rate were not recorded.",
-			);
+			// So is a fee the record's formula names and the record does not carry at all.
+			for (const toolFees of [[{}], []]) {
+				expect(table(searched({ toolFees }))).toContain(
+					"Cannot be added up: the tool-fee count and the tool-fee rate were not recorded.",
+				);
+			}
 		});
 
 		it("a fee under a formula that names none is shown as recorded, and nothing is added up", () => {

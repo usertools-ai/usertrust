@@ -485,13 +485,22 @@ describe("chargeOf", () => {
 			expect(c.differenceUt).toBe(0);
 		});
 
-		it("a charge with no fee has no fees at all, under either name", () => {
+		it("a charge with no fee has no fees at all", () => {
 			expect("fees" in chargeOf(fixture())).toBe(false);
 			expect("fees" in chargeOf(fixture({ chargeFormula: "exact-ceil-1" }))).toBe(false);
-			// The tool-fees formula over no fee is the same arithmetic as the exact formula.
-			const none = chargeOf(fixture({ chargeFormula: FORMULA }));
-			expect(none.computedUt).toBe(115);
-			expect("fees" in none).toBe(false);
+		});
+
+		it("a formula that names fees on a record with none is a fee not recorded, never a sum of tokens alone", () => {
+			const { toolFees: _drop, ...lacking } = searched();
+			for (const inputs of [lacking, { ...lacking, toolFees: [] }] as Inputs[]) {
+				const c = chargeOf(inputs);
+				expect(c.state).toBe("partial");
+				expect(c.fees).toHaveLength(1);
+				expect(c.fees?.[0]).toMatchObject({ label: "Tool fee", count: null, ratePer1k: null });
+				expect(c.sumText).toBeNull();
+				expect(c.computedUt).toBeNull();
+				expect(c.differenceUt).toBeNull();
+			}
 		});
 
 		it("a fee under a formula that names none is not added up: how the cost was made is not known", () => {

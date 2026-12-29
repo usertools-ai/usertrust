@@ -99,7 +99,10 @@ export interface Charge {
 	state: ChargeState;
 	/** Always four, in `TIERS` order. */
 	lines: ChargeLine[];
-	/** The record's provider tool fees, in its order. Absent when the record carries none. */
+	/**
+	 * The record's provider tool fees, in its order. Absent when the record carries none and its formula names none. A
+	 * formula that names fees on a record with none is one fee with no count and no rate.
+	 */
 	fees?: ChargeFee[];
 	/** The exact, unrounded sum of every term, in usertokens. `null` unless `priced`. */
 	sumText: string | null;
@@ -278,7 +281,11 @@ export function chargeOf(
 		});
 	}
 	// The fees are terms of the exact sum only: no float fold ever held one.
-	const fees = row.toolFees?.map((recorded) => {
+	// A record that names the formula with fees and carries none has a fee that was not recorded: its tokens alone are
+	// not its charge.
+	const recordedFees =
+		row.chargeFormula === TOOL_FEES_FORMULA && !row.toolFees?.length ? [{}] : row.toolFees;
+	const fees = recordedFees?.map((recorded) => {
 		const { fee, product } = feeOf(recorded);
 		if (product !== null) exact = plus(exact, product);
 		return fee;
