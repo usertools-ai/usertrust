@@ -107,8 +107,8 @@ usertrust: Claude Code has used $20.14 today at API prices. Your daily limit is 
 - It does not ask about Claude's own questions to you, or about a subagent handing its report back.
 
 **What it counts.** The tokens Claude Code wrote in its transcripts today, in your local time, for every
-session that ran with this plugin on this computer, subagents included. A response counts once, however
-many lines or sessions hold it, on the day it began. The dollars are API list prices from a table in the
+session on this computer that ran with this plugin while a limit was set or the cost line was on,
+subagents included. A response counts once, however many lines or sessions hold it, on the day it began. The dollars are API list prices from a table in the
 plugin. They are not a bill, and on a subscription they are not what you pay. A model the table does not know is counted at the
 highest price in it, and every figure it is part of starts with `~`. Each web search adds its fee, $10 per
 1,000 searches. Not counted: the extra price of fast speed, a service tier or an inference region, and any

@@ -181,10 +181,10 @@ function ask(reason) {
 /**
  * An agent that runs is a Yes to the launch it came from, whose own PostToolUse comes only when the
  * agent ends. The link is the agent's meta file, beside its transcript, whose `toolUseId` is the
- * `tool_use_id` of that launch. It is not documented. Observed on Claude Code v2.1.358, in a
- * foreground launch: not there yet at SubagentStart, there at the agent's first PreToolUse and at
- * its SubagentStop. With no such file or id, no question is answered: the user may be asked once
- * more, and never has a raise they did not give.
+ * `tool_use_id` of that launch. It is not documented. Observed on Claude Code v2.1.358, in
+ * foreground and background launches: not there yet at SubagentStart, there from the agent's first
+ * PreToolUse on. A launch by a subagent was not observed. With no such file or id, no question is
+ * answered: the user may be asked once more, and never has a raise they did not give.
  */
 async function answeredByAgent({ lib, usage, dir, input }) {
 	if (typeof input.agent_id !== "string") return;
