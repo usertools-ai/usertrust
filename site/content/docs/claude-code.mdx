@@ -22,7 +22,13 @@ Claude Code shows the marketplace source and asks you to confirm before it adds 
 
 ## Set a daily limit
 
-Claude Code asks for two settings when you enable the plugin. You can change them later in `/config`.
+Claude Code asks for two settings when you enable the plugin in a session. You can change them later in `/config`.
+
+An install from a shell does not ask, so give the limit there (Claude Code v2.1.292 or later):
+
+```bash
+claude plugin install usertrust --marketplace usertools-ai/usertrust --config daily_limit=20
+```
 
 | Setting | Default | What it does |
 |---------|---------|--------------|

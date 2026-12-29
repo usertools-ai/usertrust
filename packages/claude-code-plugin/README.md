@@ -64,7 +64,13 @@ Already on `usertrust`? See [Updating](#updating) below.
 
 ## Daily limit (no server needed)
 
-Claude Code asks for the plugin's two settings when you enable it, and keeps them as rows in `/config`:
+Claude Code asks for the plugin's two settings when you enable it in a session, and keeps them as rows
+in `/config`. An install from a shell does not ask, so give the limit there (Claude Code v2.1.292 or
+later):
+
+```
+claude plugin install usertrust --marketplace usertools-ai/usertrust --config daily_limit=20
+```
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
