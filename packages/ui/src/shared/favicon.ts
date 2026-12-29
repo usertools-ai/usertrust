@@ -6,7 +6,7 @@
  * (`brand/usertrust-mark.svg`, pinned by hash), so the icon is that file cropped, never a second copy: the mark's
  * left square is the gold chip with `ut` (the name's pill starts at x = 276), and only the root `viewBox` changes.
  */
-const MARK_VIEW_BOX = 'viewBox="0 0 942 256"';
+const MARK_VIEW_BOX = 'viewBox="0 0 987 256"';
 const CHIP_VIEW_BOX = 'viewBox="0 0 256 256"';
 
 /** The mark with its `viewBox` cropped to the chip. Refuses a mark whose `viewBox` is not the one this crop was cut for. */

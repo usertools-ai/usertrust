@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The usertrust logo is redrawn.** The name is larger, heavier and centred, and the shape is slightly longer. The dashboard's header, its opening animation, its browser tab icon and the README show the new drawing.
+
 ## [6.2.0] - 2026-12-29
 
 ### Read before upgrading

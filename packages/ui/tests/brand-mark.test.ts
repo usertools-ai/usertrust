@@ -17,7 +17,7 @@ const BRAND = join(PKG, "brand");
  * recoloured or re-encoded copy would otherwise pass as "the logo". Changing the mark is a decision for the owner of
  * the brand; the new hash goes here in the same change.
  */
-const MARK_SHA256 = "e1136ed9518bbc08d6d92259ac9575b536c28c88c6261698ee2e250962f5c2b7";
+const MARK_SHA256 = "28e4f9e6db514c8a0c01ba832f7002f7bd1a844a99b50d5f51b7fc23b60585aa";
 
 /**
  * There is no skip when the file is absent: a missing mark fails loudly, because a header that imports a file that

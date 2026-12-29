@@ -26,7 +26,7 @@ import type { MarkGrid, Tone } from "./mark-grid.js";
  * The mark file's size in its own units: its viewBox (`tests/brand-mark.test.ts` holds this to the file). The chip is
  * the file's left square, `MARK_H` on a side.
  */
-export const MARK_W = 942;
+export const MARK_W = 987;
 export const MARK_H = 256;
 
 const CHILD_MS = 640;
