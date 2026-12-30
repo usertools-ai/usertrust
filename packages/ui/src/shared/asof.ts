@@ -273,7 +273,25 @@ export function windowNote(
 	return `The list holds records from position ${shownPosition(at.windowStartPos)} (the newest ${summary.rowCount.toLocaleString()} now); earlier ones count in the totals above.`;
 }
 
+/** A position's chain as `/api/at` sends it. `unsealedTail` is the vault's own, and only while no event breaks the chain. */
+export type AtChain = AtPayload["chain"] & { unsealedTail?: { sequence: number } | undefined };
+
 /** The list's chain at a position: the position's own reading (`at.chain`), never the live verdict. */
 export function chainAt(at: AtPayload): ChainStatus {
-	return at.chain.valid ? "verified" : "broken";
+	const chain: AtChain = at.chain;
+	if (chain.valid) return "verified";
+	return chain.unsealedTail !== undefined && chain.breakIndex === null ? "unsealed" : "broken";
+}
+
+/**
+ * The Integrity fact's status at a position: the position's own, except where the live summary contradicts it on the
+ * unsealed state. The two arrive separately, so an answer read before the vault's state changed can sit beside a newer
+ * summary: a vault known to be broken is never shown as merely unsealed, and an unsealed one is never shown as chained.
+ * An answer that reads broken stays broken.
+ */
+export function pastChainStatus(at: AtPayload, live: ChainStatus): ChainStatus {
+	const own = chainAt(at);
+	if (own === "unsealed" && live === "broken") return "broken";
+	if (own === "verified" && live === "unsealed") return "unsealed";
+	return own;
 }

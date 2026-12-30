@@ -77,7 +77,7 @@ npx usertrust health
 npx usertrust health --json
 ```
 
-0 is healthy and 100 is maximum entropy. The level is `low` below 30, `elevated` from 30 and `critical` from 60; a failed chain, an ambiguous settlement or a fully spent budget floors the score at 60. The six signals are policy violations, budget utilization, chain integrity, PII detections, anomaly aborts and injection pattern matches, and the policy file is validated and reported on its own line first.
+0 is healthy and 100 is maximum entropy. The level is `healthy` below 30, `elevated` from 30 and `critical` from 60; a failed chain, an ambiguous settlement or a fully spent budget floors the score at 60. While the last record is [not sealed yet](/docs/verify), the score is at least 30 and a vault that would otherwise read `healthy` has the level `not sealed yet`. The six signals are policy violations, budget utilization, chain integrity, PII detections, anomaly aborts and injection pattern matches, and the policy file is validated and reported on its own line first.
 
 ## usertrust verify
 
@@ -108,7 +108,7 @@ npx usertrust snapshot restore <name>   # restore from snapshot
 npx usertrust snapshot restore <name> --force   # acknowledge that a live TigerBeetle ledger is not rolled back
 ```
 
-The subcommand is positional and required: bare `usertrust snapshot`, `--list` or `--restore` only print `Usage: usertrust snapshot <create|restore|list> [name]`. A snapshot captures `audit/`, `policies/`, `patterns/`, `usertrust.config.json`, `leases.json` and `spend-ledger.json`; `tigerbeetle/`, `snapshots/`, `dlq/` and `audit/anchors` are never captured. `--force` bypasses only the refusal that a live `tigerbeetle/` ledger cannot be rolled back. `snapshot create` exits 1 when it fails; a missing name or vault, and every `restore` outcome, exit 0.
+The subcommand is positional and required: bare `usertrust snapshot`, `--list` or `--restore` only print `Usage: usertrust snapshot <create|restore|list> [name]`. A snapshot captures `audit/`, `policies/`, `patterns/`, `usertrust.config.json`, `leases.json` and `spend-ledger.json`; `tigerbeetle/`, `snapshots/`, `dlq/` and `audit/anchors` are never captured. When restoring audit files, the command checks for a local `tigerbeetle` path in the vault. An external ledger can go unnoticed. `--force` skips only this check. `snapshot create` exits 1 when it fails; a missing name or vault, and every `restore` outcome, exit 0.
 
 <Callout type="warn">
 `snapshot restore` writes the snapshot's files over the live ones and deletes nothing, so events appended after the snapshot was taken are dropped, with no warning and no backup, and it exits 0 even when it refuses. `snapshot create` takes no writer lock and overwrites a snapshot that already has that name. Read the `Snapshot restored:` line, or parse the `--json` output and test `.success === true`, not the exit code. Stop every usertrust process that writes the vault before you create or restore a snapshot. See [LIMITATIONS.md](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md) section 15.

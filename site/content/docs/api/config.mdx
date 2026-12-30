@@ -250,7 +250,7 @@ Default: `{ enabled: true, feedProxy: false }`.
 | `enabled` | `true` | Record a pattern entry (prompt hash, model, cost, success) after each governed call. The SDK does not route on this data itself; the exported `suggestModel()` reads it for callers that want to choose a model from past calls |
 | `feedProxy` | `false` | Unused. Reserved for a removed remote-proxy aggregation path; has no effect. |
 
-Pattern memory stores SHA-256 hashes of prompts (never raw text) mapped to model, cost, and success rate. Capped at 10,000 entries with FIFO eviction.
+The built-in writers store SHA-256 prompt hashes alongside model, cost and outcome. If you call `recordPattern()` directly, hash the prompt first. Pattern memory keeps up to 10,000 entries and evicts the oldest first.
 
 ### audit
 
@@ -260,7 +260,7 @@ Default: `{ rotation: "daily", indexLimit: 10_000, failClosed: false }`.
 |-------|---------|-------------|
 | `rotation` | `"daily"` | Accepts `daily`, `weekly` or `none`. `none` disables per-call receipt files; any other value writes them into daily `YYYY-MM-DD` directories (`weekly` is accepted but behaves exactly like `daily`) |
 | `indexLimit` | `10_000` | Maximum entries in the bounded receipt index |
-| `failClosed` | `false` | When `true`, a `trust()` client refuses a call with `AuditDegradedError` when an audit write fails: a failed `llm_call` write voids the hold before anything posts, while a write that fails later in the call, or on a stream, is refused after settlement ran, so the work may be billed. `createGovernor()` and `usertrust-server` do not enforce it. `false` keeps the fail-open behaviour (degraded receipt, money still moves) |
+| `failClosed` | `false` | With `true`, `trust()` raises `AuditDegradedError` and blocks new calls once the writer degrades. A failed primary record stops a non-streaming call or action before POST. A stream or a later write can fail after settlement. With `false`, settlement can proceed with a degraded receipt. `createGovernor()` and `usertrust-server` do not enforce this option. |
 
 Receipts are organized into date-based directories under `.usertrust/audit/`.
 
@@ -276,7 +276,7 @@ Default: `{ addresses: ["127.0.0.1:3001"], clusterId: 0, connectTimeoutMs: 5000 
 
 <Callout type="info">
 **DRY-RUN MODE**
-In dry-run mode (`dryRun: true` or `USERTRUST_DRY_RUN=true`), TigerBeetle is skipped entirely. The audit chain and policy engine still run.
+In dry-run mode (`dryRun: true` or `USERTRUST_DRY_RUN=true`), usertrust skips TigerBeetle. It still runs policy and audit checks, enforces the session budget and tries to save spend. Failed writes warn on stderr.
 </Callout>
 
 ### Other fields

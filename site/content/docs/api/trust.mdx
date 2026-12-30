@@ -3,7 +3,7 @@ title: trust()
 description: The core API — wraps any LLM client with governed spend, audit, and policy.
 ---
 
-`trust()` is the single entry point for the usertrust SDK. It takes any supported LLM client, wraps it in a JS Proxy, and returns a governed client where every governed call — the provider methods listed under [Provider detection](#provider-detection) — becomes an audited, budget-enforced financial transaction. Every other SDK method on the client is either refused or, if it only reads or deletes, runs unmetered; that rule is in the same section.
+`trust()` is the main entry point of the SDK. It wraps a supported LLM client and returns one you use the same way. Governed calls (listed under [Provider detection](#provider-detection)) are checked against your policy and budget, and refused if they don't fit. Successful ones return a receipt. Other SDK methods are refused by default unless they are on the free list.
 
 ## Signature
 
@@ -11,7 +11,7 @@ description: The core API — wraps any LLM client with governed spend, audit, a
 async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClient<T>>
 ```
 
-`trust()` is async because it initializes the vault, loads config, connects to TigerBeetle (unless dry-run), and sets up the audit chain before returning the governed client. If creating the ledger engine fails (a rejected connection or a failed account seed) it throws `LedgerUnavailableError` (failure mode 15.4) and never wraps the client. It first opens a plain TCP connection to the configured addresses: when every one refuses (checked within 1 s for a loopback address, 3 s for a remote one), `trust()` throws `LedgerUnavailableError` with `No ledger is running at <address>. Fix: ...` (`npx usertrust tb start` for the default ledger at `127.0.0.1:3001`; for any other address or cluster the fix names the address and cluster to start). When something is listening but no usertrust ledger answers, the first request is bounded by `tigerbeetle.connectTimeoutMs` (default `5000`) and then throws an error that says so. If the cluster evicts the client, the error says the evicted client cannot be released and the process must exit on its own. Use `dryRun` where no replica is running.
+`trust()` is async because it initializes the vault, loads config, connects to TigerBeetle (unless dry-run), and sets up the audit chain before returning the governed client. If creating the ledger engine fails (a rejected connection or a failed account seed) it throws `LedgerUnavailableError` (failure mode 15.4) and never wraps the client. It first opens a plain TCP connection to the configured addresses: when every one refuses (checked within 1 s for a loopback address, 3 s for a remote one), `trust()` throws `LedgerUnavailableError` with `No ledger is running at <address>. Fix: ...`. For the default ledger at `127.0.0.1:3001`, the fix says to start TigerBeetle 0.17.x there (`npx usertrust tb start` prints the commands) or to pass `{ dryRun: true }`. For any other address or cluster, it names the address and cluster to start. When something is listening but no usertrust ledger answers, the first request is bounded by `tigerbeetle.connectTimeoutMs` (default `5000`) and then throws an error that says so. If the cluster evicts the client, the error says the evicted client cannot be released and the process must exit on its own. Use `dryRun` where no replica is running.
 
 ## TrustOpts
 
@@ -67,7 +67,7 @@ The returned client has the shape of the original client with the governed metho
 
 <Callout type="warn">
 **CALL DESTROY()**
-Always call `destroy()` when you are done with the client. Without it, the process will hang due to open TigerBeetle connections and file locks.
+Always call `destroy()` when you're done. Without it, the process may not exit if a TigerBeetle connection stays open.
 </Callout>
 
 ## Return Value
@@ -88,13 +88,13 @@ The `response` is the original, unmodified provider response. The `receipt` is a
 
 ```typescript
 interface TrustReceipt {
-  transferId: string;         // Universal join key across ledger, audit, receipts
+  transferId: string;         // Links receipts to audit events
   cost: number;               // Actual cost in usertokens
   budgetRemaining: number;    // Remaining budget after this call
   auditHash: string;          // SHA-256 hash of the audit event, or the sentinel "AUDIT_DEGRADED"
   chainPath: string;          // Vault-relative audit chain directory — currently ".usertrust/audit"
   receiptUrl: string | null;  // Always null today — only proxy mode set it, and proxy mode throws
-  settled: boolean;           // true if POST succeeded; false on failure mode 15.1 and on the estimated receipt a streaming call returns up front
+  settled: boolean;           // True for a confirmed POST or successful dry run. False for provisional receipts or unconfirmed POSTs.
   model: string;              // Model used for the call; the action's name on a governAction() receipt
   provider: string;           // "anthropic" | "openai" | "google"; the action's kind on a governAction() receipt
   timestamp: string;          // ISO 8601 timestamp
@@ -114,7 +114,7 @@ interface TrustReceipt {
 }
 ```
 
-The `transferId` is the universal join key. Use it to correlate entries across the TigerBeetle ledger, the audit chain, and receipt files.
+Use `transferId` to match a receipt to its audit events. TigerBeetle uses separate transfer IDs.
 
 ### Printing a receipt
 
@@ -137,7 +137,7 @@ If the client does not match any known shape, `trust()` throws an error at initi
 The governed methods are `messages.create`, `messages.stream` and `messages.parse` (and the same on `beta.messages`) on Anthropic, and `chat.completions.create` and `responses.create` on OpenAI. Every other function-valued SDK method reached off the governed client, at any depth, is **refused** unless it is on the free list:
 
 - The call returns a promise that rejects with a `PolicyDeniedError` whose `reason` starts `ungoverned_method: <path>`, after a `policy_denied` audit event (the path as `actionName`). Under `audit.failClosed`, a client whose audit writer is already degraded rejects with `AuditDegradedError` instead, before the refusal is recorded (nothing is appended). The SDK is never called and nothing is held. A synchronous SDK helper (`chat.completions.stream`, `beta.messages.toolRunner`) returns the rejected promise too.
-- **Free list, by rule.** A method whose requests are all GET or DELETE (a retrieve, list, download, delete or poll) runs on the raw SDK resource, unaudited: a read cannot start billable work and a delete only reduces storage. A POST runs free only when it is named with a reason: token counts, `moderations.create`, cancels, pauses, metadata updates and a few others. A local method (webhook signature checks) runs free when named. Six GET or DELETE methods are refused by name because they can start work or lift a spend control: Anthropic `beta.environments.work.poll`, and OpenAI's spend-limit, spend-alert and model-permission deletes. The exact list, with each method's SDK source line and verb, is in `packages/core/src/default-deny.ts`.
+- **Free list.** Most GET and DELETE methods run on the raw SDK resource without an audit entry. A POST runs free only when it is named with a reason: token counts, `moderations.create`, cancels, pauses, metadata updates and a few others. A local method (webhook signature checks) runs free when named. Six GET or DELETE methods are refused by name because they can start work or lift a spend control: Anthropic `beta.environments.work.poll`, and OpenAI's spend-limit, spend-alert and model-permission deletes. The exact list, with each method's SDK source line and verb, is in `packages/core/src/default-deny.ts`.
 - **Opt-out.** `allowUngoverned: ["embeddings.create"]` runs a listed method ungoverned and audits each call as `ungoverned_call`, with no usage and no cost. An entry that names a free method (`models.list`) or a governed one (`messages.create`) is refused with a `TypeError` when the client is created: it would run without the `ungoverned_call` record the option promises.
 - **Raw clients.** A resource's `_client` is the SDK's raw client, so every call through it is refused, and so are the client's raw HTTP members (`post`, `get`, `request`, …). `allowUngoverned` cannot list them.
 - **`withOptions()`** returns a client governed by the same controller: same budget, audit chain and ledger. A `withOptions()` clone shares its parent's controller: `destroy()` on either ends both, and `governAction()` on a clone runs under the shared controller, including on a clone whose transport was refused. A `withOptions()` that changes where or how calls are sent is refused: every call through the new client rejects. Only `timeout`, `maxRetries`, `defaultHeaders`, `defaultQuery`, `logLevel`, `logger`, `dangerouslyAllowBrowser` and the API key and account options keep it governed; `baseURL`, `fetch`, `fetchOptions`, Anthropic `middleware`, `credentials`, `config` and `profile`, OpenAI `provider` and `workloadIdentity`, and any other key refuse it.
@@ -162,7 +162,7 @@ With automatic function calling (a callable tool in `config.tools`, AFC not disa
 Streaming is transparent. When you pass `stream: true` to the provider, usertrust returns a `GovernedStream` that yields chunks identically to the native stream. A streaming call carries two receipts:
 
 - `receipt`, beside `response`, is **provisional**. The stream has not run yet, so it is priced at the estimate and has `settled: false`.
-- `response.receipt` is a promise of the **settled** receipt. It resolves when the stream ends, or when you stop reading early (a `break`), in which case the usage consumed so far is settled.
+- `response.receipt` resolves to the final receipt on completion or an early `break`. If usage is incomplete, usertrust charges the higher of the metering estimate and the cost of the usable counts.
 
 Google's `models.generateContentStream()` takes no `stream` flag and returns no envelope: like the SDK's own method it resolves to the stream itself, and the settled receipt is `stream.receipt`. Everything below applies to it the same way.
 
@@ -183,8 +183,8 @@ try {
     try {
       process.stdout.write(chunk.delta?.text ?? "");
     } catch (err) {
-      // Your own code threw. Stopping early is not a stream failure: what was
-      // consumed settles and is charged, as with any `break`.
+      // A throw in your loop body settles like a break. Incomplete usage
+      // can cost more than the counts seen so far.
       console.error(err);
       break;
     }
@@ -194,11 +194,11 @@ try {
 }
 
 try {
-  const receipt = await response.receipt; // settled: true
+  const receipt = await response.receipt; // check receipt.settled
   console.log(`Cost: ${receipt.cost} UT`);
 } catch (err) {
   if (err === streamError && !(err instanceof AuditDegradedError)) {
-    // The stream failed mid-way: its hold was voided, nothing was charged.
+    // usertrust requested a void. The provider may still bill for generation.
   } else {
     // AuditDegradedError (audit.failClosed), or another settlement error:
     // settlement ran, so the work may be billed. Do not simply retry it.
@@ -208,9 +208,9 @@ try {
 
 The billing claim is made in one place only: the catch around `await response.receipt`, which covers none of your code. The loop's body has its own try, so a throw there is never mistaken for a stream failure.
 
-**When a stream fails mid-way and its iteration throws** (a cut connection, or a provider error event that the SDK throws, as Anthropic's and OpenAI's `chat.completions` streams do), `response.receipt` rejects with that same error object. The budget hold is released by a void request (best-effort: a void the ledger refuses leaves it reserved until it expires, up to 300 s), not charged, and the audit chain records a `stream_partial_delivery` event with the chunks delivered and the tokens counted before the failure. A throw from your own loop body is NOT a stream failure: the loop exits early, and the usage consumed so far settles and is charged, as with a `break`.
+**When a stream fails mid-way and its iteration throws** (a cut connection, or a provider error event that the SDK throws, as Anthropic's and OpenAI's `chat.completions` streams do), `response.receipt` rejects with that same error object. The budget hold is released by a void request (best-effort: a void the ledger refuses leaves it reserved until it expires, up to 300 s), not charged, and the audit chain records a `stream_partial_delivery` event with the chunks delivered and the tokens counted before the failure. A throw from your own loop body settles like an early `break`. With incomplete usage, the metering estimate is the minimum charge.
 
-**A stream you cancel with your own abort signal is an early stop, not a failure.** When the signal you passed for that call (Google `config.abortSignal`; OpenAI's and Anthropic's request-options `signal`) is aborted, the SDK's iteration throws its abort error, and it still reaches your loop, but the usage delivered so far settles and is charged, exactly as on a `break` (at the estimate when no usage was reported), and `response.receipt` (or `stream.receipt`) resolves. It records no circuit-breaker failure. The decision reads your signal's state, never the error's name. A provider error with your signal not aborted, and a governance anomaly cutoff, still void.
+**A stream you cancel with your own abort signal is an early stop, not a failure.** When the signal you passed for that call (Google `config.abortSignal`; OpenAI's and Anthropic's request-options `signal`) is aborted, the SDK's iteration throws its abort error, and it still reaches your loop, but the stream settles as on a `break` (with incomplete usage, at the higher of the metering estimate and the cost of usable counts), and `response.receipt` (or `stream.receipt`) resolves. It records no circuit-breaker failure. The decision reads your signal's state, never the error's name. A provider error with your signal not aborted, and a governance anomaly cutoff, still void.
 
 **An OpenAI Responses `error` event does not throw.** The OpenAI SDK yields a `responses.create({ stream: true })` error event (`type: "error"`) as an ordinary chunk, so the stream ends and settles like any completed stream: at the estimate when no usage arrived. It is charged. Check each chunk's `type` to tell it apart. Whether such a stream should be charged is an open settlement question.
 

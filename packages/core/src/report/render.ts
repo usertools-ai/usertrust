@@ -23,6 +23,16 @@ import {
 
 export type ReportFormat = "md" | "html" | "json";
 
+/** The model, and the reason a chain is not verified when that is no error (`VaultVerificationResult.unsealedTail`). */
+export type RenderedReport = ReportModel & {
+	integrity: { unsealedTail?: { sequence: number } };
+};
+
+/** Why an unsealed chain is not verified, for the commands whose own line would otherwise give no reason. */
+export function unsealedReason(tail: { sequence: number }): string {
+	return `Not sealed yet: record ${tail.sequence} is on the chain but not yet recorded in the anchor.`;
+}
+
 /** Dollars. Takes ONLY a dollar-denominated amount: a nominal-unit figure here is a compile error, not a review finding. */
 /**
  * Appends every item WITHOUT spreading them into a call: `out.push(...items)` throws RangeError past ~120,000 arguments,
@@ -104,7 +114,7 @@ export function esc(s: string): string {
  * format's own boundary. A control sequence in an event id must not reach a terminal and erase the UNVERIFIED warning it
  * sits beside, and Markdown or HTML in it must not become live.
  */
-function verdictLine(m: ReportModel, v: (s: string) => string): string {
+function verdictLine(m: RenderedReport, v: (s: string) => string): string {
 	// The instant the claim is about: a verdict on an empty or busy vault must not read as a statement about the vault's
 	// state after the run.
 	const asRead =
@@ -112,10 +122,10 @@ function verdictLine(m: ReportModel, v: (s: string) => string): string {
 	if (m.integrity.verified) {
 		return `Audit chain VERIFIED: ${m.integrity.chainLength} event(s), ${v(m.integrity.firstEvent ?? "?")} to ${v(m.integrity.lastEvent ?? "?")}.${asRead}`;
 	}
-	return `Audit chain UNVERIFIED: ${m.integrity.errors.length} problem(s). ${m.integrity.errors
-		.slice(0, 3)
-		.map(v)
-		.join(" | ")}${asRead}`;
+	const { unsealedTail } = m.integrity;
+	return `Audit chain UNVERIFIED: ${m.integrity.errors.length} problem(s). ${
+		unsealedTail !== undefined ? `${unsealedReason(unsealedTail)} ` : ""
+	}${m.integrity.errors.slice(0, 3).map(v).join(" | ")}${asRead}`;
 }
 
 /** The governor's counter against the chain's INTERVAL: rendered whether or not a budget is configured. */
@@ -275,7 +285,7 @@ function modelsTable(rows: readonly ModelRow[]): string[] {
 	];
 }
 
-export function renderMarkdown(m: ReportModel): string {
+export function renderMarkdown(m: RenderedReport): string {
 	const t = m.totals;
 	const out: string[] = [];
 	if (!m.integrity.verified) {
@@ -484,7 +494,7 @@ function htmlRows(title: string, keyHeader: string, rows: readonly Row[]): strin
 		.join("")}</tbody></table>`;
 }
 
-export function renderHtml(m: ReportModel): string {
+export function renderHtml(m: RenderedReport): string {
 	const t = m.totals;
 	const unverified = !m.integrity.verified;
 	const k = m.tiers;
@@ -630,6 +640,6 @@ ${body.join("\n")}
 `;
 }
 
-export function render(m: ReportModel, format: ReportFormat): string {
+export function render(m: RenderedReport, format: ReportFormat): string {
 	return format === "json" ? renderJson(m) : format === "html" ? renderHtml(m) : renderMarkdown(m);
 }

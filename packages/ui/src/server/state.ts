@@ -111,9 +111,16 @@ export interface LedgerState {
 	/**
 	 * The `.meta` anchor as a stat saw it just before this load read it (`anchorStamp`). While the log holds no bytes, or
 	 * this stamp is "absent", the watcher compares it with the anchor now, so an anchor written or changed beside no log,
-	 * or written after a load that caught a first append's log line before its anchor, is a full reload at once.
+	 * or written after a load that caught a first append's log line before its anchor, is a full reload at once. It is
+	 * compared while `unsealedSegments` is set too, so an anchor that catches up with the log is seen.
 	 */
 	anchorStamp: string;
+	/**
+	 * Set only by a load that read the whole vault and found its last record not in the anchor yet: the rotated segments'
+	 * fingerprint (`segmentsState`) as this load read them. Reading an unchanged vault again would find the same, so the
+	 * watcher then waits for a change to the log, the anchor or a segment instead of retrying on a schedule.
+	 */
+	unsealedSegments: string | undefined;
 	/**
 	 * Whether the audit directory EXISTED at this load (a `stat` of it succeeded), readable or not: once a server has
 	 * seen it, its absence is a deletion, so a directory that was there and could not be listed still counts.
@@ -161,7 +168,8 @@ export interface LedgerState {
 	/**
 	 * Whether this load read the vault whole: one pass read it unchanged throughout, and its reads succeeded (an absent
 	 * audit directory is a read of nothing). The caller keeps it as the last full load's outcome: while it is false, no
-	 * append is extended onto the state and every check reloads in full, until a load succeeds again.
+	 * append is extended onto the state and every check reloads in full, until a load succeeds again. Also false while the
+	 * last record is not in the anchor yet: no verdict was reached, and `unsealedSegments` tells that case apart.
 	 */
 	loadSucceeded: boolean;
 }
@@ -529,6 +537,10 @@ function loadPass(
 	const tip = tipHash(events);
 	const noUniqueTip = tip === undefined && events.some((e) => typeof e.hash === "string");
 	const verified = loadSucceeded && readValid && !noUniqueTip;
+	// The last record is not in the head anchor yet, and nothing else is wrong. No verdict was reached, so the load
+	// counts as one that did not succeed. The watcher reads the vault again when a file changes (`unsealedSegments`).
+	const unsealedTail =
+		integrity.valid && errors.length === 0 && !deletionDetected ? vault.unsealedTail : undefined;
 
 	// Kept before the slice's re-derivation below, which moves the index to the first row held.
 	const fullBreakIndex = integrity.breakIndex;
@@ -576,12 +588,13 @@ function loadPass(
 				empty: valid && events.length === 0,
 				breakIndex: fullBreakIndex,
 				errors,
+				...(unsealedTail !== undefined ? { unsealedTail } : {}),
 			},
 			anchorFile: anchorFile(vaultPath),
 			remote: readRemoteSettings(vaultPath),
 			rowCount: rows.length,
 			truncated,
-			verifiedAt: loadSucceeded ? new Date().toISOString() : null,
+			verifiedAt: loadSucceeded && unsealedTail === undefined ? new Date().toISOString() : null,
 		},
 		lastHash: events.at(-1)?.hash ?? GENESIS,
 		lastSequence:
@@ -594,6 +607,8 @@ function loadPass(
 		logTimes: snapshot?.times,
 		lastLine: snapshot?.lastLine,
 		anchorStamp: anchorBefore,
+		unsealedSegments:
+			loadSucceeded && unsealedTail !== undefined ? segmentsBefore.fingerprint : undefined,
 		auditDirPresent: auditDir === "present",
 		auditDirReadable: auditDir === "present" && listError === undefined,
 		auditDirId: dirId,
@@ -623,7 +638,7 @@ function loadPass(
 							evidence.events,
 					}
 				: undefined,
-		loadSucceeded,
+		loadSucceeded: loadSucceeded && unsealedTail === undefined,
 		verified,
 	};
 	loadSeam.afterPass?.({ consistent, readSucceeded, contained });

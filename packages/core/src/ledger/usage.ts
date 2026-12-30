@@ -890,12 +890,20 @@ export type UsageWireShape = "anthropic" | "openai-completions" | "openai-respon
  *
  * Shape wins over the hint because the hint is derived from the CLIENT
  * (`detectClientKind` + the intercepted surface), and an OpenAI-compatible
- * server behind an OpenAI client is free to answer in a different dialect. The
- * dispatch is unambiguous exactly where it matters: the two "pass through" vs
- * "subtract" families use disjoint cache field names
- * (`cache_read_input_tokens` vs `input_tokens_details.cached_tokens`), so a
- * payload that could be read either way carries no cache tokens and both
- * readings agree.
+ * server behind an OpenAI client is free to answer in a different dialect.
+ *
+ * Only a field that ONE provider sends may decide. `input_tokens`,
+ * `output_tokens` and `output_tokens_details` come from both Anthropic and the
+ * Responses API, and `total_tokens` from both OpenAI APIs, so none of them does.
+ *
+ * A reply can carry the fields of two providers: an OpenAI-compatible server
+ * answering for a Claude model may add Anthropic's cache fields to OpenAI's.
+ * OpenAI's prompt count already includes the cache, so the OpenAI fields are
+ * checked first: read as Anthropic's, the cache would be counted twice.
+ *
+ * A details field that is null says nothing and does not decide. An empty
+ * object beside Anthropic's cache fields could be read either way; it counts as
+ * OpenAI's.
  */
 function detectWireShape(container: Record<string, unknown>, hint: UsageWireShape): UsageWireShape {
 	if (
@@ -909,11 +917,11 @@ function detectWireShape(container: Record<string, unknown>, hint: UsageWireShap
 	if (
 		"prompt_tokens" in container ||
 		"completion_tokens" in container ||
-		"prompt_tokens_details" in container
+		readObject(container, "prompt_tokens_details") !== undefined
 	) {
 		return "openai-completions";
 	}
-	if ("input_tokens_details" in container || "output_tokens_details" in container) {
+	if (readObject(container, "input_tokens_details") !== undefined) {
 		return "openai-responses";
 	}
 	if (

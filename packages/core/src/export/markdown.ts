@@ -24,6 +24,8 @@ export interface ExportResult {
 	/** Full vault verification (segments, malformed lines, .meta anchor). */
 	vaultValid: boolean;
 	vaultErrors: string[];
+	/** Present when the last record is not in the head anchor yet: `vaultValid` is false, with no error. */
+	unsealedTail?: { sequence: number };
 }
 
 const UT_TO_USD = 0.0001;
@@ -154,9 +156,12 @@ export function exportMarkdown(vaultPath: string, outDir: string): ExportResult 
 	index.push(
 		`- Chain integrity: ${integrity.valid ? "verified" : `BROKEN at seq ${(events[integrity.breakIndex ?? 0]?.sequence ?? integrity.breakIndex ?? 0).toString()}`}`,
 	);
-	index.push(
-		`- Vault verification: ${vault.valid ? "passed" : `FAILED — ${vault.errors[0] ?? "unknown error"}`}`,
-	);
+	const vaultVerdict = vault.valid
+		? "passed"
+		: vault.unsealedTail !== undefined
+			? `NOT SEALED YET — record ${vault.unsealedTail.sequence} is not in the anchor`
+			: `FAILED — ${vault.errors[0] ?? "unknown error"}`;
+	index.push(`- Vault verification: ${vaultVerdict}`);
 	index.push(`- Anchor state: ${anchor}`);
 	index.push(`- Vault: ${vaultPath}`);
 	const newest = events.at(-1);
@@ -171,5 +176,6 @@ export function exportMarkdown(vaultPath: string, outDir: string): ExportResult 
 		breakIndex: integrity.breakIndex,
 		vaultValid: vault.valid,
 		vaultErrors: vault.errors,
+		...(vault.unsealedTail !== undefined ? { unsealedTail: vault.unsealedTail } : {}),
 	};
 }

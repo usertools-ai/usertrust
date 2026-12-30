@@ -40,13 +40,13 @@ Each of the twelve follows the same pattern: a descriptive message, a `hint` wit
 
 ## InsufficientBalanceError
 
-Thrown when the requested LLM call would exceed the remaining budget.
+Thrown when the ledger refuses a hold for insufficient funds. The budget policy can deny the estimate first with `PolicyDeniedError`.
 
 ```typescript
 class InsufficientBalanceError extends Error {
   readonly userId: string;
   readonly required: number;    // usertokens needed
-  readonly available: number;   // usertokens remaining
+  readonly available: number;   // May report the session wallet's initial funding instead of its balance
   readonly hint: string;
   readonly docsUrl: string;
   readonly auditEventHash?: string;   // the `ledger_rejected` event's hash
@@ -74,7 +74,7 @@ class PolicyDeniedError extends Error {
 }
 ```
 
-**When it fires:** During policy evaluation, before the LLM call. The `reason` field describes which rule, PII type, injection pattern, or unknown model triggered the denial. On any client (Anthropic, OpenAI or Google) it also fires when you call an SDK method usertrust does not govern and does not list as free: the `reason` starts `ungoverned_method: <path>` (for example `ungoverned_method: embeddings.create`), the promise rejects without calling the SDK, and `trust({ allowUngoverned: ["<path>"] })` lets that method through, audited as `ungoverned_call`.
+**When it fires:** During policy evaluation, before the LLM call. The `reason` field describes which rule, PII type, injection pattern, or unknown model triggered the denial. Calling a refused SDK method also rejects with this error before the SDK runs. The `reason` starts with `ungoverned_method: <path>`, for example `ungoverned_method: embeddings.create`. Six GET or DELETE methods are refused by default. Only eligible methods can run unmetered through `trust({ allowUngoverned: ["<path>"] })`, with an `ungoverned_call` record.
 
 **Hint:** depends on what denied the call. The class default is `'Check your policy rules in .usertrust/policies/default.yml, or set "pii": "warn" in .usertrust/usertrust.config.json (or pass { pii: "warn" } to trust()) to downgrade PII enforcement.'`, but the controller overrides it at its throw sites. A budget-family rule points at the `trust()` budget and `max_tokens` (or at `allocateBudget` for an attributed call), PII at `{ pii: "warn" }` or `{ pii: "redact" }`, injection at `{ injection: "warn" }`, and an unknown model at `pricing: "custom"` with a `customRates` entry.
 
@@ -111,11 +111,9 @@ The two fields answer different questions, and you need both:
 | absent | `true` | The append was attempted, nothing durable landed, and the payload was dead-lettered to `.usertrust/dlq/` when that write succeeded. There is no chain record. |
 | absent | absent | No append was attempted — an error built by hand, or thrown by a version before denial events existed. |
 
-A failed denial-append never changes the error you receive. `audit.failClosed`
-exists to stop an unaudited **spend** from settling; a denial already refused
-the call and moved no money, so escalating here would only replace an
-actionable, typed denial with an `AuditDegradedError` and hide *why* the call
-was refused.
+A failed denial-append never changes the error you receive. Even with
+`audit.failClosed`, the call was already refused and no money moved.
+Replacing the denial with `AuditDegradedError` would hide the reason.
 
 **Indirect callers do not receive the handle yet.** `usertrust-server` and the
 ACS adapter convert the error to a wire response and do not forward
@@ -188,14 +186,14 @@ to run a node yourself, or pass `{ dryRun: true }` to skip the ledger entirely.
 </Callout>
 
 <Callout type="warn">
-When TigerBeetle is unreachable, usertrust refuses to forward the request. This is by design -- without a ledger, budget enforcement is impossible.
+In ledger mode, usertrust refuses to forward the request if TigerBeetle is unreachable. Dry run skips TigerBeetle, checks the session budget and tries to save spending to the vault.
 </Callout>
 
 ---
 
 ## AuditDegradedError
 
-Thrown (or flagged) when an audit chain write fails. Usually that is after the LLM call and ledger settlement both succeed. Under `audit.failClosed` a `trust()` client throws it earlier in two cases (below): at the start of a call on a client whose audit writer is already degraded, before anything is charged, and when the call's own primary record (the `llm_call` event, or an action's own event) fails to append, before the ledger POST.
+With `audit.failClosed`, `trust()` raises this error when an audit write fails or the client's writer is already degraded. A stream may already have settled when its `llm_call` write fails.
 
 ```typescript
 class AuditDegradedError extends Error {
@@ -205,12 +203,18 @@ class AuditDegradedError extends Error {
 }
 ```
 
-**When it fires:** Usually after the LLM call succeeds and the ledger POST settles. This is failure mode 15.3. The response is still returned to the caller with `auditDegraded: true` on the receipt (except that a failed warn-mode `injection_detected` append is swallowed without marking the call or its receipt). The failed event is written to the dead-letter queue when that write succeeds. Under `audit.failClosed`, a failed primary record (the call's own `llm_call` event, or an action's own event) refuses the call before its POST, and the hold is released by a void request (the void is best-effort: see the callout below); a failure of any later record is refused only after the charge posts. Also under `audit.failClosed`, a `trust()` client whose audit writer was already degraded by an earlier failed write throws it at the start of every later call instead: the call is refused before it reaches the provider, and nothing is charged. Recreate the client after fixing the audit directory.
+**When it fires:** Only on a `trust()` client with `audit.failClosed`. A writer already degraded by an earlier failure blocks a new call before it reaches the provider. If the call's own audit record fails on a non-streaming call or action, usertrust requests a void before POST. A stream attempts settlement before writing that record. If a later audit write fails, the error comes after the charge has posted. Fix the audit directory and recreate the client.
 
 **Hint:** `"Check disk space and permissions on the .usertrust/audit/ directory."`
 
 <Callout type="info">
-By default usertrust does not fail a call because the audit write degraded: if the LLM call succeeded and the ledger settled, the response is returned with `auditDegraded: true` (except that a failed warn-mode `injection_detected` append is swallowed without marking the call or its receipt, though the client is then degraded), the event is written to the dead-letter file when that write succeeds (a sidecar-only failure, where the event was fsynced but its `.meta` write failed, still rejects the append and still writes a dead letter carrying the event's hash; under `audit.failClosed` the call is refused before its POST only when the failed record is the call's primary `llm_call` record; the same sidecar failure on a later record, such as the `settlement_shortfall` append after a capped post, is refused only after the charge has posted), and `usertrust verify` reports any dead-lettered event missing from the chain. If the dead-letter write fails too and leaves no bytes, the gap is visible only to `usertrust verify --receipts` with your own receipts (it sees a missing primary spend record, the receipt's own `llm_call` or action event, only; a lost auxiliary record such as a settlement shortfall, a detection, an implausible-usage or ambiguous-settlement record is invisible to it, as to `verify` and `health` when its dead letter was not written; a partial dead-letter line left by a short write is read as an unreadable entry, so `verify` reports INCOMPLETE), and `usertrust health` is blind there as well. With `trust()` and `audit.failClosed: true` the call is refused with `AuditDegradedError` instead, and whether it was charged depends on when the client's audit writer degraded. If the writer was already degraded when the call started, the call is refused at its start, before any policy check, hold, provider call or action runs (after the check that the client was not destroyed, and for an action after its cost input is validated): no hold, no spend, nothing charged. If the writer degrades during a call, the outcome depends on how the call ran: a non-stream call or action whose own audit record is written settles and is then refused after its charge posts; one whose own record fails is refused before the POST and not charged (the hold is released by a void request; the void is best-effort, so if the ledger refuses it the hold stays reserved until it expires, up to 300 s); a streamed call always settles before its record is written, so it may have been charged; wherever the settlement POST failed, the outcome is unknown. Treat an `AuditDegradedError` as possibly charged unless its message says nothing was charged. A retry does not undo a charge that posted: `interceptCall` claims the settle outcome before it POSTs and its outer catch voids only a hold still pending, so the posted transfer stays, and the retry is a new call with a new transfer id; on the same client it is refused at its start until the client is recreated. A `messages.stream()` call is refused only through its `.receipt`: await it, because the helper's iteration, `done()` and `finalMessage()` can still succeed. A client's writer stays degraded until the client is destroyed, so every later call on it is refused at its start in this way until the client is destroyed and recreated; the mark is per client, so another client on the same vault is not affected. `createGovernor()` and `usertrust-server` do not enforce `audit.failClosed`: they report `auditDegraded` and do not refuse.
+By default, an audit failure lets a successful call return with `auditDegraded: true`. A failed warn-mode `injection_detected` append degrades the writer but leaves the receipt unmarked.
+
+usertrust tries to save the failed event to the dead-letter file. If only the `.meta` file write failed, the event can already be on the chain, and the dead letter carries its hash. `usertrust verify` reports missing dead-lettered events and unreadable partial lines as INCOMPLETE. If the dead-letter write leaves no bytes, neither `verify` nor `health` sees the gap. With your receipts, `usertrust verify --receipts` can still find a missing primary spend record. It cannot find a missing shortfall, detection, implausible-usage or ambiguous-settlement event that way.
+
+With `audit.failClosed: true`, a start-of-call refusal incurs no charge. A failed primary write on a non-streaming call or action also prevents the POST. The void is best-effort, so the hold can stay reserved until it expires (up to 300 s). On a stream, the primary write can fail after settlement. For `messages.stream()`, await `.receipt` because iteration, `done()` and `finalMessage()` can still succeed.
+
+A failed POST leaves the charge uncertain. Unless the error says nothing was charged, check before retrying. A retry uses a new transfer ID and can charge you twice. The degraded client blocks new calls until you recreate it. Other clients on the vault have their own degradation status. `createGovernor()` and `usertrust-server` report `auditDegraded` without enforcing `audit.failClosed`.
 </Callout>
 
 ---
@@ -272,7 +276,7 @@ class SpendLedgerUnreadableError extends Error {
 **Docs URL:** `https://usertrust.ai/docs/errors/spend-ledger-unreadable`
 
 <Callout type="warn">
-**Why not zero.** A missing ledger means nothing has been spent yet, which is true on a first run, so it reads as zero. An unreadable ledger means an unknown amount has been spent. Defaulting that to zero would re-grant the full budget both in-process and in the enforcing wallet, which is seeded with `max(0, budget - budgetSpent)`. Deleting the file is a deliberate reset; usertrust will not make that choice for you.
+**Why not zero.** A missing spend file reads as zero, as on a first run. Saving spend is best-effort, even in dry run. A failed write warns on stderr and can leave the next run with too much budget. An unreadable ledger means an unknown amount has been spent. Defaulting that to zero would re-grant the full budget both in-process and in the enforcing wallet, which is seeded with `max(0, budget - budgetSpent)`. Deleting the file is a deliberate reset; usertrust will not make that choice for you.
 </Callout>
 
 ---
@@ -341,7 +345,7 @@ class AnomalyError extends Error {
 }
 ```
 
-**When it fires:** After the LLM call has been forwarded, while chunks are being consumed from a streaming response, and only when `anomaly.enabled` is `true` (default `false`). The detector observes every chunk; on a tripped verdict usertrust appends an `anomaly_detected` audit event, throws this error from the stream, releases the in-flight hold and voids it, records a breaker failure, and appends a `stream_partial_delivery` event. The provider has already produced the chunks delivered so far; the ledger hold is voided rather than settled.
+**When it fires:** After the LLM call has been forwarded, while chunks are being consumed from a streaming response, and only when `anomaly.enabled` is `true` (default `false`). The detector observes every chunk; on a tripped verdict usertrust appends an `anomaly_detected` audit event, throws this error from the stream, requests a void, records a breaker failure, and appends a `stream_partial_delivery` event. The provider may still charge for the work.
 
 **Hint:** `"The streaming circuit breaker tripped on anomalous behavior. Tune anomaly thresholds in config or call detector.reset() to clear the trip."`
 
@@ -419,10 +423,10 @@ class TaskLimitConflictError extends Error {
 | `AccountNotFoundError` | Not thrown | — | — |
 | `IdempotencyConflictError` | Not thrown | — | — |
 | `LedgerUnavailableError` | 15.4 | No | No |
-| `AuditDegradedError` | 15.3 | Yes when it fires after the provider call (the usual case, and a failed primary record under `audit.failClosed`); No when `audit.failClosed` refuses a call at its start on an already-degraded client | Settled and charged in the usual case; nothing is charged on a start-of-call refusal or a failed primary record (the hold is released by a best-effort void request, see above) |
+| `AuditDegradedError` | 15.3 | No on a start-of-call refusal. Yes if the provider already ran. | No charge for a start-of-call refusal or a failed primary write on a non-streaming call or action. Streams and later writes can fail after a charge posts. |
 | `VaultNotInitializedError` | Not thrown | — | — |
 | `SpendLedgerUnreadableError` | Startup | No | No |
-| `AnomalyError` | Mid-stream | Yes (aborted) | No (the ledger hold is voided; the provider can still bill the tokens it generated) |
+| `AnomalyError` | Mid-stream | Yes (aborted) | usertrust requests a void. The provider can still bill for generation. |
 | `VaultKeyMissingError` | Vault open | No | No |
 | `SkillVerificationError` | Skill verification | No | No |
 | `CredentialAccessDeniedError` | Not thrown | — | — |

@@ -3,11 +3,11 @@ title: Pattern Memory
 description: Per-prompt-hash memory of which model succeeded at what cost, with a suggestion API — usertrust records and suggests; it never routes.
 ---
 
-Pattern memory records the cost and outcome of each governed LLM call that is not streamed, by prompt hash and model (streamed calls made through `trust()`, and actions, are not recorded), and `suggestModel()` returns the model that scored best for a given hash. It only suggests: usertrust never routes, and nothing in the SDK reads the suggestion or changes which model a call uses. It never stores the prompts themselves.
+Pattern memory records the cost and outcome of non-streaming governed LLM calls, by prompt hash and model (streamed calls made through `trust()`, and actions, are not recorded), and `suggestModel()` returns the model that scored best for a given hash. It only suggests: usertrust never routes, and nothing in the SDK reads the suggestion or changes which model a call uses.
 
-## Privacy by Construction
+## Prompt privacy
 
-Pattern memory never stores raw prompts. Every prompt is reduced to a SHA-256 hash before recording. The original text cannot be recovered from the hash. This is not a policy -- it is enforced by the API design.
+The built-in writers hash prompts with SHA-256. If you call `recordPattern()` directly, hash the prompt first. Whatever you pass as `promptHash` is stored as supplied.
 
 Each record contains:
 

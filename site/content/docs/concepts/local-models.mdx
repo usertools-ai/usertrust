@@ -50,11 +50,11 @@ Local-scope rate resolution never touches the cloud pricing table:
 2. Longest trailing-star glob (`"llama3.3*"`, `"*"`)
 3. `local.defaultRate` — `{ inputPer1k: 0, outputPer1k: 0 }` by default
 
-Every call cost is floored at 1 usertoken — zero-amount ledger transfers are invalid — so a `{0,0}`-rate local call settles at **exactly 1 nominal usertoken**. Real token counts are still metered: for local OpenAI-compatible `chat.completions` streams (not the Responses API, which reports usage on its own), `stream_options: { include_usage: true }` is auto-injected (`local.injectUsageOptions`, default `true`) so settlement uses server-truth counts instead of estimates; an explicit `include_usage` is respected, and a server that rejects the field gets one retry without it.
+Local models count at the rate you set. Every call costs at least 1 usertoken because the ledger rejects zero amounts. So a `{0,0}`-rate local call settles at **exactly 1 nominal usertoken**. Real token counts are still metered: for local OpenAI-compatible `chat.completions` streams (not the Responses API, which reports usage on its own), `stream_options: { include_usage: true }` is auto-injected (`local.injectUsageOptions`, default `true`) so settlement uses server-truth counts instead of estimates; an explicit `include_usage` is respected, and a server that rejects the field gets one retry without it.
 
 ### Why Budgets Still Bind
 
-Nominal metering is not an exemption. Every governed local call still places a PENDING hold, settles at least 1 usertoken, and is recorded on the audit chain (or, if that write fails, its receipt carries `auditDegraded`) — so runaway loops burn budget, anomaly governance still fires, and every governed call has a receipt. The receipt carries the provenance:
+Local calls still use budget, even at zero rates. In full mode, usertrust reserves the estimate before forwarding the call. Dry runs simulate the hold. Successful calls return receipts. If a call's event could not be written, its receipt says so (`auditDegraded`). Use these fields to see how the call was priced.
 
 | Receipt field | Local value |
 |---------------|-------------|
@@ -63,7 +63,7 @@ Nominal metering is not an exemption. Every governed local call still places a P
 | `meter.rateSource` | `"local-model"` or `"local-default"` |
 | `usageSource` | `"provider"` or `"estimated"` |
 
-For GPU showback, set `local.rateClass: "amortized-usd"` and per-model rates in `local.models` — local calls then settle at your amortized chargeback rate (1 usertoken = $0.0001, as usual) instead of the nominal floor.
+For GPU showback, set `local.rateClass: "amortized-usd"` and per-model rates in `local.models`. Calls use your amortized rate (1 usertoken = $0.0001) and still cost at least 1 usertoken.
 
 ## unknownModelPolicy
 

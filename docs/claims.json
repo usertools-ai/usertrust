@@ -257,11 +257,11 @@
 				},
 				{
 					"file": "site/content/docs/concepts/audit-trail.mdx",
-					"text": "--- title: Audit Trail description: SHA-256 hash-chained, append-only audit log for every governed LLM call. ---"
+					"text": "--- title: Audit Trail description: How usertrust records and checks events in a SHA-256 hash-chained, append-only audit log. ---"
 				},
 				{
 					"file": "site/content/docs/concepts/index.mdx",
-					"text": "<Card title=\"Audit trail\" description=\"SHA-256 hash-chained, append-only log for every governed call\" href=\"/docs/concepts/audit-trail\" />"
+					"text": "<Card title=\"Audit trail\" description=\"SHA-256 hash-chained, append-only log of audit events\" href=\"/docs/concepts/audit-trail\" />"
 				},
 				{
 					"file": "site/content/docs/index.mdx",
@@ -771,47 +771,51 @@
 		{
 			"id": "every-call-recorded",
 			"kind": "guarantee",
-			"claim": "Every governed call is recorded on the audit chain, or its receipt carries auditDegraded and verify reports the missing event.",
+			"claim": "Early refusals and failed writes can leave gaps in the audit log. A receipt can flag a failed audit write with auditDegraded.",
 			"statements": [
 				{
 					"file": "README.md",
-					"text": "Every governed LLM call becomes a tamper-evident, auditable transaction."
+					"text": "Governed LLM calls become tamper-evident, auditable transactions."
 				},
 				{
 					"file": "packages/core/README.md",
-					"text": "Every governed LLM call becomes a tamper-evident, auditable transaction."
+					"text": "Governed LLM calls become tamper-evident, auditable transactions."
 				},
 				{
 					"file": "README.md",
-					"text": "Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time))."
+					"text": "Governed calls are checked against policy and budget, metered and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time))."
 				},
 				{
 					"file": "packages/core/README.md",
-					"text": "Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time))."
+					"text": "Governed calls are checked against policy and budget, metered and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time))."
 				},
 				{
 					"file": "packages/openclaw/README.md",
-					"text": "The call is recorded on the tamper-evident audit chain; if that write fails, a `USERTRUST_AUDIT_DEGRADED` warning reports it and the event is dead-lettered."
+					"text": "usertrust tries to log the call on the tamper-evident audit chain. A failed write triggers a `USERTRUST_AUDIT_DEGRADED` warning and an attempt to save the event to the dead-letter queue."
 				},
 				{
 					"file": "site/content/docs/concepts/audit-trail.mdx",
-					"text": "Every governed LLM call produces an audit event; a call whose event could not be written says so on its receipt (see [Dead-Letter Queue](#dead-letter-queue))."
+					"text": "Governed LLM calls are recorded as audit events, and so are policy and budget refusals. A call refused for another reason, for example while the circuit breaker is open or the ledger cannot be reached, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`"
 				},
 				{
 					"file": "site/content/docs/concepts/local-models.mdx",
-					"text": "Every governed local call still places a PENDING hold, settles at least 1 usertoken, and is recorded on the audit chain (or, if that write fails, its receipt carries `auditDegraded`) — so runaway loops burn budget, anomaly governance still fires, and every governed call has a receipt."
+					"text": "If a call's event could not be written, its receipt says so (`auditDegraded`)."
 				},
 				{
 					"file": "site/content/docs/index.mdx",
-					"text": "usertrust wraps any LLM client (Anthropic, OpenAI, Google) with a JS Proxy so every governed AI call becomes an auditable, double-entry financial transaction, recorded on a tamper-evident audit chain."
+					"text": "A governed call whose estimate doesn't fit your budget is refused. Calls that go through are charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so."
+				},
+				{
+					"file": "site/content/docs/concepts/index.mdx",
+					"text": "A governed call whose estimate doesn't fit your budget is refused. Calls that go through are charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so;"
 				},
 				{
 					"file": "site/content/docs/quickstart.mdx",
-					"text": "Every governed call appends a SHA-256-hashed event to `.usertrust/audit/events.jsonl` (a call whose event could not be written says so on its receipt, as `auditDegraded`)."
+					"text": "Policy and budget refusals are recorded too. A call refused for another reason, for example while the circuit breaker is open or the ledger cannot be reached, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`)."
 				},
 				{
 					"file": "site/content/docs/api/trust.mdx",
-					"text": "returns a governed client where every governed call — the provider methods listed under [Provider detection](#provider-detection) — becomes an audited, budget-enforced financial transaction."
+					"text": "Governed calls (listed under [Provider detection](#provider-detection)) are checked against your policy and budget, and refused if they don't fit. Successful ones return a receipt."
 				}
 			],
 			"proofs": [
@@ -911,7 +915,7 @@
 			"statements": [
 				{
 					"file": "packages/ui/README.md",
-					"text": "- **Inspector** — select a row to see its call, cost and chain fields, docked beside the list on a wide screen, and a one-click **Verify** that runs the `usertrust-verify` check and renders a thermal-receipt style result under its verdict: verified (only when the receipt proves inclusion against an anchor), consistent, unanchored (the chain agrees with itself, with no anchor to check it against), failed, or not found in any of the vault's audit segments."
+					"text": "- **Inspector** — select a row to see its call, cost and chain fields. **Verify** checks internal consistency and shows a receipt or reports that the transaction wasn't found. To check inclusion against an anchor, use the `usertrust-verify` CLI with your anchor and pinned key."
 				}
 			],
 			"proofs": [
@@ -1014,7 +1018,7 @@
 			"statements": [
 				{
 					"file": "LIMITATIONS.md",
-					"text": "A hold whose void had not reached the ledger by then stays reserved until the ledger's 300-second hold timeout, and a release can be missing from the chain; the server says so on stderr."
+					"text": "A hold whose void had not reached the ledger by then may stay reserved until the hold times out (five minutes by default, longer for extended holds). The release can be missing from the chain. The server says so on stderr."
 				},
 				{
 					"file": "packages/server/README.md",
@@ -1043,7 +1047,7 @@
 			"statements": [
 				{
 					"file": "site/content/docs/api/errors.mdx",
-					"text": "auxiliary record such as a settlement shortfall, a detection, an implausible-usage or ambiguous-settlement record is invisible to it"
+					"text": "If the dead-letter write leaves no bytes, neither `verify` nor `health` sees the gap. With your receipts, `usertrust verify --receipts` can still find a missing primary spend record. It cannot find a missing shortfall, detection, implausible-usage or ambiguous-settlement event that way."
 				}
 			],
 			"proofs": [],
@@ -1246,6 +1250,187 @@
 					"test": "a vault-written model carrying a forged Merkle row behind a line separator: the real check still reads unanchored"
 				}
 			]
+		},
+		{
+			"id": "live-writer-is-not-an-alarm",
+			"kind": "guarantee",
+			"claim": "Verifying an honest vault while its writer appends reads verified or not sealed, never an anchor mismatch; the comparison used before reports one in the same rounds.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "**Verifying a vault while a process writes to it no longer reports tampering.** A record is appended first and the head sidecar (`events.jsonl.meta`) is updated second, so a check that landed between the two, or that read a record appended after it had read the sidecar, reported `anchor mismatch` (truncation) on an honest log."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "500+ rounds: verified or unsealed, never an alarm; the old rule alarms in the same rounds"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: the anchor written while it looks again: verified"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what: $verdict"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-is-not-verified",
+			"kind": "guarantee",
+			"claim": "A log exactly one correctly chained record past its .meta sidecar reads NOT SEALED: valid false, no error, the record named, exit 1 from both verify commands. Two or more records ahead, a different hash, or a log shorter than its sidecar is an anchor mismatch. quarantine-tail brings the sidecar to the verified head.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "If it still is not, the result is a state of its own, `NOT SEALED`: not verified (`valid: false`, and exit 1 from `usertrust verify` and `usertrust-verify`), with no error listed and the record named in `unsealedTail: { sequence }`. A script that takes an empty `errors` list for a pass must read `valid` instead. Two or more records ahead, a different hash, or a log shorter than its sidecar fail with the same errors as before."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "if the last record is still not in the sidecar it prints `Vault integrity: NOT SEALED`, names the record and exits `1`: not verified, and not a failure."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "run `usertrust audit quarantine-tail`, which brings the sidecar to the verified head."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "Decide on `valid`, not on an empty `errors` list: an unsealed last record is not an error, and it is not verified either."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: between the append and the anchor: unsealed; anchored later: verified"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust verify, %s: exit 1, the line, no FAILED, and the field in --json"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust-verify: exit 1 and the line, in every mode; a transaction not found stays exit 2"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: a second record lands with the anchor still behind both: the alarm"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "quarantine-tail, with no torn line, brings the anchor to the head and says so"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "one behind, on the hash the last event links to: both not valid, no error, the event named"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "$what: both alarm, in the same words"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-only-at-the-live-logs-end",
+			"kind": "guarantee",
+			"claim": "NOT SEALED is only for the last line of events.jsonl, the file the writer appends to. One extra record in another segment file, with events.jsonl holding the rest, absent or empty, is an anchor mismatch in both packages.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "So does one extra record anywhere but at the end of `events.jsonl`, the only file the writer appends to."
+				},
+				{
+					"file": "LIMITATIONS.md",
+					"text": "The record must also be the last line of `events.jsonl`, the only file the writer appends to: one extra record in another segment file is an anchor mismatch."
+				},
+				{
+					"file": "site/content/docs/verify/index.mdx",
+					"text": "Only one record can be in this state, and only at the end of `events.jsonl`: a log two or more records ahead of its sidecar fails, and so does one extra record in another segment file."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: one behind, the last record not at the live log's end ($what): the alarm"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: one behind, the last record in the live log: unsealed"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-is-never-healthy",
+			"kind": "guarantee",
+			"claim": "usertrust health never calls an unsealed vault healthy: its level is not sealed yet, or the worse one found elsewhere, its score is at least 30 and chainIntegrity is false. report and export stay not verified and give the reason.",
+			"statements": [
+				{
+					"file": "CHANGELOG.md",
+					"text": "In this state `usertrust health` never reads `healthy`: its level is `not sealed yet` (a worse level found elsewhere is kept) and its score is at least 30, so a script that alerts only on `critical` must also read `chainIntegrity`, which is `false`. `usertrust report` stays UNVERIFIED (exit 2) and `usertrust export` stays BROKEN, and both give the reason."
+				},
+				{
+					"file": "site/content/docs/cli/index.mdx",
+					"text": "While the last record is [not sealed yet](/docs/verify), the score is at least 30 and a vault that would otherwise read `healthy` has the level `not sealed yet`."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust health: a state of its own, never healthy, never critical, and no score that reads healthy"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust health: a level that is %s for another reason stays so"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust report: UNVERIFIED says why, in every format, and exits 2"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust export: BROKEN says why"
+				}
+			]
+		},
+		{
+			"id": "unsealed-tail-does-not-say-who",
+			"kind": "caveat",
+			"claim": "NOT SEALED does not say who wrote the last record: one correctly chained record appended by hand, or a sidecar put back by exactly one record, reads the same as a writer stopped between its two steps.",
+			"statements": [
+				{
+					"file": "LIMITATIONS.md",
+					"text": "If the sidecar has not caught up after the check looks again for a moment, that reads `NOT SEALED`: exit 1, not verified, with the record named. Someone who can write to the log can produce the same picture by appending one correctly chained record of their own (its hash needs no key), or by putting the sidecar back by exactly one record, and the check cannot tell that from a writer stopped halfway. It allows one record only: two or more ahead, a different hash, or a log shorter than its sidecar is still reported as an anchor mismatch."
+				}
+			],
+			"proofs": [
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "%s: between the append and the anchor: unsealed; anchored later: verified"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "one behind, on the hash the last event links to: both not valid, no error, the event named"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "usertrust verify, %s: exit 1, the line, no FAILED, and the field in --json"
+				},
+				{
+					"file": "packages/core/tests/audit/verify-live-writer.test.ts",
+					"test": "$name: $what"
+				},
+				{
+					"file": "packages/core/tests/harden/differential.test.ts",
+					"test": "$what: both alarm, in the same words"
+				}
+			]
 		}
 	],
 	"nonclaims": [
@@ -1261,16 +1446,6 @@
 		},
 		{
 			"file": "README.md",
-			"text": "The `receipt` returned from every governed call:",
-			"why": "introduces the receipt example"
-		},
-		{
-			"file": "packages/core/README.md",
-			"text": "The `receipt` returned from every governed call:",
-			"why": "introduces the receipt example"
-		},
-		{
-			"file": "README.md",
 			"text": "It asks for your provider API key (Anthropic `sk-ant-`, OpenAI `sk-` and Google `AIza` keys are detected from their prefix; any other provider you name yourself) and writes it to `.usertrust/.env`.",
 			"why": "provider API key detection in the setup wizard"
 		},
@@ -1278,11 +1453,6 @@
 			"file": "packages/core/README.md",
 			"text": "It asks for your provider API key (Anthropic `sk-ant-`, OpenAI `sk-` and Google `AIza` keys are detected from their prefix; any other provider you name yourself) and writes it to `.usertrust/.env`.",
 			"why": "provider API key detection in the setup wizard"
-		},
-		{
-			"file": "README.md",
-			"text": "Every call returns `{ response, receipt }`:",
-			"why": "the return shape of a governed call"
 		},
 		{
 			"file": "README.md",
@@ -1386,11 +1556,6 @@
 		},
 		{
 			"file": "packages/core/README.md",
-			"text": "Every call returns `{ response, receipt }`:",
-			"why": "the return shape of a governed call"
-		},
-		{
-			"file": "packages/core/README.md",
 			"text": "Every LLM call costs money.",
 			"why": "problem statement"
 		},
@@ -1476,11 +1641,6 @@
 		},
 		{
 			"file": "site/content/docs/api/types.mdx",
-			"text": "Governance metadata returned with every LLM call.",
-			"why": "describes the receipt type"
-		},
-		{
-			"file": "site/content/docs/api/types.mdx",
 			"text": "The three supported provider types, detected via duck typing.",
 			"why": "SDK client detection"
 		},
@@ -1500,13 +1660,8 @@
 			"why": "introduces the verify commands"
 		},
 		{
-			"file": "site/content/docs/concepts/index.mdx",
-			"text": "--- title: Concepts description: How usertrust governs every LLM call — the banking patterns, cryptographic proofs, and policy engine under the hood. ---",
-			"why": "page description"
-		},
-		{
 			"file": "site/content/docs/concepts/local-models.mdx",
-			"text": "Every call cost is floored at 1 usertoken — zero-amount ledger transfers are invalid — so a `{0,0}`-rate local call settles at **exactly 1 nominal usertoken**.",
+			"text": "Every call costs at least 1 usertoken because the ledger rejects zero amounts.",
 			"why": "pricing floor for local models"
 		},
 		{
@@ -1525,54 +1680,14 @@
 			"why": "how custom policy rules merge with the built-ins; not a claim about the audit chain"
 		},
 		{
-			"file": "site/content/docs/concepts/two-phase-spend.mdx",
-			"text": "--- title: Two-Phase Spend description: How usertrust uses banking-style authorization holds for every LLM call. ---",
-			"why": "the spend lifecycle, not the audit chain"
-		},
-		{
-			"file": "site/content/docs/concepts/two-phase-spend.mdx",
-			"text": "Every governed LLM call in usertrust follows a two-phase spend lifecycle.",
-			"why": "the spend lifecycle, not the audit chain"
-		},
-		{
-			"file": "site/content/docs/concepts/two-phase-spend.mdx",
-			"text": "Every call through a governed client executes this sequence inside `govern.ts`:",
-			"why": "the spend lifecycle, not the audit chain"
-		},
-		{
-			"file": "site/content/docs/concepts/two-phase-spend.mdx",
-			"text": "The two-phase lifecycle provides two guarantees that simple balance checks cannot:",
-			"why": "the spend lifecycle, not the audit chain"
-		},
-		{
-			"file": "site/content/docs/index.mdx",
-			"text": "--- title: usertrust description: Budget holds, audit trails, and spend limits for every LLM call. ---",
-			"why": "page description"
-		},
-		{
 			"file": "site/content/docs/index.mdx",
 			"text": "## Core guarantees",
 			"why": "a section heading"
 		},
 		{
-			"file": "site/content/docs/index.mdx",
-			"text": "- **Two-phase spend lifecycle** — every governed LLM call follows `PENDING hold → LLM call → POST (success) or VOID (failure)`.",
-			"why": "the spend lifecycle, not the audit chain"
-		},
-		{
-			"file": "site/content/docs/quickstart.mdx",
-			"text": "Every governed call executes a two-phase spend (a dry run writes nothing to a ledger: it sets the estimate aside in the program's own memory instead):",
-			"why": "the spend lifecycle, not the audit chain"
-		},
-		{
 			"file": "site/content/docs/quickstart.mdx",
 			"text": "The policy engine still checks every call against the budget.",
 			"why": "the budget gate in a dry run, not the audit chain"
-		},
-		{
-			"file": "site/content/docs/quickstart.mdx",
-			"text": "Every call returns a `TrustReceipt`:",
-			"why": "the return shape of a governed call"
 		},
 		{
 			"file": "site/content/docs/quickstart.mdx",
@@ -1586,23 +1701,8 @@
 		},
 		{
 			"file": "site/content/docs/cli/index.mdx",
-			"text": "`--force` bypasses only the refusal that a live `tigerbeetle/` ledger cannot be rolled back.",
-			"why": "what snapshot restore does to the ledger; not about the audit chain"
-		},
-		{
-			"file": "site/content/docs/cli/index.mdx",
 			"text": "(the output also reports whether the chain verified)",
 			"why": "says the command's output carries a verification line; the verification itself is documented on the verify page"
-		},
-		{
-			"file": "site/content/docs/schemas.mdx",
-			"text": "usertrust publishes JSON Schema (draft 2020-12) definitions for its two public interop shapes: the receipt returned by every governed call, and one persisted line of the hash-chained audit log.",
-			"why": "names the receipt every governed call returns; a schema, not an audit claim"
-		},
-		{
-			"file": "site/content/docs/schemas.mdx",
-			"text": "| Trust Receipt v1 | [receipt.v1.schema.json](https://usertrust.ai/schemas/receipt.v1.schema.json) | The `TrustReceipt` returned by every governed call |",
-			"why": "names the receipt every governed call returns; a schema, not an audit claim"
 		},
 		{
 			"file": "site/content/docs/verify/index.mdx",
@@ -1676,7 +1776,7 @@
 		},
 		{
 			"file": "LIMITATIONS.md",
-			"text": "A restore refuses in these cases, among others, each printed as `Restore refused: <message>` (or `\"success\":false` under `--json`) and each with exit code 0, because the command sets no exit code for them: the snapshot rolls back the audit chain but has no `spend-ledger.json`; a live TigerBeetle ledger is present (`--force` acknowledges that it cannot be rolled back, and is the only thing it bypasses); the audit writer lock is held; the snapshot name is invalid (a path separator or `..`); and the snapshot file does not exist or cannot be read. A restore or create with no name prints a usage line and also exits 0. There is no `--yes` and no prompt.",
+			"text": "A refused restore prints `Restore refused: <message>` (or `\"success\":false` under `--json`) and exits 0. If the snapshot rolls back the audit chain, it must include `spend-ledger.json`. Restore also refuses an audit rollback if the vault contains a local `tigerbeetle` path. This check can miss an external ledger. `--force` skips only the path check. Other reasons for refusal include a held audit writer lock, an invalid snapshot name (a path separator or `..`), or a missing or unreadable snapshot file. A restore or create with no name prints a usage line and also exits 0. There is no `--yes` and no prompt.",
 			"why": "describes what snapshot restore does and refuses to do, not a property of the audit chain"
 		},
 		{

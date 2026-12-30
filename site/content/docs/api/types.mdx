@@ -63,7 +63,7 @@ interface TrustedResponse<T> {
 
 ### TrustReceipt
 
-Governance metadata returned with every LLM call. See [trust()](/docs/api/trust) for field descriptions.
+Governance metadata returned with successful governed LLM calls. See [trust()](/docs/api/trust) for field descriptions.
 
 ```typescript
 interface TrustReceipt {
@@ -361,7 +361,7 @@ type FieldOperator =
 | `in` | Value is in the given array | `["gpt-4o", "gpt-4o-mini"]` |
 | `not_in` | Value is not in the given array | `["deprecated-model"]` |
 | `contains` | String contains substring | `"password"` |
-| `regex` | Matches regular expression | `"^claude-.*"` |
+| `regex` | Tests the first 4,096 UTF-16 code units against a regular expression | `"^claude-.*"` |
 
 Every comparison operator (everything except `exists` / `not_exists`) is unanswerable when the field does not resolve. An explicit `null` is a value the document carries, so it is answerable. Beyond that, what makes a condition unanswerable depends on the operator: `gt`, `gte`, `lt` and `lte` need a number on both sides, `contains` and `regex` need a string on both sides, and `in` and `not_in` need an array as the rule value. `eq`, `neq`, `in` and `not_in` compare the resolved value with strict equality, so a value of another type (the string `"5"` against `5`) is a determinate comparison, not an unanswerable condition: false for `eq` and `in`, true for `neq` and `not_in`. On a hard rule an unanswerable condition counts as satisfied, so a hard `gt` rule on an absent field fires; on a soft rule it counts as unmet. An unknown operator is unanswerable too.
 
@@ -419,7 +419,7 @@ Each event's `hash` covers the `previousHash`, forming an append-only chain. The
 
 ### GovernedStream\<T\>
 
-An async iterable that wraps the native LLM stream, adding a `receipt` promise for the **settled** receipt. It resolves when the stream completes, or when the consumer stops early (the usage consumed so far settles). When the stream fails mid-way and its iteration throws (a cut connection, or a provider error event the SDK throws), it rejects with that same error, and the hold is voided rather than charged. An OpenAI Responses `error` event is not thrown: the SDK yields it as a chunk, and the stream settles, and is charged, like a completed one. Under `audit.failClosed` it can also reject with `AuditDegradedError` after settlement ran (the charge posted, or its POST failed and may still post), so the work may be billed; on the governed `create` streams that error, and only that one, also ends the iteration when the loop ends normally or with a `break` (any other settlement error, and a refusal while your loop body is throwing, reach `receipt` alone). A rejected `receipt` never becomes an unhandled rejection. The `receipt` returned beside `response` is provisional (`settled: false`). See [Streaming](/docs/api/trust#streaming).
+An async iterable that wraps the native LLM stream, adding a `receipt` promise for the **settled** receipt. It resolves when the stream completes or the consumer stops early. Incomplete usage costs the higher of the metering estimate and the cost of usable counts. When the stream fails mid-way and its iteration throws (a cut connection, or a provider error event the SDK throws), it rejects with that same error, and the hold is voided rather than charged. An OpenAI Responses `error` event is not thrown: the SDK yields it as a chunk, and the stream settles, and is charged, like a completed one. Under `audit.failClosed` it can also reject with `AuditDegradedError` after settlement ran (the charge posted, or its POST failed and may still post), so the work may be billed; on the governed `create` streams that error, and only that one, also ends the iteration when the loop ends normally or with a `break` (any other settlement error, and a refusal while your loop body is throwing, reach `receipt` alone). A rejected `receipt` never becomes an unhandled rejection. The `receipt` returned beside `response` is provisional (`settled: false`). See [Streaming](/docs/api/trust#streaming).
 
 ```typescript
 interface GovernedStream<T> extends AsyncIterable<T> {

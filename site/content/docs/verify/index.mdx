@@ -21,6 +21,8 @@ npx usertrust-verify .usertrust
 
 Verifies the entire vault: the SHA-256 hash chain, sequence continuity across rotated `*.jsonl` segments, and the head recorded in `events.jsonl.meta` (checked against the chain tail, so a log cut while the sidecar was left alone fails; a cut made with the sidecar rewritten to match does not, without an external anchor). The Merkle root is recomputed and printed; without external anchors it is informational only, and the verdict line reads `Vault integrity: VERIFIED (UNANCHORED — internal consistency only)`.
 
+You can verify a vault while a process is writing to it. The writer appends a record and then updates `events.jsonl.meta`, so a check can land between the two. It looks again for a moment, and if the last record is still not in the sidecar it prints `Vault integrity: NOT SEALED`, names the record and exits `1`: not verified, and not a failure. Run it again. If it stays while nothing is writing, the writer stopped between the two steps, or someone added that record or changed the sidecar: the check cannot tell which. Look at that record first: it may not be yours. Only once you know it is, run `usertrust audit quarantine-tail`, which brings the sidecar to the verified head. Only one record can be in this state, and only at the end of `events.jsonl`: a log two or more records ahead of its sidecar fails, and so does one extra record in another segment file. `quarantine-tail` refuses a vault with rotated segments; there the writer's next append updates the sidecar.
+
 ### Single transaction
 
 ```bash
@@ -59,7 +61,7 @@ The `usertrust verify` command in the main CLI takes the same anchor flags, plus
 | Code | Meaning |
 |------|---------|
 | `0` | Verified |
-| `1` | Verification failed (a chain, sequence or sidecar mismatch, a corrupt anchor, or a strict gate not met), or the arguments or an input file were unusable |
+| `1` | Verification failed (a chain, sequence or sidecar mismatch, a corrupt anchor, or a strict gate not met), the last record is `NOT SEALED` yet, or the arguments or an input file were unusable |
 | `2` | Transaction not found (`--tx` mode only) |
 
 `--help` or `-h` on its own prints the usage and exits `0`, so a script that passes a variable as the only argument must check that it is not `--help` or `-h`. Beside any other argument, in a value position too, it is a usage error (exit `1`). A flag's value may not start with `--`, except the id after `--tx`: that may start with `--` but may not be one of this command's own flag names, so an empty variable after `--tx` cannot swallow the flag that follows.
@@ -91,8 +93,12 @@ interface VaultVerificationResult {
   merkleRoot: string | null;
   firstEvent: string | null;
   lastEvent: string | null;
+  // present only when the last record is not in the sidecar yet and nothing else is wrong; then valid is false and errors is empty
+  unsealedTail?: { sequence: number } | undefined;
 }
 ```
+
+Decide on `valid`, not on an empty `errors` list: an unsealed last record is not an error, and it is not verified either.
 
 ### verifyTransaction
 
@@ -117,6 +123,8 @@ interface TransactionVerificationResult {
   readonly inclusionVerified?: boolean | undefined;
   // present (and true) only when the transfer's records are on file but none is in the checked chain; such a result is never valid
   readonly outsideCheckedChain?: true | undefined;
+  // present only when the vault's last record is not in the sidecar yet and nothing else is wrong; such a result is never valid
+  readonly unsealedTail?: { sequence: number } | undefined;
 }
 ```
 
