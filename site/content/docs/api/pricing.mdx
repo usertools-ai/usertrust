@@ -112,7 +112,7 @@ exactly, settle each request on its own.
 **Holds.** `trust()` and `createGovernor().authorize()` size a hold from an *estimated* prompt,
 which cannot tell which side of the threshold the request will land on. They hold the **higher**
 tier; the settle posts the actual tier and the two-phase post releases the difference at once. A
-short Haiku 5.5 call therefore reserves about 5× what it settles at. The OpenShell integration's gate
+short Haiku 5.5 call therefore reserves about 5× what it settles at. The gate in the OpenShell integration (not published yet)
 sizes from an upper bound on the prompt, so it holds the lower tier whenever that bound is at or
 under 100,000 tokens.
 
@@ -595,7 +595,7 @@ counted.
 ```
 
 `source` is `"provider"` when the count is the provider's own figure and `"counted"` when usertrust
-counted the items. With `usage` and `pricing`, that is everything the cost was made of, so it can
+counted the items. With `usage`, `pricing` and, for 1-hour cache writes, the root `cacheWrite1h` field, that is everything the cost was made of, so it can
 still be recomputed from the receipt alone. The audit event carries the same two fields. A call that
 was charged no fee has no `toolFees`, and its receipt and audit event are what they were before.
 
@@ -638,7 +638,7 @@ tool's, as above.
   hands one through, with the web search tool that response lists, and states a web search tool it
   finds among the request's tools. The host's own
   events carry no search count, so a call through them is charged no fee.
-- **The OpenShell integration** reports no searches, and its calls are charged no fee.
+- **The OpenShell integration** (not published yet) reports no searches, and its calls are charged no fee.
 
 **What is not charged.**
 

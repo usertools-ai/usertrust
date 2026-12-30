@@ -318,7 +318,7 @@ AI agents operate with financial authority. Every LLM call costs money. Without 
 - There is no way to prove what happened after the fact
 - A race condition between two agents can double-spend the same budget
 
-A counter in a database is not a financial ledger. `usertrust` uses the same double-entry, two-phase commit pattern that banks use. PENDING holds reserve the budget atomically. POST settles. VOID releases. The audit chain is hash-linked and Merkle-provable.
+A counter in a database is not a financial ledger. `usertrust` uses the same double-entry, two-phase commit pattern that banks use. Within one `trust()` client, PENDING holds reserve the budget atomically. POST settles. VOID releases. The audit chain is hash-linked and Merkle-provable.
 
 ## Enforcement
 
