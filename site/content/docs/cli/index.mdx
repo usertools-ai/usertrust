@@ -77,7 +77,7 @@ npx usertrust health
 npx usertrust health --json
 ```
 
-0 is healthy and 100 is maximum entropy. The level is `low` below 30, `elevated` from 30 and `critical` from 60; a failed chain, an ambiguous settlement or a fully spent budget floors the score at 60. The six signals are policy violations, budget utilization, chain integrity, PII detections, anomaly aborts and injection pattern matches, and the policy file is validated and reported on its own line first.
+0 is healthy and 100 is maximum entropy. The level is `healthy` below 30, `elevated` from 30 and `critical` from 60; a failed chain, an ambiguous settlement or a fully spent budget floors the score at 60. While the last record is [not sealed yet](/docs/verify), the score is at least 30 and a vault that would otherwise read `healthy` has the level `not sealed yet`. The six signals are policy violations, budget utilization, chain integrity, PII detections, anomaly aborts and injection pattern matches, and the policy file is validated and reported on its own line first.
 
 ## usertrust verify
 

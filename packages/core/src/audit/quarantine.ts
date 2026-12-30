@@ -63,6 +63,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { GENESIS_HASH, VAULT_DIR } from "../shared/constants.js";
+import { anchorRelation } from "./anchor-relation.js";
 import { canonicalize } from "./canonical.js";
 import {
 	type AuditWriter,
@@ -182,15 +183,17 @@ function checkAnchor(metaPath: string, events: ChainEvent[]): "absent" | "head" 
 	}
 	const head = events.at(-1);
 	const headSeq = events.length;
-	const isHead = a.sequence === headSeq && a.lastHash === (head?.hash ?? GENESIS_HASH);
-	const oneBehind =
-		head !== undefined && a.sequence === headSeq - 1 && a.lastHash === head.previousHash;
-	if (!isHead && !oneBehind) {
+	const relation = anchorRelation(a, {
+		count: headSeq,
+		lastHash: head?.hash ?? GENESIS_HASH,
+		previousHash: head?.previousHash,
+	});
+	if (relation === "other") {
 		throw new AuditQuarantineRefusedError(
 			`the .meta head anchor (sequence ${String(a.sequence)}) disagrees with the verified chain (sequence ${headSeq}) — a truncation, not a torn tail`,
 		);
 	}
-	return isHead ? "head" : "oneBehind";
+	return relation;
 }
 
 /**

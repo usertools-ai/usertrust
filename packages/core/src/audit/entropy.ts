@@ -575,9 +575,12 @@ const EXTRACTORS: ReadonlyArray<
 /** Score at or above which a report is "critical". */
 const CRITICAL_SCORE = 60;
 
+/** Score at or above which a report is "elevated", so no longer "low". */
+export const ELEVATED_SCORE = 30;
+
 function classifyLevel(score: number): EntropyLevel {
 	if (score >= CRITICAL_SCORE) return "critical";
-	if (score >= 30) return "elevated";
+	if (score >= ELEVATED_SCORE) return "elevated";
 	return "low";
 }
 

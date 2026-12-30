@@ -11,6 +11,10 @@
  * 4. The fsync'd `.meta` head anchor matches the tail (detects truncation /
  *    deletion of an otherwise internally-consistent chain)
  *
+ * A log that is being appended to is read up to its size at the open, right after the anchor. One
+ * record past the anchor is the state a writer leaves between its two steps: it is looked at again
+ * for a moment, then reported as `unsealedTail`, neither verified nor an error (`anchor-relation.ts`).
+ *
  * `verifyVault` extends this across rotated segment files: it parses every
  * `*.jsonl` segment, orders by the persisted global `sequence`, walks ONE
  * continuous chain (GENESIS required only at the global head), and checks the
@@ -30,6 +34,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { GENESIS_HASH } from "../shared/constants.js";
 import type { AuditEvent } from "../shared/types.js";
+import { judgeTail, type LogSnapshot, readLogSnapshot } from "./anchor-relation.js";
 import {
 	type AnchorRecord,
 	type AnchorSource,
@@ -54,6 +59,8 @@ export interface ChainVerificationResult {
 	skipped: number;
 	latestHash: string;
 	verifiedAt: string;
+	/** As in {@link VaultVerificationResult}. */
+	unsealedTail?: { sequence: number };
 }
 
 export interface VaultVerificationResult {
@@ -64,6 +71,12 @@ export interface VaultVerificationResult {
 	merkleRoot: string | null;
 	firstEvent: string | null;
 	lastEvent: string | null;
+	/**
+	 * Present only when record `sequence`, the last one, is on the chain and the head anchor still
+	 * names the record before it: a writer is between its two steps, or stopped there. `valid` is
+	 * then false and `errors` is empty. It is not a pass, and it is not a failure that was found.
+	 */
+	unsealedTail?: { sequence: number };
 }
 
 /** A vault's verdict, and the events it was reached on: what every later check must read. */
@@ -105,6 +118,13 @@ function readAnchor(metaPath: string): Anchor | { corrupt: true } | null {
 }
 
 export function verifyChain(logPath: string): ChainVerificationResult {
+	return (
+		verifyChainOnce(logPath, false) ?? (verifyChainOnce(logPath, true) as ChainVerificationResult)
+	);
+}
+
+/** One reading. Null (never on the `last` one) when the log changed under it other than by appends. */
+function verifyChainOnce(logPath: string, last: boolean): ChainVerificationResult | null {
 	const errors: string[] = [];
 
 	const anchorRaw = readAnchor(`${logPath}.meta`);
@@ -117,7 +137,8 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 		}
 	}
 
-	const content = existsSync(logPath) ? readFileSync(logPath, "utf-8").trim() : "";
+	const snapshot = existsSync(logPath) ? readLogSnapshot(logPath) : null;
+	const content = snapshot === null ? "" : snapshot.text.trim();
 	if (content === "") {
 		if (anchor && anchor.sequence > 0) {
 			errors.push(`Audit log missing/empty but anchor records ${anchor.sequence} event(s)`);
@@ -136,6 +157,7 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 	let expectedPreviousHash = GENESIS_HASH;
 	let latestHash = GENESIS_HASH;
 	let skipped = 0;
+	const hashes: string[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i] as string;
@@ -192,9 +214,27 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 
 		expectedPreviousHash = storedHash;
 		latestHash = storedHash;
+		hashes.push(storedHash);
 	}
 
-	if (anchor) {
+	// A chain with an error of its own is not a clean tail: the anchor's lines are listed with it.
+	const tail =
+		anchor && errors.length === 0
+			? judgeTail({
+					anchor,
+					hashes,
+					genesisHash: GENESIS_HASH,
+					sequences: "unchecked",
+					logPath,
+					snapshot,
+					lastIsInLog: true,
+					rereadAnchor: () => readAnchor(`${logPath}.meta`),
+				})
+			: "alarm";
+	if (tail === "changed" && !last) return null;
+	const unsealed = tail === "unsealed";
+
+	if (anchor && tail !== "sealed" && !unsealed) {
 		if (latestHash !== anchor.lastHash) {
 			errors.push(
 				`anchor mismatch: expected last hash ${anchor.lastHash}, got ${latestHash} (tail truncation)`,
@@ -208,12 +248,13 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 	}
 
 	return {
-		valid: errors.length === 0,
+		valid: errors.length === 0 && !unsealed,
 		eventsVerified: lines.length,
 		errors,
 		skipped,
 		latestHash,
 		verifiedAt: new Date().toISOString(),
+		...(unsealed ? { unsealedTail: { sequence: lines.length } } : {}),
 	};
 }
 
@@ -263,12 +304,24 @@ export function verifyVault(vaultPath: string): VaultVerificationResult {
  * whatever the log held THEN, never hash-checked. IDENTICAL in packages/verify/src/index.ts.
  */
 export function verifyVaultReading(vaultPath: string): VaultReading {
+	return readVaultOnce(vaultPath, false) ?? (readVaultOnce(vaultPath, true) as VaultReading);
+}
+
+/**
+ * One reading of the vault. Null (never on the `last` one) when the log changed under it other than
+ * by appends. IDENTICAL in packages/verify/src/index.ts.
+ */
+function readVaultOnce(vaultPath: string, last: boolean): VaultReading | null {
 	const auditDir = join(vaultPath, "audit");
 	const errors: string[] = [];
+	const mainLog = join(auditDir, "events.jsonl");
+
+	// 0. The head anchor, before the listing and before any log byte: read after them, it could name
+	// a record that was appended since, and an honest log would look cut.
+	const anchorRaw = readAnchor(`${mainLog}.meta`);
 
 	// 1-2. Gather segment files: events.jsonl first, then every other *.jsonl.
 	const segmentFiles: string[] = [];
-	const mainLog = join(auditDir, "events.jsonl");
 	if (existsSync(mainLog)) {
 		segmentFiles.push(mainLog);
 	}
@@ -301,8 +354,7 @@ export function verifyVaultReading(vaultPath: string): VaultReading {
 		}
 	}
 
-	// 3. Read the head anchor, fail-closed.
-	const anchorRaw = readAnchor(`${mainLog}.meta`);
+	// 3. The head anchor, fail-closed.
 	let anchor: Anchor | null = null;
 	if (anchorRaw !== null) {
 		if ("corrupt" in anchorRaw) {
@@ -337,12 +389,19 @@ export function verifyVaultReading(vaultPath: string): VaultReading {
 		};
 	}
 
-	// 5. Parse every line of every segment.
+	// 5. Parse every line of every segment. Only events.jsonl grows, so only it is read as a snapshot.
 	const events: ParsedEvent[] = [];
+	let snapshot: Omit<LogSnapshot, "text"> | null = null;
 	for (const segmentFile of segmentFiles) {
 		let content: string;
 		try {
-			content = readFileSync(segmentFile, "utf-8").trim();
+			if (segmentFile === mainLog) {
+				const { text, ...rest } = readLogSnapshot(mainLog);
+				snapshot = rest;
+				content = text.trim();
+			} else {
+				content = readFileSync(segmentFile, "utf-8").trim();
+			}
 		} catch {
 			// FAIL CLOSED. Skipping made a segment that could not be READ
 			// indistinguishable from one that did not exist: with `events.jsonl`
@@ -453,11 +512,28 @@ export function verifyVaultReading(vaultPath: string): VaultReading {
 	}
 
 	// 8. Tail anchor (only when the anchor is present and well-formed).
-	if (anchor) {
-		const last = ordered.at(-1);
-		if (last && last.hash !== anchor.lastHash) {
+	// A chain with an error of its own is not a clean tail: the anchor's lines are listed with it.
+	const orderedHashes = ordered.map((e) => e.hash);
+	const tail =
+		anchor && errors.length === 0 && ordered.length > 0
+			? judgeTail({
+					anchor,
+					hashes: orderedHashes,
+					genesisHash: GENESIS_HASH,
+					sequences: legacy ? "legacy" : "sequenced",
+					logPath: mainLog,
+					snapshot,
+					lastIsInLog: events.filter((e) => e.sourceFile === mainLog).at(-1) === ordered.at(-1),
+					rereadAnchor: () => readAnchor(`${mainLog}.meta`),
+				})
+			: "alarm";
+	if (tail === "changed" && !last) return null;
+	const unsealed = tail === "unsealed";
+	if (anchor && tail !== "sealed" && !unsealed) {
+		const head = ordered.at(-1);
+		if (head && head.hash !== anchor.lastHash) {
 			errors.push(
-				`anchor mismatch: expected last hash ${anchor.lastHash}, got ${last.hash} (tail truncation)`,
+				`anchor mismatch: expected last hash ${anchor.lastHash}, got ${head.hash} (tail truncation)`,
 			);
 		}
 		if (ordered.length !== anchor.sequence) {
@@ -470,20 +546,21 @@ export function verifyVaultReading(vaultPath: string): VaultReading {
 	// 9. Merkle root over the ordered event hashes (informational).
 	let merkleRoot: string | null = null;
 	if (ordered.length > 0) {
-		const tree = buildMerkleTree(ordered.map((e) => e.hash));
+		const tree = buildMerkleTree(orderedHashes);
 		merkleRoot = tree.root ?? null;
 	}
 
 	// 10.
 	return {
 		result: {
-			valid: errors.length === 0,
+			valid: errors.length === 0 && !unsealed,
 			errors,
 			chainLength: ordered.length,
 			validHashes,
 			merkleRoot,
 			firstEvent,
 			lastEvent,
+			...(unsealed ? { unsealedTail: { sequence: ordered.length } } : {}),
 		},
 		// THE INVARIANT every reader of `events` relies on: the walked events (`ordered`) FOLLOWED BY
 		// the events left out of the walk, in file order. So `events[i]` is walked event `i`, whose
@@ -498,7 +575,7 @@ export function verifyVaultReading(vaultPath: string): VaultReading {
 			.filter(
 				(p): p is PersistedAuditEvent => p !== null && typeof p === "object" && !Array.isArray(p),
 			),
-		orderedHashes: ordered.map((e) => e.hash),
+		orderedHashes,
 	};
 }
 
@@ -584,8 +661,11 @@ export function verifyVaultWithAnchorsReading(
 	params: AnchorVerifyParams = {},
 ): AnchoredVaultReading {
 	refuseRemovedAnchorParams(params);
+	// The mirror before the log: read after it, a checkpoint made meanwhile would cover records the
+	// reading does not hold, and an honest log would look rolled back.
+	const mirror = readAnchorMirror(vaultPath);
 	const reading = verifyVaultReading(vaultPath);
-	const base = reading.result;
+	const { unsealedTail, ...base } = reading.result;
 	const externalRecords: AnchorRecord[] = [];
 	const externalErrors: string[] = [];
 	for (const raw of params.externalAnchorsRaw ?? []) {
@@ -593,7 +673,6 @@ export function verifyVaultWithAnchorsReading(
 		externalRecords.push(...parsed.records);
 		externalErrors.push(...parsed.errors);
 	}
-	const mirror = readAnchorMirror(vaultPath);
 	const evaluation = evaluateAnchoredVault({
 		orderedHashes: reading.orderedHashes,
 		externalAnchors: externalRecords,
@@ -611,11 +690,15 @@ export function verifyVaultWithAnchorsReading(
 			...(params.nowMs !== undefined ? { nowMs: params.nowMs } : {}),
 		},
 	});
+	// Beside anything the anchors found, the vault failed: "not sealed yet" is only ever the whole reason.
+	const onlyUnsealed =
+		unsealedTail !== undefined && evaluation.anchorsValid && evaluation.errors.length === 0;
 	return {
 		result: {
 			...base,
 			valid: base.valid && evaluation.anchorsValid,
 			errors: [...base.errors, ...evaluation.errors],
+			...(onlyUnsealed ? { unsealedTail } : {}),
 			anchorState: evaluation.anchorState,
 			anchoring: {
 				anchorSource: evaluation.anchorSource,

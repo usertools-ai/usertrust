@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import pc from "picocolors";
 import { exportMarkdown } from "../export/markdown.js";
+import { unsealedReason } from "../report/render.js";
 import { VAULT_DIR } from "../shared/constants.js";
 import type { CliOptions } from "./init.js";
 import { scrubForTerminal, toSafeJson, warnIfVaultLoose } from "./target.js";
@@ -55,6 +56,9 @@ export async function run(rootDir?: string, opts?: CliOptions, args?: string[]):
 				console.log(`Chain integrity: ${pc.red("BROKEN")}`);
 				const reason = result.vaultErrors[0];
 				if (reason) console.log(`  ${pc.red(reason)}`);
+				else if (result.unsealedTail !== undefined) {
+					console.log(`  ${pc.yellow(unsealedReason(result.unsealedTail))}`);
+				}
 			}
 			console.log(
 				"Open the folder as (or inside) an Obsidian vault; Receipts.base is the table view.",

@@ -79,6 +79,7 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	// the table and the root describe a log the verdict never judged.
 	const reading = verifyVaultReading(vaultPath);
 	const verification = reading.result;
+	const { unsealedTail } = verification;
 	const events = reading.events;
 	const spent = computeSpent(events);
 	// An UNKNOWN budget (no governor record, no configured budget) has no remaining figure: subtracting spend from the
@@ -130,6 +131,7 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 						valid: verification.valid,
 						latestHash,
 						errors: chainErrors,
+						...(unsealedTail !== undefined ? { unsealedTail } : {}),
 					},
 					merkleRoot: merkleRoot ?? null,
 					transactions,
@@ -150,10 +152,13 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 		).padEnd(63)}|`,
 	);
 	if (remaining !== null) console.log(`${`|    (${provenance})`.padEnd(63)}|`);
+	const integrityLabel = verification.valid
+		? "SHA-256 verified"
+		: unsealedTail !== undefined
+			? "NOT SEALED YET"
+			: "INTEGRITY FAILURE";
 	console.log(
-		`${`|  Chain: ${verification.chainLength} events | Integrity: ${verification.valid ? "SHA-256 verified" : "INTEGRITY FAILURE"}`.padEnd(
-			63,
-		)}|`,
+		`${`|  Chain: ${verification.chainLength} events | Integrity: ${integrityLabel}`.padEnd(63)}|`,
 	);
 	if (merkleRoot) {
 		console.log(`${`|  Merkle root: ${merkleRoot.slice(0, 16)}...`.padEnd(63)}|`);
@@ -182,7 +187,13 @@ export async function run(rootDir?: string, opts?: CliOptions): Promise<void> {
 	console.log("+----------+--------------+--------+---------------------------+");
 
 	// Show integrity status with color below the table
-	if (!verification.valid) {
+	if (unsealedTail !== undefined) {
+		console.log(
+			pc.yellow(
+				`NOT SEALED: record ${unsealedTail.sequence} is on the chain but not yet recorded in the anchor. Run \`usertrust verify\` to check again.`,
+			),
+		);
+	} else if (!verification.valid) {
 		console.log(pc.red("WARNING: Chain integrity check failed!"));
 		for (const err of chainErrors) console.log(pc.red(`  - ${scrubForTerminal(err)}`));
 	}

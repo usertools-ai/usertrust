@@ -41,6 +41,7 @@
  */
 
 import type { AtPayload } from "./api.js";
+import type { AtChain } from "./asof.js";
 import type { LedgerRow } from "./rows.js";
 
 export interface AtView {
@@ -109,7 +110,10 @@ const NO_ANSWER = "the dashboard did not answer";
 
 /** The same reading of the vault at the same position: everything but `head` and `clamped`, which the baseline keeps. */
 function sameReading(a: AtPayload, b: AtPayload): boolean {
+	const [chainA, chainB]: [AtChain, AtChain] = [a.chain, b.chain];
 	return (
+		// Broken and unsealed are both `valid: false` with no break: this is all that tells them apart.
+		chainA.unsealedTail?.sequence === chainB.unsealedTail?.sequence &&
 		a.pos === b.pos &&
 		a.ts === b.ts &&
 		a.epoch === b.epoch &&

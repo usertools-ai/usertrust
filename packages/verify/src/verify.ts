@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { judgeTail, readLogSnapshot } from "./anchor-relation.js";
 import { canonicalize } from "./canonical.js";
 import { GENESIS_HASH } from "./constants.js";
 
@@ -26,6 +27,12 @@ export interface ChainVerificationResult {
 	skipped: number;
 	latestHash: string;
 	verifiedAt: string;
+	/**
+	 * Present only when record `sequence`, the last one, is on the chain and the head anchor still
+	 * names the record before it: a writer is between its two steps, or stopped there. `valid` is
+	 * then false and `errors` is empty. It is not a pass, and it is not a failure that was found.
+	 */
+	unsealedTail?: { sequence: number };
 }
 
 interface AuditEvent {
@@ -59,6 +66,13 @@ export function readAnchor(metaPath: string): Anchor | { corrupt: true } | null 
 }
 
 export function verifyChain(logPath: string): ChainVerificationResult {
+	return (
+		verifyChainOnce(logPath, false) ?? (verifyChainOnce(logPath, true) as ChainVerificationResult)
+	);
+}
+
+/** One reading. Null (never on the `last` one) when the log changed under it other than by appends. */
+function verifyChainOnce(logPath: string, last: boolean): ChainVerificationResult | null {
 	const errors: string[] = [];
 
 	const anchorRaw = readAnchor(`${logPath}.meta`);
@@ -71,7 +85,8 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 		}
 	}
 
-	const content = existsSync(logPath) ? readFileSync(logPath, "utf-8").trim() : "";
+	const snapshot = existsSync(logPath) ? readLogSnapshot(logPath) : null;
+	const content = snapshot === null ? "" : snapshot.text.trim();
 	if (content === "") {
 		if (anchor && anchor.sequence > 0) {
 			errors.push(`Audit log missing/empty but anchor records ${anchor.sequence} event(s)`);
@@ -90,6 +105,7 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 	let expectedPreviousHash = GENESIS_HASH;
 	let latestHash = GENESIS_HASH;
 	let skipped = 0;
+	const hashes: string[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i] as string;
@@ -146,9 +162,27 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 
 		expectedPreviousHash = storedHash;
 		latestHash = storedHash;
+		hashes.push(storedHash);
 	}
 
-	if (anchor) {
+	// A chain with an error of its own is not a clean tail: the anchor's lines are listed with it.
+	const tail =
+		anchor && errors.length === 0
+			? judgeTail({
+					anchor,
+					hashes,
+					genesisHash: GENESIS_HASH,
+					sequences: "unchecked",
+					logPath,
+					snapshot,
+					lastIsInLog: true,
+					rereadAnchor: () => readAnchor(`${logPath}.meta`),
+				})
+			: "alarm";
+	if (tail === "changed" && !last) return null;
+	const unsealed = tail === "unsealed";
+
+	if (anchor && tail !== "sealed" && !unsealed) {
 		if (latestHash !== anchor.lastHash) {
 			errors.push(
 				`anchor mismatch: expected last hash ${anchor.lastHash}, got ${latestHash} (tail truncation)`,
@@ -162,12 +196,13 @@ export function verifyChain(logPath: string): ChainVerificationResult {
 	}
 
 	return {
-		valid: errors.length === 0,
+		valid: errors.length === 0 && !unsealed,
 		eventsVerified: lines.length,
 		errors,
 		skipped,
 		latestHash,
 		verifiedAt: new Date().toISOString(),
+		...(unsealed ? { unsealedTail: { sequence: lines.length } } : {}),
 	};
 }
 

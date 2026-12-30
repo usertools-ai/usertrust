@@ -489,6 +489,45 @@ describe("the Integrity fact", () => {
 		expect(text(draw(BROKEN, at()))).toContain("the links up to this point are intact");
 	});
 
+	describe("over a last record that is not sealed yet", () => {
+		const tail = { unsealedTail: { sequence: 100 } };
+		const chain = { events: 100, valid: false, empty: false, breakIndex: null, errors: [] };
+		const UNSEALED = summary({ chain: { ...chain, ...tail } });
+		const pastUnsealed = at({ chain: { valid: false, breakIndex: null, ...tail } });
+
+		it("the whole strip is never red and never green, live and past, and says it is checking again", () => {
+			// An answer read just before the state changed (`at()`, intact) is not shown as chained either.
+			for (const anchorFile of ["absent", "present"] as const)
+				for (const a of [null, pastUnsealed, at()]) {
+					const html = strip({ summary: { ...UNSEALED, anchorFile }, at: a });
+					expect(html).not.toContain('data-tone="stakes"');
+					expect(html).not.toContain('data-tone="approve"');
+					expect(html).not.toContain('role="alert"');
+					expect(fact(html, "Integrity")).toContain(
+						'<span class="ut-pill"><i></i>not sealed yet</span>',
+					);
+					expect(text(html)).toContain("the last record isn't sealed yet, checking again");
+					expect(text(html)).not.toMatch(/\b(chained|verified|broken)\b/i);
+				}
+		});
+
+		it("anything else wrong stays red, with its own words", () => {
+			for (const over of [{ errors: ["anchor mismatch: x"] }, { breakIndex: 40 }]) {
+				const html = strip({ summary: summary({ chain: { ...chain, ...tail, ...over } }) });
+				expect(html).toContain('role="alert"');
+				expect(fact(html, "Integrity")).toContain('data-tone="stakes"');
+				expect(text(html)).toContain("Chain integrity failure");
+				expect(text(html)).not.toContain("sealed");
+			}
+			// A vault now known to be broken, beside a past answer read while it was only unsealed.
+			const cut = summary({ chain: { ...chain, errors: ["anchor mismatch: x"] } });
+			const html = strip({ summary: cut, at: pastUnsealed });
+			expect(fact(html, "Integrity")).toContain('data-tone="stakes"');
+			expect(text(html)).toContain("the vault reads broken at every point");
+			expect(text(html)).not.toContain("sealed");
+		});
+	});
+
 	it("with the anchor line, a recorded anchor file is named under the pill", () => {
 		const anchored = summary({ anchorFile: "present" });
 		expect(text(draw(anchored, null, true))).toContain("an anchor file is recorded");
