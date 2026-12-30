@@ -44,7 +44,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1"
 		}
@@ -105,7 +105,7 @@
 					"cacheReadPer1k": 12.5,
 					"cacheWritePer1k": 25
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1"
 		}
@@ -126,7 +126,7 @@
 				"costBasis": "usd-proxy",
 				"endpointClass": "cloud",
 				"model": "claude-sonnet-4-6",
-				"pricingTableVersion": "2026-12-28",
+				"pricingTableVersion": "<table>",
 				"settled": true,
 				"source": "headless",
 				"transferId": "<transfer>",
@@ -168,7 +168,7 @@
 				"costBasis": "usd-proxy",
 				"endpointClass": "cloud",
 				"model": "gpt-4o",
-				"pricingTableVersion": "2026-12-28",
+				"pricingTableVersion": "<table>",
 				"settled": true,
 				"source": "headless",
 				"transferId": "<transfer>",

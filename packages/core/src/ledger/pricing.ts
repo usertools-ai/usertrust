@@ -435,12 +435,22 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"kimi-k3": { inputPer1k: 30, outputPer1k: 150, cacheReadPer1k: 3 },
 
 	// ── Google Gemini ──
-	// Context-cache reads are 0.1x base input. Cache CREATION bills as ordinary
+	// Context-cache reads are 0.1x base input (0.05x on the Gemini 4 rows and Helium). Cache CREATION bills as ordinary
 	// input plus an hourly storage charge that this per-token model does not
 	// carry, so cacheWritePer1k is omitted rather than guessed. Rates are the
 	// <=200k-prompt tier; long-context uplifts are a documented approximation.
+	// Observed 2026-12-29: requests for `gemini-2.5-flash` are answered by gemini-3.5-flash-lite (the response's
+	// `modelVersion`), whose row below is equal.
 	"gemini-2.5-flash": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
-	"gemini-2.5-pro": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
+	// Observed 2026-12-29: requests for `gemini-2.5-pro` are answered by gemini-3.8-flash (the response's `modelVersion`),
+	// so this row is that model's. It is the answering model's price, not a bill we measured for this id. Until table
+	// version 2027-01-01 it was 12.5 / 100 / 1.25, Gemini 2.5 Pro's own price.
+	"gemini-2.5-pro": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 1.5 },
+	// Google's pricing page (same address as below, read 2026-11-17), Standard tab, paid tier, per 1M tokens: $1.50 input,
+	// $7.50 output (thinking tokens included), $0.15 cached input, each "starting January 1, 2027"; no prompt-size step.
+	// The page gives only the date; we take it to be 2027-01-01T08:00Z, midnight Pacific time. Before that instant this
+	// row and `gemini-2.5-pro` are above the published price ($0.75 / $3.75 / $0.075 through December 31, 2026).
+	"gemini-3.8-flash": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 1.5 },
 	// Google publishes this model only as `gemini-3.1-pro-preview` ("Gemini 3.1 Pro
 	// Preview" on ai.google.dev/gemini-api/docs/pricing, retrieved 2026-10-28). Until
 	// 2026-10-28 the key was `gemini-3.1-pro`, an id no request carries, so a real call
@@ -456,6 +466,15 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	"gemini-3.5-flash-lite": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
 	"gemini-3.1-flash-lite": { inputPer1k: 2.5, outputPer1k: 15, cacheReadPer1k: 0.25 },
 	"gemini-3.1-pro-preview-customtools": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
+	// Four more models from the same page, Standard tab, paid tier, read 2026-12-19, dollars per 1M tokens. Hydrogen and
+	// Helium: $1.50 input, $7.50 output (thinking tokens included), $0.075 cached input. Neon: $3.00, $15.00, $0.15.
+	// Carbon: $4.00, $20.00, $0.20. No prompt-size step. Google's caching page says that from 2027-01-12 a cache write on
+	// Gemini 4 models costs 1.25x input; that is not in this table, so cacheWritePer1k is omitted and a write prices at
+	// input. Not modeled: Batch / Flex / Priority, grounding fees.
+	"gemini-4-hydrogen": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 0.75 },
+	"gemini-4-neon": { inputPer1k: 30, outputPer1k: 150, cacheReadPer1k: 1.5 },
+	"gemini-4-carbon": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2 },
+	"gemini-helium": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 0.75 },
 
 	// ── Mistral ──
 	// Mistral's model page for Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved
@@ -504,7 +523,8 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// (including its tier). grok-code-fast-1 is routed to grok-build-0.1, but routing is not
 	// billing: where the notice's pricing paragraph ($1.25 / $2.50, grok-4.3) and its routing note
 	// differ, the higher price is metered (D1); this can drop to grok-build-0.1's row if xAI says
-	// so. grok-3-mini and bare grok-4 are not on that notice and are not priced here.
+	// so. grok-4, grok-4-latest and grok-4-fast are not on that notice: their rows say where their rates come from.
+	// grok-3-mini is not on it either and is not priced here.
 	"grok-3": {
 		inputPer1k: 12.5,
 		outputPer1k: 25,
@@ -560,6 +580,39 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 		},
 	},
 	"grok-code-fast-1": {
+		inputPer1k: 12.5,
+		outputPer1k: 25,
+		cacheReadPer1k: 2,
+		longPrompt: {
+			thresholdTokens: 199_999,
+			rates: { inputPer1k: 25, outputPer1k: 50, cacheReadPer1k: 4 },
+		},
+	},
+	// The rate xAI's API billed for this id on 2026-12-28 (the same as grok-4.3); not taken from a price page. Input,
+	// output and cached input were measured; the long-prompt step was not: it is taken from the grok-4.3 row.
+	"grok-4": {
+		inputPer1k: 12.5,
+		outputPer1k: 25,
+		cacheReadPer1k: 2,
+		longPrompt: {
+			thresholdTokens: 199_999,
+			rates: { inputPer1k: 25, outputPer1k: 50, cacheReadPer1k: 4 },
+		},
+	},
+	// The rate xAI's API billed for this id on 2026-12-28 (the same as grok-4.3); not taken from a price page. Input,
+	// output and cached input were measured; the long-prompt step was not: it is taken from the grok-4.3 row.
+	"grok-4-latest": {
+		inputPer1k: 12.5,
+		outputPer1k: 25,
+		cacheReadPer1k: 2,
+		longPrompt: {
+			thresholdTokens: 199_999,
+			rates: { inputPer1k: 25, outputPer1k: 50, cacheReadPer1k: 4 },
+		},
+	},
+	// The rate xAI's API billed for this id on 2026-12-28 (the same as grok-4.3); not taken from a price page. Input,
+	// output and cached input were measured; the long-prompt step was not: it is taken from the grok-4.3 row.
+	"grok-4-fast": {
 		inputPer1k: 12.5,
 		outputPer1k: 25,
 		cacheReadPer1k: 2,
@@ -675,7 +728,7 @@ Object.freeze(PRICING_TABLE);
  * Bump on every entry change; recorded on receipts so a metered cost can be
  * reproduced against the exact table that priced it.
  */
-export const PRICING_TABLE_VERSION = "2026-12-28";
+export const PRICING_TABLE_VERSION = "2027-01-01";
 
 /**
  * Reduce a model id to its base table key. Strips EXACTLY ONE trailing date

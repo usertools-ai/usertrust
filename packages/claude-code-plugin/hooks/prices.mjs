@@ -1,4 +1,4 @@
-// GENERATED from packages/core/src/ledger/pricing.ts (2026-12-28) by
+// GENERATED from packages/core/src/ledger/pricing.ts (2027-01-01) by
 // tests/daily-prices.test.ts, which fails when the two differ. Never edit it by hand.
 //
 // Usertokens ($0.0001) per 1,000 tokens: [input, output, cache read, 5-minute write, 1-hour write].
@@ -65,12 +65,17 @@ export const PRICES = new Map([
 	["gpt-5.5-cyber-preview", [[125, 750, 12.5, 125, 125]]],
 	["kimi-k3", [[30, 150, 3, 30, 30]]],
 	["gemini-2.5-flash", [[3, 25, 0.3, 3, 3]]],
-	["gemini-2.5-pro", [[12.5, 100, 1.25, 12.5, 12.5]]],
+	["gemini-2.5-pro", [[15, 75, 1.5, 15, 15]]],
+	["gemini-3.8-flash", [[15, 75, 1.5, 15, 15]]],
 	["gemini-3.1-pro-preview", [[20, 120, 2, 20, 20]]],
 	["gemini-2.5-flash-lite", [[1, 4, 0.1, 1, 1]]],
 	["gemini-3.5-flash-lite", [[3, 25, 0.3, 3, 3]]],
 	["gemini-3.1-flash-lite", [[2.5, 15, 0.25, 2.5, 2.5]]],
 	["gemini-3.1-pro-preview-customtools", [[20, 120, 2, 20, 20]]],
+	["gemini-4-hydrogen", [[15, 75, 0.75, 15, 15]]],
+	["gemini-4-neon", [[30, 150, 1.5, 30, 30]]],
+	["gemini-4-carbon", [[40, 200, 2, 40, 40]]],
+	["gemini-helium", [[15, 75, 0.75, 15, 15]]],
 	["mistral-large", [[7, 21, 0.7, 7, 7]]],
 	["mistral-large-latest", [[7, 21, 0.7, 7, 7]]],
 	["mistral-large-4", [[7, 21, 0.7, 7, 7]]],
@@ -84,6 +89,9 @@ export const PRICES = new Map([
 	["grok-4-fast-reasoning", [[12.5, 25, 2, 12.5, 12.5], 199999, [25, 50, 4, 25, 25]]],
 	["grok-4-fast-non-reasoning", [[12.5, 25, 2, 12.5, 12.5], 199999, [25, 50, 4, 25, 25]]],
 	["grok-code-fast-1", [[12.5, 25, 2, 12.5, 12.5], 199999, [25, 50, 4, 25, 25]]],
+	["grok-4", [[12.5, 25, 2, 12.5, 12.5], 199999, [25, 50, 4, 25, 25]]],
+	["grok-4-latest", [[12.5, 25, 2, 12.5, 12.5], 199999, [25, 50, 4, 25, 25]]],
+	["grok-4-fast", [[12.5, 25, 2, 12.5, 12.5], 199999, [25, 50, 4, 25, 25]]],
 	["grok-4.7", [[20, 60, 5, 20, 20], 199999, [40, 120, 10, 40, 40]]],
 	["grok-4.6", [[20, 60, 5, 20, 20], 199999, [40, 120, 10, 40, 40]]],
 	["grok-4.5", [[20, 60, 3, 20, 20], 199999, [40, 120, 6, 40, 40]]],

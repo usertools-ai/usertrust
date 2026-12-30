@@ -185,6 +185,8 @@ function stable(value: unknown, vault: string): unknown {
 			if (key === "timestamp") return "<time>";
 			if (key === "auditHash") return "<hash>";
 			if (key === "chainPath" && typeof v === "string") return v.replace(vault, "<vault>");
+			// Which price table priced the call: it moves with every price change, and other tests assert it.
+			if (key === "tableVersion" || key === "pricingTableVersion") return "<table>";
 			return v;
 		}),
 	);

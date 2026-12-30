@@ -11,8 +11,8 @@ A budget of `100_000` UT equals $10.00. A budget of `1_000_000` UT equals $100.0
 
 ## Pricing Table
 
-The SDK includes an 88-model pricing table in `ledger/pricing.ts`, current as of
-`PRICING_TABLE_VERSION = "2026-12-28"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
+The SDK includes a 96-model pricing table in `ledger/pricing.ts`, current as of
+`PRICING_TABLE_VERSION = "2027-01-01"` (see [PRICING_TABLE_VERSION](#pricing_table_version)).
 Rates are in usertokens per 1,000 LLM tokens, across **four tiers**: input (fresh prompt tokens),
 output, cache-read (cache-hit prompt tokens), and cache-write (cache-creation prompt tokens). A
 `—` means the provider publishes no rate for that tier — it is **not** free; see
@@ -198,20 +198,30 @@ client — that is the client SHAPE, and it does not change which rates apply.
 | Model | Input | Output | Cache Read | Cache Write |
 |-------|------:|-------:|-----------:|------------:|
 | `gemini-2.5-flash` | 3 | 25 | 0.3 | — |
-| `gemini-2.5-pro` | 12.5 | 100 | 1.25 | — |
+| `gemini-2.5-pro` | 15 | 75 | 1.5 | — |
+| `gemini-3.8-flash` | 15 | 75 | 1.5 | — |
 | `gemini-3.1-pro-preview` | 20 | 120 | 2 | — |
 | `gemini-2.5-flash-lite` | 1 | 4 | 0.1 | — |
 | `gemini-3.5-flash-lite` | 3 | 25 | 0.3 | — |
 | `gemini-3.1-flash-lite` | 2.5 | 15 | 0.25 | — |
 | `gemini-3.1-pro-preview-customtools` | 20 | 120 | 2 | — |
+| `gemini-4-hydrogen` | 15 | 75 | 0.75 | — |
+| `gemini-4-neon` | 30 | 150 | 1.5 | — |
+| `gemini-4-carbon` | 40 | 200 | 2 | — |
+| `gemini-helium` | 15 | 75 | 0.75 | — |
+
+The `gemini-3.8-flash` row is the price Google publishes for it "starting January 1, 2027". On 2026-12-29 requests for
+`gemini-2.5-pro` were answered by `gemini-3.8-flash`, and requests for `gemini-2.5-flash` by `gemini-3.5-flash-lite`, so
+each older id carries the rates of the model that answers it.
 
 Context-cache reads are 0.1x base input for the `gemini-2.5-*` and `gemini-3.1-pro-preview` rows; each later row carries the cached-input rate its page publishes. Cache *creation* bills as ordinary input plus an hourly
 storage charge this per-token model doesn't carry, so `cacheWritePer1k` is omitted rather than
-guessed — see [Documented approximations](#documented-approximations).
+guessed — see [Documented approximations](#documented-approximations). Google's caching page says that from 2027-01-12 a
+cache write on Gemini 4 models costs 1.25x input; the table does not carry that rate, so a write prices at input.
 
 ### xAI
 
-Rates are xAI's published model pricing, retrieved 2026-11-02. xAI publishes a cached-input price
+Rates are xAI's published model pricing, retrieved 2026-11-02, except the last three rows (see below the table). xAI publishes a cached-input price
 and no cache-write price, so the cache-write column is `—` (writes price at the input rate). Every
 model below also has a 200,000-token long-context tier at exactly double each rate, cached input
 included: xAI applies it once the prompt reaches 200,000 tokens, so a prompt of 200,000 tokens or more
@@ -236,12 +246,19 @@ rates, which the estimate does not include.
 | `grok-4-fast-reasoning` | 12.5 | 25 | 2 | — |
 | `grok-4-fast-non-reasoning` | 12.5 | 25 | 2 | — |
 | `grok-code-fast-1` | 12.5 | 25 | 2 | — |
+| `grok-4` | 12.5 | 25 | 2 | — |
+| `grok-4-latest` | 12.5 | 25 | 2 | — |
+| `grok-4-fast` | 12.5 | 25 | 2 | — |
 
-The last seven rows are xAI's retired slugs. xAI's "Grok Model Retirement on May 15, 2026" notice says
+The seven rows from `grok-3` to `grok-code-fast-1` are xAI's retired slugs. xAI's "Grok Model Retirement on May 15, 2026" notice says
 requests to a deprecated slug are billed at `grok-4.3` pricing, so each carries that row and its
 long-context tier. That includes `grok-code-fast-1`, which the notice routes to `grok-build-0.1`: routing is
 not billing, and where the notice's pricing paragraph and its routing note differ the higher price is
-metered. `grok-3-mini` and bare `grok-4` are not on that notice and have no row.
+metered.
+
+`grok-4`, `grok-4-latest` and `grok-4-fast` are not on that notice. Their rates are what xAI's API billed for these ids on
+2026-12-28 (the same as `grok-4.3`), not taken from a price page. Input, output and cached input were measured; the
+long-context tier was not, and is taken from the `grok-4.3` row. `grok-3-mini` is not on the notice and has no row.
 
 ### Other Providers
 
@@ -486,7 +503,7 @@ interface LongPromptTier {
 ### PRICING_TABLE_VERSION
 
 ```typescript
-const PRICING_TABLE_VERSION: string  // e.g. "2026-12-28"
+const PRICING_TABLE_VERSION: string  // e.g. "2027-01-01"
 ```
 
 Date-stamped version of the built-in `PRICING_TABLE`, bumped whenever any entry's rates change.

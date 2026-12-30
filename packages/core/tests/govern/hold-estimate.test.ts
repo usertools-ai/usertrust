@@ -799,9 +799,9 @@ describe("a Google callable's declarations are outside the hold's input estimate
 			contents: [{ role: "user", parts: [{ text: SMALL }] }],
 			config: { tools: [tool] },
 		});
-		// measured: held 411, the call cost 636, the ledger posted 411 (capped at the hold)
-		expect(log.holds).toEqual([411]);
-		expect(log.posts).toEqual([{ actual: 636, posted: 411 }]);
+		// measured: held 308, the call cost 763, the ledger posted 308 (capped at the hold)
+		expect(log.holds).toEqual([308]);
+		expect(log.posts).toEqual([{ actual: 763, posted: 308 }]);
 		expect(events()).toContain("settlement_shortfall");
 	});
 });

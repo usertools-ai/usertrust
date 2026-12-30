@@ -128,6 +128,8 @@ function stable(value: unknown): unknown {
 			if (key === "timestamp") return "<time>";
 			if (key === "createdAt") return "<time>";
 			if (key === "auditHash") return "<hash>";
+			// Which price table priced the call: it moves with every price change, and other tests assert it.
+			if (key === "tableVersion" || key === "pricingTableVersion") return "<table>";
 			return v;
 		}),
 	);

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`gemini-2.5-pro` is priced as `gemini-3.8-flash`, the model that now answers it: input costs more, output costs less.** Per million tokens, input goes up from $1.25 to $1.50, output goes down from $10 to $7.50, and cached input goes up from $0.125 to $0.15. On 2026-12-29 Google answered requests for `gemini-2.5-pro` with `gemini-3.8-flash`, and these are the prices Google publishes for that model starting January 1, 2027. A call with a long prompt and a short answer now costs more, and a call with a long answer costs less. Receipts already written keep the rates and the cost they recorded, and still verify. `gemini-2.5-flash`, which `gemini-3.5-flash-lite` answered on the same day, does not change: the two already had the same price.
+
+### Fixed
+
+- **Eight models are priced at their own rates, not at the unknown-model rate; `PRICING_TABLE_VERSION` is `2027-01-01`.** None of them had a row, so until now a call to one was counted at the unknown-model rate: $25 per million input tokens and $125 per million output tokens, with cached tokens counted as fresh input at $25. That is 6 to 20 times the input price and 6 to 50 times the output price, so a budget ran out far too early. **What a user sees: the same call now costs less, and a budget lasts longer.** Receipts already written keep the cost they recorded. Dollars per million tokens, old to new:
+
+  | Model | Input | Output | Cached input |
+  |---|---|---|---|
+  | `gemini-3.8-flash` | 25 to 1.50 | 125 to 7.50 | 25 to 0.15 |
+  | `gemini-4-hydrogen` | 25 to 1.50 | 125 to 7.50 | 25 to 0.075 |
+  | `gemini-4-neon` | 25 to 3.00 | 125 to 15.00 | 25 to 0.15 |
+  | `gemini-4-carbon` | 25 to 4.00 | 125 to 20.00 | 25 to 0.20 |
+  | `gemini-helium` | 25 to 1.50 | 125 to 7.50 | 25 to 0.075 |
+  | `grok-4` | 25 to 1.25 | 125 to 2.50 | 25 to 0.20 |
+  | `grok-4-latest` | 25 to 1.25 | 125 to 2.50 | 25 to 0.20 |
+  | `grok-4-fast` | 25 to 1.25 | 125 to 2.50 | 25 to 0.20 |
+
+  The Gemini rates are from Google's pricing page; the `gemini-3.8-flash` ones are those it lists starting January 1, 2027. The three Grok rates are what xAI's API billed for these ids on 2026-12-28, the same as `grok-4.3`, and are not taken from a price page. For a prompt of 200,000 tokens or more they double, as `grok-4.3`'s do; that step was not measured. Google says that from 2027-01-12 a cache write on Gemini 4 models costs 1.25 times the input price; the table does not carry that, so a cache write is counted at the input price. `grok-3-mini` still has no row. The Claude Code plugin's copy of the table has the same prices.
+
 ## [6.2.0] - 2026-12-29
 
 ### Read before upgrading

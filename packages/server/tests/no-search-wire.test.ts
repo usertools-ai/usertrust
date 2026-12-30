@@ -39,6 +39,8 @@ function stable(value: unknown): unknown {
 			if (key === "transferIdHash" || key === "auditHash") return "<hash>";
 			if (key === "timestamp" || key === "createdAt") return "<time>";
 			if (key === "expiresInMs") return "<life>";
+			// Which price table priced the call: it moves with every price change, and other tests assert it.
+			if (key === "tableVersion" || key === "pricingTableVersion") return "<table>";
 			return v;
 		}),
 	);

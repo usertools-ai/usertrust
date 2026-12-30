@@ -7,6 +7,13 @@ npm, and its version is its own: the `usertrust` packages and their
 
 ## [Unreleased]
 
+### Changed
+
+- **The price table follows `usertrust`'s of 2027-01-01.** Eight models that were counted at the unknown-model rate have
+  their own prices: `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`,
+  `grok-4`, `grok-4-latest` and `grok-4-fast`. `gemini-2.5-pro` has the price of `gemini-3.8-flash`, which answers it.
+  No Claude price changes.
+
 ## [3.4.0] - 2026-12-29
 
 ### Added

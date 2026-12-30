@@ -98,11 +98,14 @@ describe("the claude-haiku-5-5 row carries both published tiers", () => {
 			.sort();
 		const xai = [
 			"grok-3",
+			"grok-4",
 			"grok-4-0709",
 			"grok-4-1-fast-non-reasoning",
 			"grok-4-1-fast-reasoning",
+			"grok-4-fast",
 			"grok-4-fast-non-reasoning",
 			"grok-4-fast-reasoning",
+			"grok-4-latest",
 			"grok-4.20-multi-agent-0309",
 			"grok-4.20-0309-non-reasoning",
 			"grok-4.20-0309-reasoning",
