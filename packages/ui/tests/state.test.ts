@@ -10,15 +10,17 @@ import {
 	readFileSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAuditWriter } from "../../core/src/audit/chain.js";
 import { recordEffectiveBudget } from "../../core/src/budget/effective-record.js";
-import { loadState, readRemoteSettings } from "../src/server/state.js";
+import { loadSeam, loadState, readRemoteSettings } from "../src/server/state.js";
+import { chainStatus } from "../src/shared/display.js";
 
 describe("loadState", () => {
 	let tempDir: string;
@@ -63,6 +65,109 @@ describe("loadState", () => {
 		expect(state.summary.chain.errors.join(" ")).toContain("malformed JSON");
 		expect(state.rows).toHaveLength(1);
 		expect(state.rows[0]?.integrity).toBe("verified");
+	});
+
+	/** The anchor as the writer leaves it between its append and its anchor update for the last event. */
+	function anchorOneBehind(): string {
+		const metaPath = `${logPath}.meta`;
+		const sealed = readFileSync(metaPath, "utf-8");
+		const { sequence } = JSON.parse(sealed) as { sequence: number };
+		const last = JSON.parse(readFileSync(logPath, "utf-8").trim().split("\n").at(-1) as string) as {
+			previousHash: string;
+		};
+		writeFileSync(
+			metaPath,
+			JSON.stringify({ lastHash: last.previousHash, sequence: sequence - 1 }),
+		);
+		return sealed;
+	}
+
+	it("a record half written as the load starts, finished while it waits: not sealed yet, never an alarm", async () => {
+		await seed(3);
+		anchorOneBehind();
+		const whole = readFileSync(logPath, "utf-8");
+		const cut = whole.lastIndexOf("\n", whole.length - 2) + 3;
+		writeFileSync(logPath, whole.slice(0, cut));
+		const wait = vi.spyOn(Atomics, "wait").mockImplementationOnce(() => {
+			appendFileSync(logPath, whole.slice(cut));
+			return "timed-out";
+		});
+		const state = loadState(vaultPath);
+		expect(wait).toHaveBeenCalled();
+		wait.mockRestore();
+		expect(state.summary.chain).toMatchObject({
+			valid: false,
+			events: 3,
+			errors: [],
+			breakIndex: null,
+			unsealedTail: { sequence: 3 },
+		});
+		expect(chainStatus(state.summary.chain)).toBe("unsealed");
+	});
+
+	it("half a record that stays: the dashboard reads broken, malformed JSON", async () => {
+		await seed(2);
+		appendFileSync(logPath, '{"');
+		const state = loadState(vaultPath);
+		expect(chainStatus(state.summary.chain)).toBe("broken");
+		expect(state.summary.chain.errors.join()).toContain("malformed JSON");
+		expect(state.summary.chain).not.toHaveProperty("unsealedTail");
+	});
+
+	it("the last record not in the anchor yet: no verdict, no error, and not a failed read", async () => {
+		await seed(3);
+		const sealed = anchorOneBehind();
+		const state = loadState(vaultPath);
+		expect(state.summary.chain).toMatchObject({
+			valid: false,
+			events: 3,
+			errors: [],
+			breakIndex: null,
+			unsealedTail: { sequence: 3 },
+		});
+		expect(chainStatus(state.summary.chain)).toBe("unsealed");
+		expect(state.summary.verifiedAt).toBeNull();
+		expect(state.verified).toBe(false);
+		// Not a verdict, and not a failed read either: the watcher waits for a change instead of retrying on a schedule.
+		expect(state.loadSucceeded).toBe(false);
+		expect(state.unsealedSegments).toBeDefined();
+
+		writeFileSync(`${logPath}.meta`, sealed);
+		const again = loadState(vaultPath);
+		expect(chainStatus(again.summary.chain)).toBe("verified");
+		expect(again.summary.chain).not.toHaveProperty("unsealedTail");
+		expect(again.summary.verifiedAt).not.toBeNull();
+		expect(again.loadSucceeded).toBe(true);
+		expect(again.unsealedSegments).toBeUndefined();
+	});
+
+	it("the last record not in the anchor yet, in a log that kept changing under the load: a failed read, still retried", async () => {
+		await seed(3);
+		anchorOneBehind();
+		let tick = 0;
+		loadSeam.afterDescriptor = () => {
+			tick += 1;
+			utimesSync(logPath, 2_000_000_000 + tick, 2_000_000_000 + tick);
+		};
+		try {
+			const state = loadState(vaultPath);
+			expect(state.summary.chain).toMatchObject({ unsealedTail: { sequence: 3 } });
+			expect(state.loadSucceeded).toBe(false);
+			expect(state.unsealedSegments).toBeUndefined();
+		} finally {
+			loadSeam.afterDescriptor = undefined;
+		}
+		// timing: 30 s budget; CI took 1.5 s
+	}, 30_000);
+
+	it("a changed record beside the unsealed one: broken, and the state is not offered", async () => {
+		await seed(3);
+		anchorOneBehind();
+		tamperLine(1);
+		const { chain } = loadState(vaultPath).summary;
+		expect(chainStatus(chain)).toBe("broken");
+		expect(chain).not.toHaveProperty("unsealedTail");
+		expect(chain.errors.length).toBeGreaterThan(0);
 	});
 
 	it("truncation: break before the visible slice marks every visible row after-break", async () => {

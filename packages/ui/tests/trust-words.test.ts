@@ -8,12 +8,12 @@
  * UNANCHORED. Each test here renders the component as the browser gets it.
  */
 
-import { createElement } from "react";
+import { type Context, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SummaryPayload } from "../src/shared/api.js";
 import type { LedgerRow } from "../src/shared/rows.js";
-import type { VerifyOutcome } from "../src/shared/verify-view.js";
+import { UNSEALED_REASON, type VerifyOutcome } from "../src/shared/verify-view.js";
 
 // The components are .tsx files, which the tests' tsconfig (no `jsx`) cannot resolve statically: load them by a
 // computed path, typed here by what the tests use.
@@ -31,7 +31,12 @@ const auditTable = async () =>
 	(await app<{ Row: Component<{ row: LedgerRow }> }>("audit-table")).Row;
 const rowPanel = async () =>
 	app<{
-		RowPanel: Component<{ row: LedgerRow; docked: boolean; onClose(): void }>;
+		RowPanel: Component<{
+			row: LedgerRow;
+			docked: boolean;
+			inWindow?: boolean;
+			onClose(): void;
+		}>;
 		VerifyResult: Component<{ outcome: VerifyOutcome | null }>;
 	}>("row-panel");
 
@@ -173,6 +178,40 @@ describe("inspector chain pill", () => {
 		expect(text(html)).not.toMatch(/independent/i);
 	});
 
+	it("over an unsealed ledger the unsealed record is neither green nor red, and the records before it keep their green", async () => {
+		const { RowPanel } = await rowPanel();
+		const { DeskDataContext } = await app<{ DeskDataContext: Context<unknown> }>("desk/desk-state");
+		const chain = { events: 3, valid: false, empty: false, breakIndex: null, errors: [] };
+		const tail = { unsealedTail: { sequence: 3 } };
+		const draw = (over: Partial<LedgerRow>, c: SummaryPayload["chain"], inWindow: boolean) =>
+			renderToStaticMarkup(
+				createElement(
+					DeskDataContext.Provider,
+					{ value: { summary: summary({ chain: c }) } },
+					createElement(RowPanel, { row: row(over), docked: true, inWindow, onClose: () => {} }),
+				),
+			);
+		const unsealed = { ...chain, ...tail };
+		for (const inWindow of [false, true]) {
+			const last = draw({ pos: 2 }, unsealed, inWindow);
+			expect(last).toContain('<span class="ut-pill"><i></i>not sealed yet</span>');
+			expect(last).toContain("sealed yet, checking again");
+			for (const loud of ['data-tone="approve"', 'data-tone="stakes"', "ut-chainnote"])
+				expect(last).not.toContain(loud);
+			// The anchor names the record before the last one.
+			const before = draw({ pos: 1 }, unsealed, inWindow);
+			expect(before).toContain('data-tone="approve"');
+			expect(before).not.toContain("sealed yet");
+			// A break is never quieted, and a sealed ledger's last record is green.
+			const broken = draw({ pos: 2, integrity: "after-break" }, unsealed, inWindow);
+			expect(broken).toContain('data-tone="stakes"');
+			expect(broken).not.toContain("sealed yet");
+			expect(draw({ pos: 2 }, { ...chain, valid: true }, inWindow)).toContain(
+				'data-tone="approve"',
+			);
+		}
+	});
+
 	it("a row after a break reads 'after break'", async () => {
 		const { RowPanel } = await rowPanel();
 		const html = renderToStaticMarkup(
@@ -226,6 +265,21 @@ describe("the explicit check: the verdict above the receipt, verified only for a
 		expect(html).toContain('<span class="ut-pill" data-tone="stakes"><i></i>failed</span>');
 		expect(text(html)).toContain("hash mismatch");
 		expect(verdictAt(html)).toBeLessThan(receiptAt(html));
+	});
+
+	it("a check with no verdict because the last record is unsealed does not say the request failed; a failed request does", async () => {
+		const { VerifyResult } = await rowPanel();
+		const draw = (reason: string) =>
+			text(
+				renderToStaticMarkup(
+					createElement(VerifyResult, { outcome: { kind: "request-failed", reason } }),
+				),
+			);
+		const unsealed = draw(UNSEALED_REASON);
+		expect(unsealed).toContain("not checked");
+		expect(unsealed).toContain("No verdict: the last record");
+		expect(unsealed).not.toContain("failed");
+		expect(draw("HTTP 502")).toContain("The verification request failed: HTTP 502");
 	});
 
 	it("before any result the live region is already there, empty, so the verdict is announced when it lands", async () => {

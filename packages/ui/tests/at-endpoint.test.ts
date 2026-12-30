@@ -24,6 +24,7 @@ import { TransferIndex } from "../src/server/verdicts.js";
 import { Workspace } from "../src/server/workspace.js";
 import { isHeaderSpend } from "../src/shared/aggregate.js";
 import type { AtPayload } from "../src/shared/api.js";
+import { chainAt } from "../src/shared/asof.js";
 import { toLedgerRows } from "../src/shared/rows.js";
 import { GENESIS, type Spec, T0, useVaultServer } from "./helpers/vault-server.js";
 
@@ -683,6 +684,71 @@ describe("GET /api/at", () => {
 		expect(summary.chain).toMatchObject({ valid: false, breakIndex: null });
 		expect((await at("pos=0")).body.chain).toEqual({ valid: false, breakIndex: null });
 		expect((await at("pos=4")).body.chain).toEqual({ valid: false, breakIndex: null });
+	});
+
+	/** The anchor as the writer leaves it between its append and its anchor update; returns the finished one. */
+	function anchorOneBehind(): string {
+		const meta = `${dir.logPath}.meta`;
+		const sealed = readFileSync(meta, "utf-8");
+		const { sequence } = JSON.parse(sealed) as { sequence: number };
+		const last = JSON.parse(
+			readFileSync(dir.logPath, "utf-8").trim().split("\n").at(-1) as string,
+		) as PersistedAuditEvent;
+		writeFileSync(meta, JSON.stringify({ lastHash: last.previousHash, sequence: sequence - 1 }));
+		return sealed;
+	}
+
+	it("an unsealed last record: no position reads valid or found broken, and each turns valid once a re-check finds it sealed", async () => {
+		seedLog(5);
+		const sealed = anchorOneBehind();
+		const retry = __tailTestSeam.failedReadRetryMs;
+		__tailTestSeam.failedReadRetryMs = 200;
+		try {
+			await start();
+			for (const pos of [0, 3, 4]) {
+				const { body } = await at(`pos=${pos}`);
+				expect(body.chain).toEqual({
+					valid: false,
+					breakIndex: null,
+					unsealedTail: { sequence: 5 },
+				});
+				expect(chainAt(body)).toBe("unsealed");
+			}
+			writeFileSync(`${dir.logPath}.meta`, sealed);
+			await vi.waitFor(
+				async () =>
+					expect((await at("pos=3")).body.chain).toEqual({ valid: true, breakIndex: null }),
+				// timing: 10 s for a 200 ms re-check; the whole test took 0.64 s on CI
+				{ timeout: 10_000, interval: 50 },
+			);
+		} finally {
+			__tailTestSeam.failedReadRetryMs = retry;
+		}
+		// timing: 20 s budget; CI took 0.64 s
+	}, 20_000);
+
+	it("a real failure beside an unsealed last record, or a cut log, is broken at every position", async () => {
+		seedLog(5);
+		anchorOneBehind();
+		tamper(2);
+		const s = await start();
+		for (const pos of [0, 2, 4]) {
+			const { body } = await at(`pos=${pos}`);
+			expect(body.chain).toEqual({ valid: false, breakIndex: 2 });
+			expect(chainAt(body)).toBe("broken");
+		}
+		await s.close();
+		vault.forget();
+
+		seedLog(5);
+		const lines = readFileSync(dir.logPath, "utf-8").trim().split("\n");
+		writeFileSync(dir.logPath, `${lines.slice(0, 4).join("\n")}\n`);
+		await start();
+		for (const pos of [0, 3]) {
+			const { body } = await at(`pos=${pos}`);
+			expect(body.chain).toEqual({ valid: false, breakIndex: null });
+			expect(chainAt(body)).toBe("broken");
+		}
 	});
 
 	it("at clamps after resync", async () => {

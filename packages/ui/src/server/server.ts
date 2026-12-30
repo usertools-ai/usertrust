@@ -40,6 +40,7 @@ import {
 import { type TransferStatus, verifyTransaction } from "usertrust-verify";
 import { isHeaderSpend } from "../shared/aggregate.js";
 import type { AtPayload, SettingKey, SettingsPayload } from "../shared/api.js";
+import type { AtChain } from "../shared/asof.js";
 import { type RowStatus, spendFactsOf, statusFor, toLedgerRows } from "../shared/rows.js";
 import { hostAllowed, originAllowed, parseAllowHosts } from "./allow-host.js";
 import { parseZonedTime } from "./position-index.js";
@@ -425,7 +426,8 @@ export async function createUiServer(
 	 * Whether the last full load read the whole vault (`loadState`'s `loadSucceeded`), set by every full load. While it
 	 * is false, the watcher retries the read in full: at once on any change it sees, and otherwise at most every ten
 	 * seconds (`watchLedger`), until a load succeeds again. A read that succeeded of a chain that does not verify is not
-	 * retried on that schedule: reading it again changes nothing until the vault changes.
+	 * retried on that schedule: reading it again changes nothing until the vault changes. Nor is one that found the last
+	 * record not in the anchor yet (`unsealedSegments`): the watcher waits for a change to the log, anchor or segments.
 	 */
 	let lastLoadSucceeded = state.loadSucceeded;
 	/**
@@ -645,7 +647,8 @@ export async function createUiServer(
 	 *   FULL-list break index (`LedgerState.fullBreakIndex`), never the slice-relative index the rows use. A vault that
 	 *   also fails for a reason no event marks (a malformed or torn line, an anchor mismatch, a latched deletion), or
 	 *   whose load cannot tell, is invalid at every position, break or not. With no break, it is the whole-vault verdict
-	 *   (`summary.chain.valid`) at every position.
+	 *   (`summary.chain.valid`) at every position, with the vault's `unsealedTail` while its last record is not sealed yet:
+	 *   no verdict was reached then, for any position.
 	 * - `plan`: the workspace value in force at the position's RUNNING-MAXIMUM time (`timeMsAt`: the latest time
 	 *   recorded at or before it), not necessarily the event's own `ts`. In a log written in order the two are the
 	 *   same; in one whose times are out of order (several writers), it is the instant `positionAt` searches over, so
@@ -697,7 +700,8 @@ export async function createUiServer(
 		}
 		const windowStartPos = state.rows[0]?.pos ?? head + 1;
 		const breakIndex = state.fullBreakIndex;
-		const body: AtPayload = {
+		const vaultChain: AtChain = state.summary.chain;
+		const body: AtPayload & { chain: AtChain } = {
 			pos,
 			ts: positions.tsAt(pos),
 			head,
@@ -712,6 +716,9 @@ export async function createUiServer(
 						? state.summary.chain.valid
 						: state.breakIsOnlyFailure && pos < breakIndex,
 				breakIndex,
+				...(breakIndex === null && vaultChain.unsealedTail !== undefined
+					? { unsealedTail: vaultChain.unsealedTail }
+					: {}),
 			},
 			budget: {
 				ut: state.summary.budget,
@@ -1037,8 +1044,9 @@ export async function createUiServer(
 		() => state.logId,
 		() => auditDirId,
 		() => state.logTimes,
-		() => !lastLoadSucceeded,
+		() => !lastLoadSucceeded && state.unsealedSegments === undefined,
 		() => state.anchorStamp,
+		() => state.unsealedSegments,
 	);
 	// The budget's two sources live OUTSIDE `audit/`, which watchLedger watches: a governor writes its record when it
 	// starts, and an operator edits the config. Each change re-reads the budget, and the config's `remote` section, and

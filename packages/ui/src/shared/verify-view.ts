@@ -37,10 +37,28 @@ export function verifyOutcome(httpStatus: number, body: unknown): VerifyOutcome 
 	const errors = Array.isArray(b.errors) ? b.errors.filter((e) => typeof e === "string") : [];
 	const reason = errors[0] as string | undefined;
 	if (!b.found) return { kind: "not-found", receipt: b.receipt, reason };
+	if (!b.valid && onlyUnsealed(b)) return { kind: "request-failed", reason: UNSEALED_REASON };
 	if (!b.valid) return { kind: "failed", receipt: b.receipt, reason };
 	return b.inclusionVerified === true
 		? { kind: "verified", receipt: b.receipt }
 		: { kind: "consistent-unanchored", receipt: b.receipt };
+}
+
+/** This check runs once per press, so unlike the Integrity fact it cannot say that it is checking again. */
+export const UNSEALED_REASON = "the last record isn't sealed yet. Run the check again.";
+
+/**
+ * Whether the vault's last record not being sealed yet is the ONLY reason a check is not valid. The check then reached
+ * no verdict: it is shown as not checked, never as failed and never as a pass. Anything else beside it is a failure.
+ */
+function onlyUnsealed(b: Record<string, unknown>): boolean {
+	return (
+		typeof b.unsealedTail === "object" &&
+		b.unsealedTail !== null &&
+		Array.isArray(b.errors) &&
+		b.errors.length === 0 &&
+		b.outsideCheckedChain !== true
+	);
 }
 
 /** A value fetched for one row VERSION: the row object it was requested for. */
