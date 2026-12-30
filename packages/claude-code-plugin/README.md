@@ -1429,11 +1429,11 @@ value runs watch-only) and start a new Claude Code session.
 PreToolUse sends the stringified `tool_input` (cut to its first 16,384 characters) to your
 **self-hosted** server as message content so the core PII policy can scan it.
 It never goes to any third party. Set `UT_CC_SEND_CONTENT=0` to send
-`{"redacted":true}` instead — size-based cost estimation still uses the real
-input length, so budgets stay accurate. The usertrust audit chain stores
+`{"redacted":true}` instead — the size-based estimate is the same either way,
+so budgets don't change. The usertrust audit chain stores
 content hashes, never raw bodies; raw tool input exists only in transit to
 your server and is not persisted by governance.
 
 ### Turning tool content off
 
-By default, PreToolUse sends the tool input (cut to its first 16,384 characters) to **your self-hosted** server for the PII policy, and never to a third party. To send none of it, set `"sendContent": false` in the [configuration file](#configuration-file), or `UT_CC_SEND_CONTENT=0` when you run without one. The server then receives `{"redacted":true}` in place of the content. Budgets stay accurate, because size-based estimation still uses the real input length.
+By default, PreToolUse sends the tool input (cut to its first 16,384 characters) to **your self-hosted** server for the PII policy, and never to a third party. To send none of it, set `"sendContent": false` in the [configuration file](#configuration-file), or `UT_CC_SEND_CONTENT=0` when you run without one. The server then receives `{"redacted":true}` in place of the content. Budgets don't change, because the size-based estimate is the same either way.
