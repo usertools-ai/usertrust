@@ -795,7 +795,7 @@
 				},
 				{
 					"file": "site/content/docs/concepts/audit-trail.mdx",
-					"text": "Governed LLM calls are recorded as audit events, and so are policy and budget refusals. A call refused before those checks, for example while the circuit breaker is open, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`"
+					"text": "Governed LLM calls are recorded as audit events, and so are policy and budget refusals. A call refused for another reason, for example while the circuit breaker is open or the ledger cannot be reached, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`"
 				},
 				{
 					"file": "site/content/docs/concepts/local-models.mdx",
@@ -811,7 +811,7 @@
 				},
 				{
 					"file": "site/content/docs/quickstart.mdx",
-					"text": "A call refused before the policy and budget checks, for example while the circuit breaker is open, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`)."
+					"text": "Policy and budget refusals are recorded too. A call refused for another reason, for example while the circuit breaker is open or the ledger cannot be reached, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`)."
 				},
 				{
 					"file": "site/content/docs/api/trust.mdx",

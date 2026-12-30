@@ -197,7 +197,7 @@ usertrust tries to save dry-run spend to `.usertrust/spend-ledger.json`. Saved s
 
 ## Verify the Chain
 
-usertrust writes SHA-256 hash-chained events to `.usertrust/audit/events.jsonl`. A call refused before the policy and budget checks, for example while the circuit breaker is open, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`). The standalone verifier checks the whole chain — it has zero runtime dependencies and works without usertrust installed:
+usertrust writes SHA-256 hash-chained events to `.usertrust/audit/events.jsonl`. Policy and budget refusals are recorded too. A call refused for another reason, for example while the circuit breaker is open or the ledger cannot be reached, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`). The standalone verifier checks the whole chain — it has zero runtime dependencies and works without usertrust installed:
 
 ```bash
 npx usertrust-verify .usertrust

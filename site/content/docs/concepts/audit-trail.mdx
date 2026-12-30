@@ -3,7 +3,7 @@ title: Audit Trail
 description: How usertrust records and checks events in a SHA-256 hash-chained, append-only audit log.
 ---
 
-Governed LLM calls are recorded as audit events, and so are policy and budget refusals. A call refused before those checks, for example while the circuit breaker is open, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`, see [Dead-Letter Queue](#dead-letter-queue)). Events are appended to a JSONL file where each event's SHA-256 hash covers the previous event's hash, forming a tamper-evident chain. Tamper-evident is not tamper-proof: the file can be rewritten, and [Verification](#verification) says what checking the chain does and does not catch.
+Governed LLM calls are recorded as audit events, and so are policy and budget refusals. A call refused for another reason, for example while the circuit breaker is open or the ledger cannot be reached, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`, see [Dead-Letter Queue](#dead-letter-queue)). Events are appended to a JSONL file where each event's SHA-256 hash covers the previous event's hash, forming a tamper-evident chain. Tamper-evident is not tamper-proof: the file can be rewritten, and [Verification](#verification) says what checking the chain does and does not catch.
 
 ## Hash Chain Mechanics
 
