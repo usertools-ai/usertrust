@@ -320,10 +320,61 @@ function assertFullAgree(vaultPath: string): ReturnType<typeof coreVerifyVault> 
 		merkleRoot: r.merkleRoot,
 		firstEvent: r.firstEvent,
 		lastEvent: r.lastEvent,
+		unsealedTail: r.unsealedTail,
 	});
 	expect(pick(core)).toEqual(pick(pkg));
 	return core;
 }
+
+describe("HARDEN: core vs verify pkg agree on a log whose anchor is behind it, or past it", () => {
+	afterEach(() => {
+		for (const d of dirs.splice(0)) {
+			rmSync(d, { recursive: true, force: true });
+		}
+	});
+
+	const { lines, hashes } = buildContinuousChain(
+		[1, 2, 3, 4].map((n) => ({ kind: "test.event", data: { n } })),
+	);
+
+	function vaultAnchoredAt(events: number, sequence: number, lastHash: string): string {
+		const root = makeRoot("harden-diff-behind-");
+		const auditDir = join(root, VAULT_DIR, "audit");
+		mkdirSync(auditDir, { recursive: true });
+		writeFileSync(join(auditDir, "events.jsonl"), `${lines.slice(0, events).join("\n")}\n`);
+		writeFileSync(join(auditDir, "events.jsonl.meta"), JSON.stringify({ lastHash, sequence }));
+		return join(root, VAULT_DIR);
+	}
+
+	it("one behind, on the hash the last event links to: both not valid, no error, the event named", () => {
+		const core = assertFullAgree(vaultAnchoredAt(4, 3, hashes[2] as string));
+		expect(core).toMatchObject({
+			valid: false,
+			errors: [],
+			chainLength: 4,
+			unsealedTail: { sequence: 4 },
+		});
+	});
+
+	it("the first event, with the anchor at the start of the chain: the same", () => {
+		const core = assertFullAgree(vaultAnchoredAt(1, 0, GENESIS_HASH));
+		expect(core).toMatchObject({ valid: false, errors: [], unsealedTail: { sequence: 1 } });
+	});
+
+	it.each([
+		{ what: "two behind", events: 4, sequence: 2, lastHash: hashes[1] as string },
+		{ what: "one behind on another hash", events: 4, sequence: 3, lastHash: hashes[1] as string },
+		{ what: "one past the log", events: 3, sequence: 4, lastHash: hashes[3] as string },
+	])("$what: both alarm, in the same words", ({ events, sequence, lastHash }) => {
+		const core = assertFullAgree(vaultAnchoredAt(events, sequence, lastHash));
+		expect(core.valid).toBe(false);
+		expect(core.unsealedTail).toBeUndefined();
+		expect(core.errors).toEqual([
+			`anchor mismatch: expected last hash ${lastHash}, got ${hashes[events - 1]} (tail truncation)`,
+			`anchor mismatch: expected ${sequence} event(s), found ${events} (truncation/deletion)`,
+		]);
+	});
+});
 
 describe("HARDEN: core vs verify pkg agree on a log holding a non-object line", () => {
 	/**

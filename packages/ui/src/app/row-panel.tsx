@@ -1,19 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Usertools, Inc.
 
-import { useEffect, useRef, useState } from "react";
-import { costView, transferView, usageView } from "../shared/display.js";
+import { useContext, useEffect, useRef, useState } from "react";
+import type { SummaryPayload } from "../shared/api.js";
+import type { AtChain } from "../shared/asof.js";
+import { chainStatus, costView, transferView, usageView } from "../shared/display.js";
 import { formatUtc, UT_KEY } from "../shared/format.js";
 import { popoverOwnsEscape } from "../shared/row-nav.js";
 import { JOB_TYPE_CAVEAT, type LedgerRow, statusOf } from "../shared/rows.js";
 import { statusWord, UNRESOLVED_TIP } from "../shared/status-word.js";
-import { type Held, heldFor, type VerifyOutcome, verifyOutcome } from "../shared/verify-view.js";
+import {
+	type Held,
+	heldFor,
+	UNSEALED_REASON,
+	type VerifyOutcome,
+	verifyOutcome,
+} from "../shared/verify-view.js";
 import { STATUS_TONE } from "./audit-table.js";
+import { DeskDataContext } from "./desk/desk-state.js";
 import { ChargeTable } from "./windows/ledger/charge-table.js";
 
 /** The badge tone as a pill tone: the pill colours only the loud states. */
 function pillTone(tone: string | undefined): string | undefined {
 	return tone === "stakes" || tone === "info" || tone === "alert" ? tone : undefined;
+}
+
+/**
+ * Whether `row` is the record the vault's head anchor does not name yet. The records before it are not: the anchor
+ * names the one just before it, and each hash commits to every record earlier still.
+ */
+function isUnsealed(row: LedgerRow, summary: SummaryPayload | null): boolean {
+	if (summary === null || chainStatus(summary.chain) !== "unsealed") return false;
+	const { unsealedTail }: AtChain = summary.chain;
+	// `sequence` counts from 1 and `pos` from 0.
+	return unsealedTail !== undefined && row.pos >= unsealedTail.sequence - 1;
 }
 
 function CopyHash(props: { hash: string }): React.JSX.Element {
@@ -97,7 +117,11 @@ function Verdict(props: { outcome: VerifyOutcome }): React.JSX.Element {
 						<i />
 						not checked
 					</span>
-					<span className="ut-why info">The verification request failed: {outcome.reason}</span>
+					<span className="ut-why info">
+						{outcome.reason === UNSEALED_REASON
+							? `No verdict: ${outcome.reason}`
+							: `The verification request failed: ${outcome.reason}`}
+					</span>
 				</div>
 			);
 	}
@@ -282,6 +306,9 @@ export function RowPanel(props: {
 		setVerify((held) => (held?.row === forRow ? { row: forRow, value: outcome } : held));
 	};
 
+	const summary = useContext(DeskDataContext)?.summary ?? null;
+	// A record after a break stays red, whatever the summary says.
+	const unsealed = row.integrity === "verified" && isUnsealed(row, summary);
 	const status = statusOf(row);
 	const cost = costView(row);
 	const usage = usageView(row);
@@ -333,7 +360,12 @@ export function RowPanel(props: {
 						{statusWord(status)}
 					</span>
 				)}
-				{row.integrity === "verified" ? (
+				{unsealed ? (
+					<span className="ut-pill">
+						<i />
+						not sealed yet
+					</span>
+				) : row.integrity === "verified" ? (
 					<span
 						className="ut-pill"
 						data-tone="approve"
@@ -349,7 +381,9 @@ export function RowPanel(props: {
 					</span>
 				)}
 			</div>
-			{inWindow && (
+			{/* Not `ut-chainnote`: that line is green or red. */}
+			{unsealed && <p className="ut-why">This record isn't sealed yet, checking again</p>}
+			{inWindow && !unsealed && (
 				// From the record's own chain verdict at its position (the server's), never asserted here.
 				<p className="ut-chainnote" data-ok={row.integrity === "verified"}>
 					{row.integrity === "verified"

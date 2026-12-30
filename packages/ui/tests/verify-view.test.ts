@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Usertools, Inc.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verifyTransaction } from "usertrust-verify";
@@ -10,7 +10,7 @@ import { createAuditWriter } from "../../core/src/audit/chain.js";
 import { type ReceiptData, renderReceipt } from "../../verify/src/receipt.js";
 import { applyStatusChanges } from "../src/shared/live.js";
 import type { LedgerRow } from "../src/shared/rows.js";
-import { heldFor, verifyOutcome } from "../src/shared/verify-view.js";
+import { heldFor, UNSEALED_REASON, verifyOutcome } from "../src/shared/verify-view.js";
 
 /** A receipt as usertrust-verify renders it, with the Merkle row `merkleLabel` and the event's model `model`. */
 function receipt(merkleLabel: string | undefined, model = "claude-sonnet-4-6"): string {
@@ -106,6 +106,30 @@ describe("verifyOutcome", () => {
 		).toEqual({ kind: "failed", receipt: "R", reason: "hash mismatch" });
 	});
 
+	it("not valid only because the last record is not sealed yet: not checked, neither failed nor a pass", () => {
+		const unsealed = {
+			found: true,
+			valid: false,
+			receipt: "R",
+			errors: [],
+			unsealedTail: { sequence: 3 },
+		};
+		expect(verifyOutcome(200, unsealed)).toEqual({
+			kind: "request-failed",
+			reason: UNSEALED_REASON,
+		});
+		// Anything else beside it is the failure it always was, and so is a malformed marker.
+		for (const over of [
+			{ errors: ["hash mismatch"] },
+			{ errors: [7] },
+			{ errors: undefined },
+			{ outsideCheckedChain: true },
+			{ unsealedTail: null },
+			{ unsealedTail: true },
+		])
+			expect(verifyOutcome(200, { ...unsealed, ...over }).kind).toBe("failed");
+	});
+
 	it("red-first (a red 'FAILED: Audit log not found'): a transaction not in the log is NOT FOUND, not a failed check", () => {
 		for (const errors of [
 			["Audit log not found: /v/audit/events.jsonl"],
@@ -157,6 +181,28 @@ describe("verifyOutcome on this dashboard's own check", () => {
 		expect(result.receipt).toContain("UNANCHORED");
 		expect(result.inclusionVerified).toBe(false);
 		expect(verifyOutcome(200, result).kind).toBe("consistent-unanchored");
+	});
+
+	it("the real check over a vault whose last record is not in the anchor yet reads not checked", async () => {
+		dir = mkdtempSync(join(tmpdir(), "trust-words-"));
+		const writer = createAuditWriter(dir);
+		const meta = join(dir, ".usertrust", "audit", "events.jsonl.meta");
+		let behind = "";
+		for (const transferId of ["tx_a", "tx_b"]) {
+			if (transferId === "tx_b") behind = readFileSync(meta, "utf-8");
+			await writer.appendEvent({
+				kind: "llm_call",
+				actor: "local",
+				data: { model: "claude-sonnet-4-6", cost: 5, settled: true, transferId },
+			});
+		}
+		writer.release();
+		writeFileSync(meta, behind);
+		for (const tx of ["tx_a", "tx_b"])
+			expect(verifyOutcome(200, verifyTransaction(join(dir, ".usertrust"), tx))).toEqual({
+				kind: "request-failed",
+				reason: UNSEALED_REASON,
+			});
 	});
 
 	it("a vault-written model carrying a forged Merkle row behind a line separator: the real check still reads unanchored", async () => {

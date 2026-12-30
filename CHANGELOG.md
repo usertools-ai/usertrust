@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Verifying a vault while a process writes to it no longer reports tampering.** A record is appended first and the head sidecar (`events.jsonl.meta`) is updated second, so a check that landed between the two, or that read a record appended after it had read the sidecar, reported `anchor mismatch` (truncation) on an honest log. `usertrust verify`, `usertrust-verify`, `health`, `inspect`, the markdown export and the dashboard now read the sidecar first and the log up to its size at that moment, and look again for a moment when the last record is not in the sidecar yet. If it still is not, the result is a state of its own, `NOT SEALED`: not verified (`valid: false`, and exit 1 from `usertrust verify` and `usertrust-verify`), with no error listed and the record named in `unsealedTail: { sequence }`. A script that takes an empty `errors` list for a pass must read `valid` instead. Two or more records ahead, a different hash, or a log shorter than its sidecar fail with the same errors as before. So does one extra record anywhere but at the end of `events.jsonl`, the only file the writer appends to. In this state `usertrust health` never reads `healthy`: its level is `not sealed yet` (a worse level found elsewhere is kept) and its score is at least 30, so a script that alerts only on `critical` must also read `chainIntegrity`, which is `false`. `usertrust report` stays UNVERIFIED (exit 2) and `usertrust export` stays BROKEN, and both give the reason. What the state cannot tell apart is in [LIMITATIONS.md](LIMITATIONS.md), section 8.
+
 ## [6.2.0] - 2026-12-29
 
 ### Read before upgrading
