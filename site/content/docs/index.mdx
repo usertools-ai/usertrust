@@ -3,7 +3,7 @@ title: usertrust
 description: Budget holds, audit trails, and spend limits for governed LLM calls.
 ---
 
-usertrust wraps an Anthropic, OpenAI or Google client in a JS Proxy. Governed calls are checked against your budget, charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so.
+usertrust wraps an Anthropic, OpenAI or Google client in a JS Proxy. A governed call whose estimate doesn't fit your budget is refused. Calls that go through are charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so.
 
 Keep your keys. Keep your billing. Add `trust` in one line.
 

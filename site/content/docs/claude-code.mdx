@@ -148,8 +148,9 @@ Start a session. Its first line names the mode: `usertrust: watch-only — nothi
 | Server refuses: over budget or denied by policy | The action runs. A `would_block` line goes to `watch.jsonl`. | The action is blocked. |
 | Authorization times out, the server is down or it rejects the key | The action runs. A `gap` line goes to `watch.jsonl`. | The action is blocked, unless `"failOpen": true`, in which case it runs and a `gap` line is written. |
 
-A tool that already ran can still leave a settlement gap in either mode.
+Four things follow:
 
+- A tool that already ran can still leave a settlement gap in either mode.
 - The plugin never approves anything. It can only deny, or ask you when you set a daily limit, so Claude Code's own permission prompts still apply to every action it lets through.
 - In enforce mode with `failOpen` off, a stopped server blocks every tool action until it is back. Turn `failOpen` on where staying available matters more than the budget.
 - Watch mode is the place to start. Work for a while, read `watch.jsonl`, and switch to `"mode": "enforce"` once the `would_block` lines are the actions you want stopped and the `gap` lines are explained.

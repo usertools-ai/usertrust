@@ -3,7 +3,7 @@ title: trust()
 description: The core API — wraps any LLM client with governed spend, audit, and policy.
 ---
 
-`trust()` is the main entry point of the SDK. `trust()` wraps a supported LLM client in a JS Proxy. It checks budgets and policies for the methods listed under [Provider detection](#provider-detection). Successful governed calls return receipts. Early refusals and audit failures can leave gaps in the log. Dry runs simulate ledger operations. Other SDK methods are refused by default unless they're on the free list.
+`trust()` is the main entry point of the SDK. It wraps a supported LLM client and returns one you use the same way. Governed calls (listed under [Provider detection](#provider-detection)) are checked against your policy and budget, and refused if they don't fit. Successful ones return a receipt. Other SDK methods are refused unless they are on the free list.
 
 ## Signature
 

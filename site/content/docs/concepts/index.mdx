@@ -3,7 +3,7 @@ title: Concepts
 description: How usertrust checks budgets, applies policy and records governed calls.
 ---
 
-usertrust combines financial accounting patterns with cryptographic verification. Governed calls are checked against a budget, charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. Early refusals and failed writes can leave gaps in the log; see [Audit trail](/docs/concepts/audit-trail). These pages explain the core mechanisms.
+usertrust combines financial accounting patterns with cryptographic verification. A governed call whose estimate doesn't fit your budget is refused. Calls that go through are charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so; see [Audit trail](/docs/concepts/audit-trail). These pages explain the core mechanisms.
 
 <Cards>
   <Card title="Two-phase spend" description="Banking-style authorization holds for atomic budget enforcement" href="/docs/concepts/two-phase-spend" />

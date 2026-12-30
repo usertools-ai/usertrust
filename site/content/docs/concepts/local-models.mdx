@@ -54,7 +54,7 @@ Local models count at the rate you set. Every call costs at least 1 usertoken be
 
 ### Why Budgets Still Bind
 
-Local calls still use budget, even at zero rates. In full mode, usertrust reserves the estimate before forwarding the call. Dry runs simulate the hold. Successful calls return receipts, but early refusals and failed audit writes can leave gaps in the log. Check `auditDegraded` on the receipt and use these fields to see how the call was priced.
+Local calls still use budget, even at zero rates. In full mode, usertrust reserves the estimate before forwarding the call. Dry runs simulate the hold. Successful calls return receipts. If a call's event could not be written, its receipt says so (`auditDegraded`). Use these fields to see how the call was priced.
 
 | Receipt field | Local value |
 |---------------|-------------|

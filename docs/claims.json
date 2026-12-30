@@ -795,27 +795,27 @@
 				},
 				{
 					"file": "site/content/docs/concepts/audit-trail.mdx",
-					"text": "Governed LLM calls are recorded as audit events. Early refusals and failed writes can leave gaps: check `auditDegraded` on the receipt"
+					"text": "Governed LLM calls are recorded as audit events, and so are policy and budget refusals. A call refused before those checks, for example while the circuit breaker is open, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`"
 				},
 				{
 					"file": "site/content/docs/concepts/local-models.mdx",
-					"text": "Successful calls return receipts, but early refusals and failed audit writes can leave gaps in the log."
+					"text": "If a call's event could not be written, its receipt says so (`auditDegraded`)."
 				},
 				{
 					"file": "site/content/docs/index.mdx",
-					"text": "Governed calls are checked against your budget, charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so."
+					"text": "A governed call whose estimate doesn't fit your budget is refused. Calls that go through are charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so."
 				},
 				{
 					"file": "site/content/docs/concepts/index.mdx",
-					"text": "Governed calls are checked against a budget, charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. Early refusals and failed writes can leave gaps in the log"
+					"text": "A governed call whose estimate doesn't fit your budget is refused. Calls that go through are charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so;"
 				},
 				{
 					"file": "site/content/docs/quickstart.mdx",
-					"text": "usertrust writes SHA-256 hash-chained events to `.usertrust/audit/events.jsonl`. Early refusals and audit failures can leave gaps. Check `auditDegraded` on the receipt."
+					"text": "A call refused before the policy and budget checks, for example while the circuit breaker is open, leaves no event. If a completed call's event could not be written, its receipt says so (`auditDegraded`)."
 				},
 				{
 					"file": "site/content/docs/api/trust.mdx",
-					"text": "Successful governed calls return receipts. Early refusals and audit failures can leave gaps in the log."
+					"text": "Governed calls (listed under [Provider detection](#provider-detection)) are checked against your policy and budget, and refused if they don't fit. Successful ones return a receipt."
 				}
 			],
 			"proofs": [

@@ -62,7 +62,7 @@ Every AGT-side statement below links to the exact line in AGT's own specs and de
 | Concern | AGT (decision layer) | usertrust (enforcement layer) |
 | --- | --- | --- |
 | Role | Stateless policy verdicts (allow / warn / deny / escalate / transform); enforcement is a documented host obligation | Stateful enforcement: ledger holds, settlement, audit, receipts |
-| Budget check timing | Post-action cost governance; its ADR accepts a one-action overshoot | Checks the estimate before the call. Provider charges can exceed the `PENDING` hold. |
+| Budget check timing | Post-action cost governance; its ADR accepts a one-action overshoot | Refuses a call whose estimate doesn't fit, before it runs. Provider charges can exceed the `PENDING` hold. |
 | Stream governance | Evaluates assembled snapshots; token/chunk-level enforcement is outside its model | Per-chunk hook can cut a stream off mid-flight on anomaly signals |
 | Audit | SHA-256 hash-linked entry chain; several decision-context fields sit outside the canonical hash in spec v1.0 | SHA-256 hash chain + RFC 6962 Merkle proofs + zero-dependency offline verifier |
 | Spend accounting | In-process budget tracking over host-supplied cost estimates and counters | Double-entry two-phase TigerBeetle ledger (`PENDING → POST / VOID`), nine usertoken transfer codes |
@@ -88,7 +88,7 @@ AGT's audit spec (v1.0) keeps its canonical hash over a fixed field set for chai
 
 AGT's limitations doc also draws its own scope line: it is an "audit trail of actions", not an "audit trail of outcomes" ([LIMITATIONS.md, line 135](https://github.com/microsoft/agent-governance-toolkit/blob/179843b16eadd48bc9666c05f33a38f009542be1/docs/LIMITATIONS.md#L135)).
 
-A non-streaming `llm_call` can say `settled: true` before the ledger confirms the POST. Check related events for the same `transferId`, especially `settlement_ambiguous` and `settlement_shortfall`. Every event chains from the previous via deterministic canonicalization, Merkle roots follow RFC 6962 with inclusion and consistency proofs, and [`usertrust-verify`](/docs/verify) is a zero-dependency verifier: an auditor can check the whole vault offline, with no usertrust install and nothing to trust but the math.
+For each completed call, usertrust's chain records the cost and settlement status, and the token counts when the provider reports them in full. A non-streaming `llm_call` can say `settled: true` before the ledger confirms the POST. Check related events for the same `transferId`, especially `settlement_ambiguous` and `settlement_shortfall`. Every event chains from the previous via deterministic canonicalization, Merkle roots follow RFC 6962 with inclusion and consistency proofs, and [`usertrust-verify`](/docs/verify) is a zero-dependency verifier: an auditor can check the whole vault offline, with no usertrust install and nothing to trust but the math.
 
 ## Spend Accounting: Who Holds the Ledger
 
