@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A non-streamed Claude call with prompt caching was recorded with no cached tokens.** Since 3.3.0, `trust()` and the exported `fromProviderResponse()` read a reply that carries `output_tokens_details` as one from OpenAI's Responses API. Anthropic sends that field too, so such a reply lost its cache reads and cache writes. **What to look for: a receipt for a non-streamed Claude call that shows zero cached tokens although the reply reported some. Its recorded cost is too low, and the budget let more through than it should.** The receipt still verifies, because it records what was counted. Streamed calls are right. For example, a `claude-sonnet-5` reply with 2 input tokens, 500 output tokens, 418,007 cache reads and 1,703 one-hour cache writes was recorded at 51 usertokens and is now recorded at 955. Records already written are not changed. From this release on, the same calls cost more on the receipt and use up a budget sooner.
+
 ## [6.2.0] - 2026-12-29
 
 ### Read before upgrading
