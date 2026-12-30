@@ -1,5 +1,5 @@
 /**
- * No brand image is tracked in this repository, bar one settled exception (`BRAND_EXCEPTIONS`). Brand assets (the mascot, the posters, the
+ * No brand image is tracked in this repository, bar two settled exceptions (`BRAND_EXCEPTIONS`). Brand assets (the mascot, the posters, the
  * favicon mark, the lattice and the kit's other files) load at runtime from the brand kit,
  * https://usertrust.ai/kit/, which serves them with `access-control-allow-origin: *`; the site keeps
  * their URLs in `app/lib/kit-images.ts`. Anything tracked here would read as Apache-licensed.
@@ -7,17 +7,20 @@
  * What this guard catches, over every path `git ls-files` lists from the repository root:
  * - a tracked path with a DIRECTORY named `brand` (any case), and a tracked file whose name
  *   starts with `mascot` (any case), except the EXACT paths in `BRAND_EXCEPTIONS`;
+ * - any tracked file in a `.claude-plugin` directory that is neither a manifest nor in
+ *   `BRAND_EXCEPTIONS`;
  * - an EXACT copy of a kit file, by its bytes: no tracked file may hash (sha256) to any entry
  *   of `KIT_SHA256`, whatever its name or path.
  *
  * What it does NOT catch: a MODIFIED copy. A brand image that is resized, cropped,
  * re-encoded or re-compressed has new bytes and a new hash, and passes this guard. Such a
  * file still breaks the rule, so any image added to the repository needs a person's review.
- * The exception is settled and narrow: the one logo `usertrust-ui` displays, and the licence that says
- * it is not Apache-2.0. A third file in that folder, a second mark anywhere, or the same name in another
- * case fails. Its bytes are pinned by `packages/ui/tests/brand-mark.test.ts`. Fonts have their own guard and are not listed here. The marks drawn in code (SVG and CSS in
- * the site's components and stylesheets) are not files this guard can see; they are pending
- * review.
+ * The exceptions are settled and narrow: the one logo `usertrust-ui` displays and the Claude Code
+ * plugin's icon, each with the licence that says it is not Apache-2.0. A third file in either folder,
+ * a second copy of either logo anywhere, or the same name in another case fails. The mark's bytes are
+ * pinned by `packages/ui/tests/brand-mark.test.ts` and here, the icon's here. Fonts have their own
+ * guard and are not listed here. The marks drawn in code (SVG and CSS in the site's components and
+ * stylesheets) are not files this guard can see; they are pending review.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -167,7 +170,7 @@ export const KIT_SHA256: ReadonlyArray<{ sha256: string; kit: string }> = [
 ];
 
 /**
- * The only paths allowed under a `brand/` directory, matched EXACTLY (case-sensitively, whole path). Each
+ * The only logo files and licences allowed, matched EXACTLY (case-sensitively, whole path). Each
  * carries its reason. Adding a path here is a decision for the owner of the brand, never a convenience.
  */
 export const BRAND_EXCEPTIONS: ReadonlyArray<{ path: string; why: string }> = [
@@ -179,7 +182,18 @@ export const BRAND_EXCEPTIONS: ReadonlyArray<{ path: string; why: string }> = [
 		path: "packages/ui/brand/LICENSE",
 		why: "states that the mark beside it is not licensed under Apache-2.0",
 	},
+	{
+		path: "packages/claude-code-plugin/.claude-plugin/icon.png",
+		why: "the Claude Code plugin's icon; not Apache-2.0, see icon.LICENSE beside it",
+	},
+	{
+		path: "packages/claude-code-plugin/.claude-plugin/icon.LICENSE",
+		why: "states that the icon beside it is not licensed under Apache-2.0",
+	},
 ];
+
+/** What a `.claude-plugin` directory holds besides the exceptions. */
+const PLUGIN_MANIFESTS = new Set(["plugin.json", "marketplace.json"]);
 
 /** Every path git tracks, repo-relative. Fails, never passes, if git cannot list. */
 function trackedFiles(): string[] {
@@ -189,8 +203,8 @@ function trackedFiles(): string[] {
 }
 
 /**
- * The paths among `paths` that sit under a directory named `brand`, or are named `mascot*`, other than the
- * exact `BRAND_EXCEPTIONS`.
+ * The paths among `paths` that sit under a directory named `brand`, are named `mascot*`, or sit in a
+ * `.claude-plugin` directory without being a manifest, other than the exact `BRAND_EXCEPTIONS`.
  */
 export function brandPaths(paths: readonly string[]): string[] {
 	const allowed = new Set(BRAND_EXCEPTIONS.map((row) => row.path));
@@ -198,6 +212,8 @@ export function brandPaths(paths: readonly string[]): string[] {
 		if (allowed.has(path)) return false;
 		const segments = path.split("/");
 		const name = segments.pop() ?? "";
+		const inPlugin = segments.some((dir) => dir.toLowerCase() === ".claude-plugin");
+		if (inPlugin && !PLUGIN_MANIFESTS.has(name)) return true;
 		return segments.some((dir) => dir.toLowerCase() === "brand") || /^mascot/i.test(name);
 	});
 }
@@ -221,7 +237,7 @@ export function kitCopies(
 	});
 }
 
-test("no tracked path sits under a brand/ directory, and no tracked file is named mascot*", () => {
+test("no tracked brand path, mascot* file or unlisted file in .claude-plugin/", () => {
 	const files = trackedFiles();
 	// The control: this is the whole repository's listing, not an empty or partial one.
 	assert.ok(files.includes("AGENTS.md"), "the listing reaches the repository root");
@@ -267,16 +283,21 @@ test("the path rule: a brand/ directory at any depth and in any case, and a masc
 	);
 });
 
-test("the brand exception is exactly the mark and its licence, and nothing beside them", () => {
+test("the brand exceptions are exactly the two logos and their licences, and nothing beside them", () => {
 	assert.deepEqual(
 		BRAND_EXCEPTIONS.map((row) => row.path),
-		["packages/ui/brand/usertrust-mark.svg", "packages/ui/brand/LICENSE"],
+		[
+			"packages/ui/brand/usertrust-mark.svg",
+			"packages/ui/brand/LICENSE",
+			"packages/claude-code-plugin/.claude-plugin/icon.png",
+			"packages/claude-code-plugin/.claude-plugin/icon.LICENSE",
+		],
 	);
 	// The exceptions pass...
 	assert.deepEqual(
 		brandPaths(BRAND_EXCEPTIONS.map((row) => row.path)),
 		[],
-		"the two exception paths are allowed",
+		"the exception paths are allowed, and so are the manifests beside the icon",
 	);
 	// ...and everything else near them fails: a second file in the folder, another mark, the same
 	// name in another case or directory, a nested path, and a mascot file inside the folder.
@@ -292,8 +313,23 @@ test("the brand exception is exactly the mark and its licence, and nothing besid
 		"packages/server/brand/usertrust-mark.svg",
 		"brand/usertrust-mark.svg",
 		"packages/ui/brand/mascot.png",
+		"packages/claude-code-plugin/.claude-plugin/second.png",
+		"packages/claude-code-plugin/.claude-plugin/icon.svg",
+		"packages/claude-code-plugin/.claude-plugin/Icon.png",
+		"packages/claude-code-plugin/.claude-plugin/LICENSE",
+		"packages/claude-code-plugin/.claude-plugin/sub/icon.png",
+		"packages/claude-code-plugin/.Claude-Plugin/icon.png",
+		"packages/server/.claude-plugin/icon.png",
+		".claude-plugin/icon.png",
 	];
 	assert.deepEqual(brandPaths(near), near);
+	assert.deepEqual(
+		brandPaths([
+			".claude-plugin/marketplace.json",
+			"packages/claude-code-plugin/.claude-plugin/plugin.json",
+		]),
+		[],
+	);
 });
 
 test("every denylist entry is a sha256 with a kit path, and the list holds the brand images", () => {
@@ -361,17 +397,51 @@ export const MARK_SHA256 = "28e4f9e6db514c8a0c01ba832f7002f7bd1a844a99b50d5f51b7
 /** The mark this repository held until December 2026: it is still a brand file, so a copy of it fails too. */
 const RETIRED_MARK_SHA256 = "e1136ed9518bbc08d6d92259ac9575b536c28c88c6261698ee2e250962f5c2b7";
 
-/** Each of `paths`, other than the allowed mark itself, whose bytes are the mark's, or the retired mark's. */
+/** The sha256 of the Claude Code plugin's icon. Its bytes are pinned here and nowhere else. */
+export const ICON_SHA256 = "4ff0b26fecede9f6a06f1a4990ebcd45cc5f8e13b52a5d4070ebb5955ec87de5";
+const MARK_PATH = "packages/ui/brand/usertrust-mark.svg";
+const ICON_PATH = "packages/claude-code-plugin/.claude-plugin/icon.png";
+
+/** Each of `paths` whose bytes are a logo's (the mark, the retired mark or the icon) away from its own path. */
 export function markCopies(
 	paths: readonly string[],
 	hashOf: (path: string) => string = sha256Of,
 ): string[] {
-	return paths.filter(
-		(path) =>
-			path !== "packages/ui/brand/usertrust-mark.svg" &&
-			[MARK_SHA256, RETIRED_MARK_SHA256].includes(hashOf(path)),
-	);
+	return paths.filter((path) => {
+		const hash = hashOf(path);
+		if (hash === ICON_SHA256) return path !== ICON_PATH;
+		return path !== MARK_PATH && [MARK_SHA256, RETIRED_MARK_SHA256].includes(hash);
+	});
 }
+
+/** The logos whose bytes, at their own path, are not the pinned ones. */
+export function changedLogos(hashOf: (path: string) => string = sha256Of): string[] {
+	const pinned = [
+		[MARK_PATH, MARK_SHA256],
+		[ICON_PATH, ICON_SHA256],
+	] as const;
+	return pinned.filter(([path, sha256]) => hashOf(path) !== sha256).map(([path]) => path);
+}
+
+test("the plugin's icon is the pinned bytes, and a copy of it elsewhere is caught", () => {
+	const files = trackedFiles();
+	assert.ok(files.includes(ICON_PATH), "the control: the icon is tracked");
+	assert.deepEqual(changedLogos(), [], "each logo is the pinned bytes");
+	// The controls: other bytes at the icon's path fail, and so do its bytes at another name.
+	assert.deepEqual(
+		changedLogos((path) => (path === ICON_PATH ? "0".repeat(64) : sha256Of(path))),
+		[ICON_PATH],
+	);
+	const elsewhere = [
+		"packages/claude-code-plugin/logo.png",
+		"site/public/icon.png",
+		"packages/ui/brand/usertrust-mark.svg",
+	];
+	assert.deepEqual(
+		markCopies([...elsewhere, ICON_PATH], () => ICON_SHA256),
+		elsewhere,
+	);
+});
 
 test("the usertrust mark exists exactly once: no tracked file elsewhere is a byte-for-byte copy of it", () => {
 	const files = trackedFiles();
