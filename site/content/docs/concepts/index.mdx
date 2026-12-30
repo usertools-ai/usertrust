@@ -1,15 +1,15 @@
 ---
 title: Concepts
-description: How usertrust governs every LLM call — the banking patterns, cryptographic proofs, and policy engine under the hood.
+description: How usertrust checks budgets, applies policy and records governed calls.
 ---
 
-usertrust combines financial accounting patterns with cryptographic verification to make every AI agent call auditable and budget-safe. These pages explain the core mechanisms.
+usertrust combines financial accounting patterns with cryptographic verification. Governed calls are checked against a budget, charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. Early refusals and failed writes can leave gaps in the log; see [Audit trail](/docs/concepts/audit-trail). These pages explain the core mechanisms.
 
 <Cards>
   <Card title="Two-phase spend" description="Banking-style authorization holds for atomic budget enforcement" href="/docs/concepts/two-phase-spend" />
-  <Card title="Audit trail" description="SHA-256 hash-chained, append-only log for every governed call" href="/docs/concepts/audit-trail" />
+  <Card title="Audit trail" description="SHA-256 hash-chained, append-only log of audit events" href="/docs/concepts/audit-trail" />
   <Card title="Merkle proofs" description="RFC 6962 inclusion and consistency proofs for public verifiability" href="/docs/concepts/merkle-proofs" />
-  <Card title="Local models" description="How usertrust classifies local endpoints and meters Ollama, vLLM, and LM Studio at nominal rates" href="/docs/concepts/local-models" />
+  <Card title="Local models" description="Local models count at the rate you set. Each call costs at least 1 usertoken. See how usertrust identifies Ollama, vLLM and LM Studio." href="/docs/concepts/local-models" />
   <Card title="Policy engine" description="12 field operators, scope globs, and time windows for rule-based governance" href="/docs/concepts/policy-engine" />
   <Card title="Pattern memory" description="SHA-256 prompt-hash history of model, cost, and outcome; suggestModel() returns the model with the best cost-adjusted success ratio for the caller to route on" href="/docs/concepts/pattern-memory" />
   <Card title="Circuit breaker" description="Per-provider failure isolation with automatic recovery" href="/docs/concepts/circuit-breaker" />

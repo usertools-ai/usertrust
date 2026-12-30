@@ -1,9 +1,9 @@
 ---
 title: Audit Trail
-description: SHA-256 hash-chained, append-only audit log for every governed LLM call.
+description: How usertrust records and checks events in a SHA-256 hash-chained, append-only audit log.
 ---
 
-Every governed LLM call produces an audit event; a call whose event could not be written says so on its receipt (see [Dead-Letter Queue](#dead-letter-queue)). Events are appended to a JSONL file where each event's SHA-256 hash covers the previous event's hash, forming a tamper-evident chain. Tamper-evident is not tamper-proof: the file can be rewritten, and [Verification](#verification) says what checking the chain does and does not catch.
+Governed LLM calls are recorded as audit events. Early refusals and failed writes can leave gaps: check `auditDegraded` on the receipt and see [Dead-Letter Queue](#dead-letter-queue). Events are appended to a JSONL file where each event's SHA-256 hash covers the previous event's hash, forming a tamper-evident chain. Tamper-evident is not tamper-proof: the file can be rewritten, and [Verification](#verification) says what checking the chain does and does not catch.
 
 ## Hash Chain Mechanics
 
@@ -45,7 +45,7 @@ interface AuditEvent {
 }
 ```
 
-The exported `AuditEvent` type stops there, but every line the writer persists also carries a `sequence` field — a 1-based global counter, continuous across rotated segments, that the `audit-event.v1` schema lists as required. It is part of the hashed pre-image, and the verifier reports a sequence gap when an event or a whole segment has been deleted. If any line lacks `sequence`, the verifier falls back to file order and skips the continuity checks — an affordance for hand-built fixtures; the writer has always emitted the field.
+The exported `AuditEvent` type stops there, but every line the writer persists also carries a `sequence` field — a 1-based global counter, continuous across rotated segments, that the `audit-event.v1` schema lists as required. It is part of the hashed pre-image, and the verifier reports a sequence gap when an event or a whole segment has been deleted. The verifier uses file order and skips continuity checks only when no event has a `sequence`. Mixing sequenced and unsequenced events is a verification error.
 
 Events are stored as JSONL (one JSON object per line) in `.usertrust/audit/events.jsonl`. A sidecar file (`events.jsonl.meta`) tracks the last hash and sequence number. It is written and fsync'd after every append, and the verifier checks it as the chain's head anchor — a log whose tail hash or event count no longer matches the sidecar is reported as truncated or deleted, and a sidecar that is present but unparseable fails verification rather than silently disabling the check. It is not what makes appends fast: on its first append a writer reads the whole log and parses the last line, and later appends use an in-memory cache; the sidecar is only the fallback when the log is empty or that last line is unparseable.
 
@@ -54,7 +54,7 @@ Events are stored as JSONL (one JSON object per line) in `.usertrust/audit/event
 The audit chain has one writer per vault:
 
 - **Within one process, clients share it.** Every `trust()` client and `createGovernor()` controller in a process that opens the same vault appends through ONE writer (one async mutex, one cached tail), so concurrent governed calls from any of them land on one linked chain.
-- **Across processes, the advisory file lock keeps one.** A second process that opens the same vault does not get to write: its audit writes fail with an error naming the lock holder, and its events go to the dead-letter queue (below) when that write succeeds, which `usertrust verify` then reports. Its calls still settle: only a `trust()` client with `audit.failClosed` refuses them instead; `createGovernor()` and `usertrust-server` never enforce `audit.failClosed`, and report `auditDegraded`. Give each process its own vault (`vaultBase`), or run `usertrust-server` and have every process call it.
+- **Across processes, the advisory file lock keeps one.** A second process that opens the same vault does not get to write: its audit writes fail with an error naming the lock holder, and its events go to the dead-letter queue (below) when that write succeeds, which `usertrust verify` then reports. Calls can still settle. With `audit.failClosed`, `trust()` blocks new calls once the writer degrades, but a stream may already have settled. `createGovernor()` and `usertrust-server` never enforce `audit.failClosed`, and report `auditDegraded`. Give each process its own vault (`vaultBase`), or run `usertrust-server` and have every process call it.
 
 Chain integrity holds for the one process that owns the vault; it is not shared across processes.
 

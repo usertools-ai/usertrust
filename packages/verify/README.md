@@ -43,7 +43,7 @@ usertrust-verify .usertrust --anchors anchors.jsonl --pubkey root.pem \
 usertrust-verify .usertrust --bundle audit-bundle.json --pubkey root.pem
 ```
 
-Result states: `ANCHORED_VERIFIED`, `UNANCHORED` (ordinary verification without an anchor flag, or anchored verification that finds no anchor records, whether supplied or in the vault's own mirror: valid, but the chain is checked only against itself), `ANCHOR_UNVERIFIABLE`, `ANCHOR_STALE`, and the hard failures `ANCHOR_INVALID` / `ANCHOR_MISMATCH` (rewrite, rollback, deletion, or fork against the signed checkpoints — always exit 1). After a key rotation, keep pinning the original root key and pass the announced successor fingerprints with `--successor-pin`. See the [anchoring guide](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) for the operator side.
+Result states: `ANCHORED_VERIFIED`, `UNANCHORED` (ordinary verification without an anchor flag, or anchored verification that finds no anchor records, whether supplied or in the vault's own mirror: valid, but the chain is checked only against itself), `ANCHOR_UNVERIFIABLE`, `ANCHOR_STALE`, and the hard failures `ANCHOR_INVALID` / `ANCHOR_MISMATCH` (rewrite, rollback, deletion, or fork against the signed checkpoints — always exit 1). After a key rotation, keep pinning the original root key and pass `--successor-pin` once for each successor's public-key PEM file. See the [anchoring guide](https://github.com/usertools-ai/usertrust/blob/master/docs/anchoring.md) for the operator side.
 
 ## Exit codes (CI-safe)
 

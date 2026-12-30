@@ -12,24 +12,26 @@ moves, this document moves with it.
 `trust()` governs a specific set of SDK methods, not "the network." Governed
 today:
 
-- Anthropic: `client.messages.create()`, `client.messages.stream()`, and
+- Anthropic: `client.messages.{create,stream,parse}()` and
   `client.beta.messages.{create,stream,parse}()`
 - OpenAI: `client.chat.completions.create()` and `client.responses.create()`
 - Google: `client.models.generateContent()` and `client.models.generateContentStream()`
 
-Streaming through any governed method is governed end to end, including
-mid-stream anomaly cutoff and settle-or-void on completion.
+Governed `create()` and `generateContent()` calls return `{ response, receipt }`.
+Anthropic's `parse()` and `stream()` helpers and Google's `generateContentStream()`
+keep the SDK's return shape. When anomaly cutoff is enabled, a stream can be stopped part way.
+  When the stream ends, usertrust settles the hold or requests a void.
 
-On every client, every other SDK method is **refused**, not
-passed through: batches, embeddings, images, audio, fine-tuning, assistant runs,
+By default, usertrust **refuses** other SDK methods, including batches,
+embeddings, images, audio, fine-tuning, assistant runs,
 vector stores, realtime, videos, legacy `completions.create()`, OpenAI's
 `beta.responses`, and the helpers that drive the SDK's raw client internally
 (`chat.completions.parse/stream/runTools`, `responses.parse/stream`,
 `beta.messages.toolRunner`). A refused call rejects with a `PolicyDeniedError`
-and leaves a `policy_denied` audit event; the provider is never called. Methods
-that cannot start work run unaudited: every method whose requests are all GET or
-DELETE (reads, lists, deletes), and a few POSTs named with a reason (token counts,
-moderations, cancels, pauses, metadata updates). A method you list in
+and usertrust tries to log `policy_denied`. The call never reaches the provider.
+Most GET and DELETE methods run unaudited. Six are refused by default because
+they can start work or lift spending controls. Some POSTs also run unaudited
+(token counts, moderations, cancels, pauses, metadata updates). An eligible method listed in
 `trust({ allowUngoverned })` runs **unmetered**: it reaches the provider without
 a budget hold or a cost, and its only record is an `ungoverned_call` audit event.
 The Google specifics are in the Google paragraph below. The exact, current boundary is enumerated at the source in
@@ -387,9 +389,10 @@ instead.
 
 ## 4. Hard budget atomicity applies to full mode, not `dryRun`
 
-`dryRun: true` (or `USERTRUST_DRY_RUN=true`) skips TigerBeetle entirely and runs
-audit-chain-only. It exists as the explicit, honest way to bypass financial
-enforcement — in tests, in evaluation. Every claim about atomic budget
+`dryRun: true` (or `USERTRUST_DRY_RUN=true`) skips TigerBeetle. It still checks
+the session budget, writes audit events and tries to save spending to the vault.
+A failed save warns on stderr. Use a separate vault for tests, since saved spend
+reduces the budget on later runs. Every claim about atomic budget
 enforcement (an over-budget PENDING hold rejected by the ledger before the
 provider is called) applies to full mode with a live TigerBeetle instance.
 
@@ -454,7 +457,8 @@ misses the chain is reported: the receipt carries `auditDegraded` (a failed warn
 `.usertrust/dlq/dead-letters.jsonl` (when that write succeeds), the process gets a `USERTRUST_AUDIT_DEGRADED`
 warning (at the first failure, and with the count when the client is destroyed), and
 `usertrust verify` reports the vault INCOMPLETE and exits 1 for a dead-lettered event (if the dead-letter write itself fails and leaves no bytes, for instance on a full disk, neither `verify` nor `health` sees the gap; a partial line left by a short write counts as an unreadable entry, so the vault reads INCOMPLETE). A `trust()` client with
-`audit.failClosed: true` refuses such calls instead; `createGovernor()` and
+`audit.failClosed: true` blocks new calls once its writer degrades. A stream may
+already have settled when its `llm_call` write fails. `createGovernor()` and
 `usertrust-server` do not enforce `audit.failClosed`. Such a process's budget is
 not visible to vault readers either: the enforced-budget record
 (`effective-budget.json`) is replaced only by the process that holds the lock, so
@@ -547,7 +551,8 @@ pretends to solve today.
 **A torn tail halts appends until an operator repairs it.** An append that never
 completed (a crash, a full disk) can leave bytes after the log's last newline. The
 writer then refuses every append (`AuditTornTailError`) rather than bury those bytes
-mid-file — so with `audit.failClosed` (`trust()` only), governed calls stop too. The repair is
+mid-file. With `audit.failClosed`, `trust()` blocks new calls once the writer
+reports a failure. A stream may already have settled by then. The repair is
 `usertrust audit quarantine-tail`, and it repairs exactly ONE state: unparseable bytes
 after the last newline, on a single `events.jsonl` that otherwise verifies from
 genesis, with an agreeing `.meta` anchor. Every other unverifiable state, including an
@@ -702,7 +707,7 @@ When the scan finds PII that redaction leaves as written (an address in a
 message's `name` or in replayed reasoning, an object key or a number in a tool
 call's `arguments`, a value in a field inside the prompt fields that the list
 does not name), `"redact"` refuses the call as `"block"` does, with a
-`PolicyDeniedError`, before anything is sent. `"redact"` never sends a value the
+`PolicyDeniedError`, before the call goes to the AI company. `"redact"` never sends a value the
 scan detects.
 
 The patterns cover email, phone, US SSN, credit card (Luhn), IPv4 and seven
@@ -721,11 +726,12 @@ and paths only the content read adds start at the request root
 redact egress. The full scope, per provider, is on the
 [PII Detection](https://usertrust.ai/docs/policy/pii) page.
 
-## 12. A stream aborted by the caller's own signal is not charged for what it consumed
+## 12. Caller-initiated stream aborts can still cost money
 
-Fixed in 5.0.1: a governed stream the caller aborts with its own `AbortSignal` now settles
-the usage it consumed, as an early `break` does, instead of voiding its hold. 5.0.0 still has
-the gap, on OpenAI and Anthropic `create({ stream: true })`.
+Since 5.0.1, aborting a governed stream with your own `AbortSignal` settles it
+like an early `break`. With incomplete usage, usertrust charges the higher of
+the metering estimate and the cost of the usable counts. In 5.0.0, an abort
+voided the hold on OpenAI and Anthropic `create({ stream: true })` streams.
 
 ## 13. A ledger-backed server refuses authorizes while its ledger is unreachable, health can read `unknown` rather than the outage, and a hold it releases on SIGINT or SIGTERM may not be audited
 
@@ -774,8 +780,9 @@ it never completes, they keep failing fast until it does: the fail-closed direct
 
 A ledger-backed server stopped by SIGINT or SIGTERM ends each pending hold, and waits for
 the void and the record before it exits, for at most 8 seconds. A hold whose void had not
-reached the ledger by then stays reserved until the ledger's 300-second hold timeout, and a
-release can be missing from the chain; the server says so on stderr. Earlier releases (5.2.0
+reached the ledger by then may stay reserved until the hold times out (five minutes
+by default, longer for extended holds). The release can be missing from the chain.
+The server says so on stderr. Earlier releases (5.2.0
 and before) did not wait at all: a signal could end the process while the first teardown had
 only begun, and a ledger-backed server's pending hold left no record.
 
@@ -835,7 +842,7 @@ Why: a snapshot is one file, `.usertrust/snapshots/<name>.json`, holding the who
 
 What a snapshot never holds, and so a restore never brings back: `tigerbeetle/`, `snapshots/`, `dlq/`, `effective-budget.json`, `audit/anchors/` and the audit-writer lock. Anchoring state is monotonic and is never rolled back. The ledger is the same: a restore rolls the audit chain and the spend ledger back and leaves TigerBeetle where it is.
 
-A restore refuses in these cases, among others, each printed as `Restore refused: <message>` (or `"success":false` under `--json`) and each with exit code 0, because the command sets no exit code for them: the snapshot rolls back the audit chain but has no `spend-ledger.json`; a live TigerBeetle ledger is present (`--force` acknowledges that it cannot be rolled back, and is the only thing it bypasses); the audit writer lock is held; the snapshot name is invalid (a path separator or `..`); and the snapshot file does not exist or cannot be read. A restore or create with no name prints a usage line and also exits 0. There is no `--yes` and no prompt.
+A refused restore prints `Restore refused: <message>` (or `"success":false` under `--json`) and exits 0. If the snapshot rolls back the audit chain, it must include `spend-ledger.json`. Restore also refuses an audit rollback if the vault contains a local `tigerbeetle` path. This check can miss an external ledger. `--force` skips only the path check. Other reasons for refusal include a held audit writer lock, an invalid snapshot name (a path separator or `..`), or a missing or unreadable snapshot file. A restore or create with no name prints a usage line and also exits 0. There is no `--yes` and no prompt.
 
 Detecting a rollback after the fact needs evidence held outside the vault, an anchor or receipts you kept (section 8): a restore that takes the log below an anchor shows as `ANCHOR_MISMATCH` when you verify with the anchors and your pinned key (see [docs/anchoring.md](docs/anchoring.md)). Without either, the restored vault is checked only against itself. Verification reads every audit segment in the directory, so a segment the snapshot lacked can make the restored vault fail with duplicate sequences or a count mismatch.
 

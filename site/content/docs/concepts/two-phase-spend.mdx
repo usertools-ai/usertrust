@@ -1,11 +1,11 @@
 ---
 title: Two-Phase Spend
-description: How usertrust uses banking-style authorization holds for every LLM call.
+description: How usertrust reserves an estimated cost before forwarding a governed LLM call.
 ---
 
-Every governed LLM call in usertrust follows a two-phase spend lifecycle. This is the same pattern banks use for credit card authorization holds: reserve funds first, settle or release after the outcome is known.
+usertrust uses the same two-phase pattern as a credit card authorization. Reserve the estimate first, then settle or release the hold. Dry runs simulate the ledger operations.
 
-Outside `dryRun`, no LLM call executes without a pending hold, and the ledger can never be overdrawn: settlement posts at most the amount that was held. When actual usage exceeds the estimate the hold was sized from, the difference is not charged to the ledger — it is written to the audit chain as a `settlement_shortfall` event and the receipt carries `postedCost` beside `cost`, so the provider's bill can exceed the budget by that shortfall.
+Outside `dryRun`, usertrust places a hold before forwarding a governed call, and the ledger can never be overdrawn: settlement posts at most the amount that was held. When actual usage exceeds the estimate the hold was sized from, the difference is not charged to the ledger — it is written to the audit chain as a `settlement_shortfall` event and the receipt carries `postedCost` beside `cost`, so the provider's bill can exceed the budget by that shortfall.
 
 ## The Banking Analogy
 
@@ -15,11 +15,11 @@ When you swipe a credit card at a restaurant, the bank does not immediately dedu
 2. The restaurant submits the final charge (which may differ slightly)
 3. The bank **settles** the hold into a real charge, or **voids** it if the transaction is cancelled
 
-usertrust applies this identical pattern to every LLM API call. The "card" is your token budget. The "restaurant" is the LLM provider.
+For a governed call, the card is your token budget and the restaurant is the LLM provider.
 
 ## The Four Steps
 
-Every call through a governed client executes this sequence inside `govern.ts`:
+This sketch shows a successful POST and a provider error. An early refusal can stop the call before the hold. The `catch` illustrates provider errors only. A failed POST leaves settlement uncertain and does not trigger a void.
 
 ```typescript
 // 1. PENDING — reserve tokens atomically
@@ -31,7 +31,7 @@ try {
   await engine.postPendingSpend(transferId, actualCost);
   return { response, receipt };
 } catch (err) {
-  // 4. VOID — release the hold
+  // 4. VOID — request release on provider failure
   await engine.voidPendingSpend(transferId);
   throw err;
 }
@@ -50,9 +50,9 @@ The two-phase lifecycle must handle every combination of success and failure acr
 
 ### 15.1 — LLM Succeeds, POST Fails
 
-The LLM returned a valid response, but the ledger failed to settle the hold. The response is still returned to the caller with `settled: false` on the receipt. A `settlement_ambiguous` event is written to the audit chain.
+The LLM returned a valid response, but usertrust could not confirm the POST. The caller gets the response with `settled: false` on the receipt. usertrust tries to log `settlement_ambiguous`.
 
-The hold remains pending in TigerBeetle and will eventually expire.
+The charge may already have posted. Check before retrying to avoid paying twice. Any hold still pending expires at its timeout.
 
 ### 15.2 -- LLM Fails (Retryable)
 
@@ -72,11 +72,11 @@ The ledger is unreachable before the LLM call starts: creating the ledger engine
 
 ### 15.5 — Multiple Failures Combine
 
-POST fails and the audit write fails too. The response is still returned; the receipt carries `settled: false` and `auditDegraded: true`.
+If the POST and audit write both fail, the charge is uncertain. By default the caller gets the response with `settled: false` and `auditDegraded: true` on the receipt.
 
 ### Streaming Failure
 
-The LLM stream starts successfully but errors mid-stream, and its iteration throws (a cut connection, or an error event the SDK throws). The pending hold is voided, and the stream's `.receipt` promise rejects. Partial stream content may have already been consumed by the caller. A throw from the caller's own loop body is not a streaming failure: the early exit settles the consumed usage, and it is charged. See [Streaming](/docs/api/trust#streaming) for the cases that are charged.
+The LLM stream starts successfully but errors mid-stream, and its iteration throws (a cut connection, or an error event the SDK throws). The pending hold is voided, and the stream's `.receipt` promise rejects. Partial stream content may have already been consumed by the caller. A throw from the caller's own loop body is not a streaming failure: the early exit settles like a `break`. With incomplete usage, the charge is the higher of the metering estimate and the cost of the usable counts. See [Streaming](/docs/api/trust#streaming) for the cases that are charged.
 
 ## The TigerBeetle Ledger
 
@@ -98,10 +98,10 @@ Every transfer is a double-entry operation: one account is debited, another is c
 
 ## Why This Matters
 
-The two-phase lifecycle provides two guarantees that simple balance checks cannot:
+The hold limits what the ledger can post. What happens after an error depends on which step failed.
 
 1. **Atomic budget enforcement** -- The PENDING hold reserves tokens before the LLM call starts. Even if multiple concurrent calls race against the same budget, TigerBeetle's transfer atomicity prevents the ledger from being overdrawn. Settlement is capped at the hold, so the provider's bill can still exceed the budget by a `settlement_shortfall` when actual usage is above the estimate the hold was sized from.
 
-2. **Failure-safe accounting** -- Every failure path (provider error, ledger error, audit error, stream error) has a defined recovery. A provider error voids the hold. If the POST fails, or the ledger refuses a void, the hold stays pending until it expires (up to 300 seconds by default), so tokens can sit reserved for that long, but they are not lost.
+2. **Failed requests** — A provider error triggers a void request. A failed POST leaves settlement uncertain. Any hold still pending expires at its timeout (five minutes by default).
 
 Without two-phase spend, a naive "check balance then call" approach is vulnerable to time-of-check-to-time-of-use (TOCTOU) races. Two concurrent calls could both pass the balance check and both succeed, spending more than the budget allows.

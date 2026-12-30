@@ -48,7 +48,7 @@ interface FieldCondition {
 | Operator | Description | Example |
 |----------|-------------|---------|
 | `contains` | String contains substring | `{ field: "model", operator: "contains", value: "opus" }` |
-| `regex` | Regex match (safe: max 200 chars, no nested quantifiers) | `{ field: "model", operator: "regex", value: "^claude-.*" }` |
+| `regex` | Tests the first 4,096 UTF-16 code units. Patterns are limited to 200 characters and checked for nested quantifiers. | `{ field: "model", operator: "regex", value: "^claude-.*" }` |
 
 <Callout type="warn">
 **Hard rules fail closed on a field they cannot read**

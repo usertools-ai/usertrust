@@ -1,6 +1,6 @@
 # usertrust-openclaw
 
-[`usertrust`](https://usertrust.ai) governance plugin for **OpenClaw**. Adds budget enforcement, policy gates, PII/injection scanning, and a hash-chained audit trail to streamed LLM calls whose provider id matches this plugin's `id` or `aliases`. OpenClaw has no host-wide stream-wrapper seam — a stock install attaches the wrapper via default `aliases` (`anthropic`, `openai`, `google`), the provider ids live calls actually use. Pass `aliases: []` to wrap only calls routed to `id` (`usertrust`).
+[`usertrust`](https://usertrust.ai) governance plugin for **OpenClaw**. Adds budget enforcement, policy checks, optional PII blocking, and a hash-chained audit trail to streamed LLM calls whose provider id matches this plugin's `id` or `aliases`. OpenClaw has no host-wide stream-wrapper seam — a stock install attaches the wrapper via default `aliases` (`anthropic`, `openai`, `google`), the provider ids live calls actually use. Pass `aliases: []` to wrap only calls routed to `id` (`usertrust`).
 
 ## Install
 
@@ -41,13 +41,15 @@ The plugin hooks OpenClaw's `wrapStreamFn`, so it sits directly on the stream:
 ```
 agent call → OpenClaw → usertrust wrapStreamFn
   1. Pre-flight budget check — a call whose estimated cost would exceed the
-     remaining budget is DENIED before it starts (no single-call overshoot).
+     remaining budget is DENIED before it starts.
   2. PENDING hold reserves the estimate.
   3. Forward to the real stream, accumulating token usage from each chunk.
-  4. POST settles the actual cost (or VOID on error); an early consumer
-     `break` still settles and releases the hold — no leaked reservation.
-  5. The call is recorded on the tamper-evident audit chain; if that write fails,
-     a `USERTRUST_AUDIT_DEGRADED` warning reports it and the event is dead-lettered.
+  4. Request a POST on completion or an early `break`. With incomplete usage,
+     the charge is the higher of the metering estimate and the cost of usable
+     counts. Request a VOID on stream error.
+  5. usertrust tries to log the call on the tamper-evident audit chain.
+     A failed write triggers a `USERTRUST_AUDIT_DEGRADED` warning and an
+     attempt to save the event to the dead-letter queue.
 ```
 
 ## Config
@@ -55,7 +57,7 @@ agent call → OpenClaw → usertrust wrapStreamFn
 | Field | Type | Description |
 |-------|------|-------------|
 | `budget` | `number` | Session budget in usertokens (required). |
-| `dryRun` | `boolean` | Skip TigerBeetle; policy gate + audit still run. |
+| `dryRun` | `boolean` | Skip TigerBeetle. Policy, audit and session budget checks still run. Saved spend can reduce the budget on later runs. |
 | `vaultBase` | `string` | Vault location (defaults to the project root). |
 | `proxy` / `proxyKey` | `string` | Not implemented. Setting `proxy` throws. Use a local TigerBeetle or `dryRun` for enforcement. |
 | `id` | `string` | ProviderPlugin id. Default: `usertrust`. |
@@ -64,7 +66,7 @@ agent call → OpenClaw → usertrust wrapStreamFn
 
 A provider's web search fee is charged when the host hands the provider's own stream chunk through: its search count is passed to the settle, with the web search tool the response itself lists (which sets the rate when the request showed none, as with a stored prompt's tool), and a web search tool among the request's tools is stated at authorize so the hold reserves for it. The pinned host's own events carry no search count, so a call through them is charged for its tokens only.
 
-Budget enforcement is **pre-spend**: because a stream's cost isn't known until it finishes, the estimate assumes the model's full output budget, so calls are denied conservatively rather than allowed to overshoot. Size `budget` accordingly.
+The pre-spend check reserves an estimate based on the output limit. The provider can charge more than the hold, even when the estimate fits the budget.
 
 ## Budget envelopes: tool→cost-center attribution
 

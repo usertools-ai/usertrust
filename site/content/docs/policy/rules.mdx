@@ -65,7 +65,7 @@ scopePatterns:
   - "staging/*"        # matches staging/test but not staging/a/b
 ```
 
-If the operator sets no `scope`, a rule with `scopePatterns` never matches. It does not "narrow a live rule". An absent `scopePatterns` still matches all calls.
+Only a nonempty `scopePatterns` list requires a matching operator `scope`. If you omit `scopePatterns` or set it to `[]`, the rule has no scope restriction.
 
 ## Time Windows
 

@@ -1,9 +1,9 @@
 ---
 title: usertrust
-description: Budget holds, audit trails, and spend limits for every LLM call.
+description: Budget holds, audit trails, and spend limits for governed LLM calls.
 ---
 
-usertrust wraps any LLM client (Anthropic, OpenAI, Google) with a JS Proxy so every governed AI call becomes an auditable, double-entry financial transaction, recorded on a tamper-evident audit chain.
+usertrust wraps an Anthropic, OpenAI or Google client in a JS Proxy. Governed calls are checked against your budget, charged in a double-entry ledger (simulated in a dry run) and recorded on a tamper-evident audit chain. If a call's record can't be written, the receipt says so.
 
 Keep your keys. Keep your billing. Add `trust` in one line.
 
@@ -18,7 +18,7 @@ await client.destroy(); // required — flushes the audit chain and releases its
 
 ## Core guarantees
 
-- **Two-phase spend lifecycle** — every governed LLM call follows `PENDING hold → LLM call → POST (success) or VOID (failure)`. The same pattern banks use for credit card holds.
+- **Two-phase spend** — usertrust reserves the estimate before forwarding a call, then requests a POST or VOID. Dry runs simulate these operations.
 - **SHA-256 hash-chained audit trail** — append-only JSONL. Each event chains from the previous via deterministic canonicalization. Tamper-evident by construction.
 - **Merkle proofs (RFC 6962)** — domain-separated hashing with inclusion and consistency proofs for public verifiability.
 - **Real double-entry accounting** — TigerBeetle ledger with nine usertoken transfer codes. Not a counter.

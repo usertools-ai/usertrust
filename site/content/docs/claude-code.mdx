@@ -1,12 +1,12 @@
 ---
 title: Claude Code
-description: See what Claude Code costs and set a daily limit that asks you when you reach it. With a usertrust server of your own, also keep a record and stop at a budget.
+description: See what Claude Code costs. Set a daily limit that asks before the next action once you reach it. Use your own server to check tool calls against a budget.
 ---
 
 The usertrust plugin for Claude Code (version 3.4.0) has two parts. They work alone or together:
 
-- **[A daily limit](#set-a-daily-limit).** Install the plugin and type one number. Each reply shows what it cost, and Claude Code asks you when today's total reaches your limit. No server, account or key.
-- **[Metering against your own server](#meter-against-your-own-server).** For a record of every tool action and a budget that can refuse one. It needs a usertrust server that you run, and it does nothing until you set it up.
+- **[A daily limit](#set-a-daily-limit).** Install the plugin and type one number. Each reply shows what it cost. Once you reach the limit, Claude Code asks before the next action. No server, account or key.
+- **[Metering against your own server](#meter-against-your-own-server).** Tool calls are checked against a budget. Turn on enforcement to block the ones that don't fit. This part needs a usertrust server that you run.
 
 Nothing is routed through usertrust: your requests still go from Claude Code to Anthropic as before.
 
@@ -32,7 +32,7 @@ claude plugin install usertrust --marketplace usertools-ai/usertrust --config da
 
 | Setting | Default | What it does |
 |---------|---------|--------------|
-| Daily limit in US dollars | empty | Claude Code asks you when today's total reaches this amount. Empty or 0 means it never asks. |
+| Daily limit in US dollars | empty | Claude Code asks before the next action once you reach this amount. Empty or 0 means it never asks. |
 | Show the cost after each reply | on | Adds one line after each reply. |
 
 After a reply you see:
@@ -72,14 +72,14 @@ Nothing leaves your computer.
 With a server configured, the plugin does three more things:
 
 - **Cost.** It reads the token counts Claude Code already writes to its own transcripts, per model and per subagent, and settles them against a budget on your usertrust server.
-- **A record.** Each tool action asks the server for a spend hold first and settles it afterwards. The server writes how it ended to its audit chain: settled, failed, released or refused. Placing the hold is not itself recorded.
-- **A stop at the budget, if you ask for it.** In enforce mode a tool action the server refuses is blocked. In watch mode, the default, nothing is blocked and refusals are only written down.
+- **A record.** The plugin asks for a hold before a tool action and tries to settle it afterwards. The server logs outcomes such as settlement, failure, release or refusal. Placing the hold itself leaves no audit event.
+- **A budget check.** Watch mode, the default, records refusals. Turn on enforcement to block actions whose estimates exceed the remaining budget. Provider charges can exceed the estimate.
 
 ## What you need first
 
 This part talks to a **usertrust server that you run**, on your machine or one you host. If the plugin is set up for a server that is not running, it can meter nothing (see the table below for what each mode does about that).
 
-The shortest way to start one is in dry run, which needs no ledger. Dry run keeps the audit chain and the policy engine and skips TigerBeetle, so it suits a first trial. Real money limits need the full mode described in the [server README](https://github.com/usertools-ai/usertrust/tree/master/packages/server).
+The shortest way to start one is in dry run, which needs no ledger. Dry run keeps the audit chain and the policy engine and skips TigerBeetle, so it suits a first trial. For ledger-backed limits, use the full mode described in the [server README](https://github.com/usertools-ai/usertrust/tree/master/packages/server).
 
 ```bash
 npm install -g usertrust-server
@@ -146,9 +146,9 @@ Start a session. Its first line names the mode: `usertrust: watch-only — nothi
 |--------------|-----------------|---------|
 | Server answers, within budget | The tool action runs as your own permission settings decide. | Same. |
 | Server refuses: over budget or denied by policy | The action runs. A `would_block` line goes to `watch.jsonl`. | The action is blocked. |
-| Server is down, slow, or rejects the key | The action runs. A `gap` line goes to `watch.jsonl`. | The action is blocked, unless `"failOpen": true`, in which case it runs and a `gap` line is written. |
+| Authorization times out, the server is down or it rejects the key | The action runs. A `gap` line goes to `watch.jsonl`. | The action is blocked, unless `"failOpen": true`, in which case it runs and a `gap` line is written. |
 
-Three things follow:
+A tool that already ran can still leave a settlement gap in either mode.
 
 - The plugin never approves anything. It can only deny, or ask you when you set a daily limit, so Claude Code's own permission prompts still apply to every action it lets through.
 - In enforce mode with `failOpen` off, a stopped server blocks every tool action until it is back. Turn `failOpen` on where staying available matters more than the budget.
@@ -172,7 +172,7 @@ The audit chain is under the server's `stateDir`, in `<stateDir>/<tenant id>/.us
 npx usertrust-verify .usertrust-server/me/.usertrust
 ```
 
-Tool input goes to your server as message content, its first 16 KiB, so the server's PII policy can scan it. Set `"sendContent": false` to send `{"redacted":true}` instead; budgets stay accurate either way.
+By default, the plugin sends your server the first 16,384 UTF-16 code units of the serialized tool input for PII checks. Anything beyond that is left out of both the scan and the size estimate. Set `"sendContent": false` to send `{"redacted":true}` instead. The same cap applies to the estimate.
 
 ## What the server part does not do
 
@@ -181,7 +181,7 @@ Tool input goes to your server as message content, its first 16 KiB, so the serv
 - **It does not charge or bill anyone.** It meters against the budget you set on your own server.
 - **It does not route or proxy your requests.** It reads Claude Code's transcripts after the fact.
 - **A rejected action can hold budget for a while.** A call you decline at a permission prompt keeps its hold until a later turn or session end gives it back, or the server's pending timeout (five minutes by default) releases it. Near the budget in enforce mode, a later action can be refused meanwhile.
-- **Dry run is a trial.** It writes no ledger, so it is not a place to hold real limits.
+- **Dry run skips TigerBeetle.** The server still checks the session budget and tries to save spending. A failed save warns on stderr. Saved spend can reduce the budget on later runs.
 
 ## Turn it off
 
