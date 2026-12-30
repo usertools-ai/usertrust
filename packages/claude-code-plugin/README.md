@@ -116,8 +116,9 @@ highest price in it, and every figure it is part of starts with `~`. Each web se
 request Claude Code does not write to a transcript. The request its WebSearch tool makes is one of those:
 the search's fee is counted, but not the tokens that request used.
 
-Nothing leaves your computer. Costs, message and tool call ids, and transcript paths are kept for seven
-days, readable only by you, in `~/.local/state/usertrust/daily-limit/`.
+Nothing leaves your computer. Costs, message and tool call ids, and transcript paths are kept in
+`~/.local/state/usertrust/daily-limit/`, readable only by you. When the plugin next runs on a new day,
+it removes records more than seven days old.
 
 With a server configured as well, both parts work. If the server refuses an action that the daily limit
 also asks about, the refusal wins.
@@ -141,6 +142,15 @@ After the rename, updating by an old name (`claude plugin update usertools@usert
 `usertrust-claude-code@usertrust`) does not work. If `claude plugin list` still shows one of those,
 follow the rename note under [Install](#install) instead. Your configuration file and state directory stay
 where they are across an update.
+
+## Help
+
+- No cost line after a reply: check in /config that "Show the cost after each reply" is on.
+- A figure starts with `~`: the plugin doesn't know that model's price and used its highest one.
+- It never asks: check that the daily limit is above 0. A reply that uses no tool is not asked about.
+- Questions and bugs: https://github.com/usertools-ai/usertrust/issues
+- Security problems: security@usertrust.ai
+- Privacy: https://usertools.ai/privacy
 
 ## Quickstart (against usertrust-server)
 
@@ -1416,14 +1426,14 @@ value runs watch-only) and start a new Claude Code session.
 
 ## Content flow and audit
 
-PreToolUse sends the stringified `tool_input` (truncated at 16 KiB) to your
+PreToolUse sends the stringified `tool_input` (cut to its first 16,384 characters) to your
 **self-hosted** server as message content so the core PII policy can scan it.
 It never goes to any third party. Set `UT_CC_SEND_CONTENT=0` to send
-`{"redacted":true}` instead — size-based cost estimation still uses the real
-input length, so budgets stay accurate. The usertrust audit chain stores
+`{"redacted":true}` instead — the size-based estimate is the same either way,
+so budgets don't change. The usertrust audit chain stores
 content hashes, never raw bodies; raw tool input exists only in transit to
 your server and is not persisted by governance.
 
 ### Turning tool content off
 
-By default, PreToolUse sends the tool input (truncated at 16 KiB) to **your self-hosted** server for the PII policy, and never to a third party. To send none of it, set `"sendContent": false` in the [configuration file](#configuration-file), or `UT_CC_SEND_CONTENT=0` when you run without one. The server then receives `{"redacted":true}` in place of the content. Budgets stay accurate, because size-based estimation still uses the real input length.
+By default, PreToolUse sends the tool input (cut to its first 16,384 characters) to **your self-hosted** server for the PII policy, and never to a third party. To send none of it, set `"sendContent": false` in the [configuration file](#configuration-file), or `UT_CC_SEND_CONTENT=0` when you run without one. The server then receives `{"redacted":true}` in place of the content. Budgets don't change, because the size-based estimate is the same either way.

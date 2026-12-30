@@ -56,7 +56,7 @@ describe("the plugin's name", () => {
 });
 
 describe("the four descriptions are true in every mode", () => {
-	it("none says Ledger-backed or names the previous plugin, and each says it is watch-only by default", async () => {
+	it("none says Ledger-backed or names the previous plugin, and each says watching is the default", async () => {
 		const readme = await readFile(join(PLUGIN, "README.md"), "utf-8");
 		const readmeLead = readme.split("\n\n")[1] ?? "";
 		const descriptions = {
@@ -71,9 +71,12 @@ describe("the four descriptions are true in every mode", () => {
 			expect(text, where).not.toMatch(/usertools/i);
 			expect(text.length, where).toBeGreaterThan(40);
 		}
-		for (const where of ["plugin.json", "marketplace.json", "package.json"] as const) {
-			expect(descriptions[where], where).toMatch(/watch-only/i);
+		for (const where of ["plugin.json", "marketplace.json"] as const) {
+			expect(descriptions[where], where).toMatch(
+				/only watches there until you turn on enforcement/,
+			);
 		}
+		expect(descriptions["package.json"]).toMatch(/watch-only/i);
 		expect(descriptions["README lead"]).toMatch(/^Spend governance for Claude Code/);
 	});
 });

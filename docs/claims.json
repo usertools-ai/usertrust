@@ -1545,16 +1545,6 @@
 			"why": "the plugin's permission and metering behaviour, not the audit chain"
 		},
 		{
-			"file": "packages/claude-code-plugin/README.md",
-			"text": "PreToolUse sends the stringified `tool_input` (truncated at 16 KiB) to your **self-hosted** server as message content so the core PII policy can scan it.",
-			"why": "the plugin's permission and metering behaviour, not the audit chain"
-		},
-		{
-			"file": "packages/claude-code-plugin/README.md",
-			"text": "By default, PreToolUse sends the tool input (truncated at 16 KiB) to **your self-hosted** server for the PII policy, and never to a third party.",
-			"why": "the plugin's permission and metering behaviour, not the audit chain"
-		},
-		{
 			"file": "packages/core/README.md",
 			"text": "Every LLM call costs money.",
 			"why": "problem statement"

@@ -7,7 +7,7 @@
 		{
 			"name": "usertrust",
 			"source": "./packages/claude-code-plugin",
-			"description": "Spend governance for Claude Code: a spend hold on every tool call, settled at the real usage from Claude Code's transcripts. Watch-only by default: nothing is blocked unless you opt in to enforcement.",
+			"description": "See what Claude Code costs. Each reply shows its cost at API prices, and with a daily limit it asks you when you reach it. No account or server needed. With a usertrust-server you run, it also meters every tool call; it only watches there until you turn on enforcement.",
 			"version": "3.4.0",
 			"license": "Apache-2.0",
 			"category": "security",
