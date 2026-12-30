@@ -11,9 +11,10 @@ policy layer decides, and the usertrust ledger provides the stateful two-phase r
 2. On `allow`/`warn`, the usertrust ledger atomically reserves (a PENDING hold).
 3. A denied action never consumes a reservation.
 
-If the ledger cannot reserve, the `allow` is converted to `deny` with an ACS-vocabulary
-reason (`budget_cost_usd_exceeded`, or `usertrust:policy_denied:<reason>`). A policy that
-returns malformed output fails closed: `deny` with `runtime_error:policy_output_invalid`.
+A balance refusal becomes `deny` with `budget_cost_usd_exceeded`. A usertrust
+policy refusal becomes `deny` with `usertrust:policy_denied:<reason>`. Other
+reservation errors propagate. A missing or unknown policy decision gives
+`deny` with `runtime_error:policy_output_invalid`.
 Each `CompositeResult` is one-shot — a second `settle()` returns `null` and a second (or
 post-settle) `abort()` is a no-op.
 
@@ -65,8 +66,8 @@ different `evaluate_only` semantics — see that package's README.)
 The verdict set, the reserved `runtime_error:*` reason namespace, and the
 `envelope.budgets` counters (`tool_call_count`, `token_count`, `elapsed_seconds`,
 `cost_usd`) follow the Agent Control Specification so the adapter can sit behind an
-ACS-style policy layer unchanged. usertrust meters in usertokens; `cost_usd` carries the
-usertoken cost unless the deployment configures a conversion. Action identity
+ACS-style policy layer unchanged. `cost_usd` contains usertokens. Convert them
+to dollars outside the adapter if needed. Action identity
 (`canonicalJson`/`actionIdentity`) is the adapter's own namespace — unrelated to core's
 audit-chain canonicalization.
 

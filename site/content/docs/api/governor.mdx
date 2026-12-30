@@ -146,12 +146,12 @@ With neither field, a call is held, charged and recorded exactly as before.
 
 ## Streaming
 
-The controller has no stream wrapper. Authorize before you open the stream, count the usage the provider reports at the end, then call `settle()` with those counts and `chunksDelivered`. If the stream fails, call `abort()`. If the reader stops it partway, call `settle()` with the counts you have: the provider still charges for them.
+The controller has no stream wrapper. Authorize before you open the stream, count the usage the provider reports at the end, then call `settle()` with those counts and `chunksDelivered`. If the stream fails, call `abort()`. If the reader stops early, call `settle()` with the counts you have. Incomplete usage costs the higher of the metering estimate and the cost of those counts.
 
 ## What needs TigerBeetle
 
 Without `dryRun`, `createGovernor()` connects to TigerBeetle, and throws `LedgerUnavailableError` when none answers. With `dryRun: true` there is no ledger: policy, PII checks, pricing and the audit chain still run, but no hold is placed at the ledger, a cost center is not debited, `budgetContext()` returns `[]` and `holdTimeoutMs` is absent.
 
 <Callout type="warn">
-Dry-run spend is saved. `settle()` writes the running total to `.usertrust/spend-ledger.json`, and a new controller on the same vault starts from it. After the example, `spend-ledger.json` held `{"budgetSpent":62,...}` and a second controller on that vault reported `99938` remaining. Use a temporary `vaultBase` for tests.
+`settle()` tries to save dry-run spend to `.usertrust/spend-ledger.json`. A new controller on the same vault starts from the saved total. A failed write warns on stderr. After the example, `spend-ledger.json` held `{"budgetSpent":62,...}` and a second controller on that vault reported `99938` remaining. Use a temporary `vaultBase` for tests.
 </Callout>

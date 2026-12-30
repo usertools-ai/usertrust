@@ -16,7 +16,7 @@ Then open `http://127.0.0.1:4180` (opens automatically unless `--no-open`).
 - **Ledger** — every ledger event as a row: its transfer's outcome, the model, the time in UTC, the actor, the kind, the transfer id, the cost in dollars, then in UT, the ledger's unit (1 UT = $0.0001, one hundredth of a cent; an estimated cost is marked) and chain integrity. Full-text search, faceted filters with counts, sorting, virtualized for large vaults.
 
 - **Live tail** — new events stream in over SSE as they are written; each appended event is re-verified (hash + linkage) before it renders. Tampering mid-session raises a red integrity banner. A project with no vault yet shows "No governed calls yet", and its first calls appear as they are written.
-- **Inspector** — select a row to see its call, cost and chain fields, docked beside the list on a wide screen, and a one-click **Verify** that runs the `usertrust-verify` check and renders a thermal-receipt style result under its verdict: verified (only when the receipt proves inclusion against an anchor), consistent, unanchored (the chain agrees with itself, with no anchor to check it against), failed, or not found in any of the vault's audit segments.
+- **Inspector** — select a row to see its call, cost and chain fields. **Verify** checks internal consistency and shows a receipt or reports that the transaction wasn't found. To check inclusion against an anchor, use the `usertrust-verify` CLI with your anchor and pinned key.
 - **Now** — the vault's facts (spend, the budget and where it came from, chain status, and whether an anchor file is present: file presence, not a verification verdict) and what it is doing now: the spend rate, a projection and the last record.
 
 The job type is what the caller declared when it authorized the job; the server does not check it: it is a label and it prices nothing. It is a filter in the ledger, a field in the inspector and the `job_type_declared_not_checked` column of the CSV export, and a record with no type counts as `untyped`.
@@ -65,7 +65,7 @@ The page reads it from `GET /api/at`, which takes exactly one of `?pos=N` (a pos
   - `POST /api/export` writes a markdown export, and only to a directory inside the project root (never inside the vault).
   - `PUT /api/settings` saves a dashboard setting to the settings workspace, outside the vault (see [Settings](#settings)).
 - **Settings writes need a token.** At each start the server makes a random token. The page reads it from `GET /api/session` and sends it in an `x-usertrust-token` header, and a write without it, or with a wrong one, is refused with 403. The token defends against other web pages: a page from another site has no way to read it, so it has no way to send a settings write (browser CSRF). **It does not defend against other programs or users on this machine.** Anything that can reach the port can read the token and change settings, as it can already read the dashboard.
-- **No secrets on the wire.** The audit chain stores metadata (hashes, costs, task types) — never raw prompts or completions — so the UI cannot leak them.
+- **The browser receives audit metadata.** This includes hashes, costs, task types and recorded error text. Provider errors can contain sensitive information.
 - **Nothing leaves the machine by default.** The one remote load, the usertrust mark, is off unless you turn it on (below).
 
 ## Settings

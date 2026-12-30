@@ -29,7 +29,7 @@ try {
   console.log(result);
   console.log(receipt.cost, receipt.model, receipt.provider, receipt.budgetRemaining);
 } finally {
-  await client.destroy(); // with a ledger, the script does not exit without this
+  await client.destroy(); // without this, the script may not exit
 }
 ```
 
@@ -79,7 +79,7 @@ The receipt is a normal [`TrustReceipt`](/docs/api/trust#trustreceipt) with thes
 | `actionKind` | The action's `kind`. |
 | `cost` | The `cost` you stated. |
 | `budgetRemaining` | Budget left after the charge. |
-| `settled` | `true` once charged; `false` if the ledger could not confirm the charge. |
+| `settled` | `true` on successful settlement, including dry runs. `false` if the ledger could not confirm the charge. |
 | `auditHash` | Hash of the action's event, or `"AUDIT_DEGRADED"` when the chain write failed. |
 
 There is no `usage`, `pricing` or `usageSource`: no tokens are priced. Inside `withCostCenter()` the receipt also carries `budget`.
@@ -112,7 +112,7 @@ If `execute()` throws, nothing is charged, the hold is given back, an `<kind>_fa
 Policy, PII and injection checks, the audit chain and the circuit breaker all work in `dryRun`. Without a ledger, `budgetRemaining` is tracked in the process and in the vault only, and the hold and charge are not posted anywhere. With `dryRun: false`, a TigerBeetle must be running, and the charge is a real ledger transfer.
 
 <Callout type="warn">
-Dry-run spend is saved. `governAction()` adds to `.usertrust/spend-ledger.json` in the vault, so a later client on the same vault starts with less budget. Use a temporary `vaultBase` for tests.
+`governAction()` tries to save dry-run spend to `.usertrust/spend-ledger.json`. Saved spend reduces the budget for later clients on the same vault. A failed write warns on stderr. Use a temporary `vaultBase` for tests.
 </Callout>
 
 <Callout type="info">

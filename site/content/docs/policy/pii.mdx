@@ -3,7 +3,7 @@ title: PII Detection
 description: What the pattern scan reads, what it detects, and what it does not cover.
 ---
 
-PII detection is a pattern scan of the content of a request's prompt: the text the model reads. It is not a data-loss-prevention system. This page states exactly what it reads, what it matches, what each mode does, and what it leaves alone.
+PII detection scans the prompt of each governed call for patterns, before the call goes to the AI company. Calls usertrust does not govern, such as `messages.countTokens`, are not scanned. It is not a data-loss-prevention system. This page states exactly what it reads, what it matches, what each mode does, and what it leaves alone.
 
 ## Configuration
 
@@ -18,8 +18,8 @@ Set the `pii` field in the config file `trust()` loads: `.usertrust/usertrust.co
 | Mode | Behavior |
 |------|----------|
 | `"warn"` | Default. Forward the request unchanged. The `llm_call` audit event records the PII types and the paths where they were found, never the values. |
-| `"block"` | Throw `PolicyDeniedError` before anything is sent, when the scan finds PII. |
-| `"redact"` | When the scan finds PII, forward a copy of the request in which the content that holds it is replaced, and every other field is as you wrote it. If the scan finds PII in a value redaction leaves as written, throw `PolicyDeniedError` instead, before anything is sent (see [What redaction does](#what-redaction-does)). |
+| `"block"` | If the scan finds PII, throw `PolicyDeniedError` before forwarding the call to the AI company. |
+| `"redact"` | When the scan finds PII, forward a copy of the request in which the content that holds it is replaced, and every other field is as you wrote it. If the scan finds PII in a value redaction leaves as written, throw `PolicyDeniedError` instead, before forwarding the call to the AI company (see [What redaction does](#what-redaction-does)). |
 | `"off"` | Disable PII detection. |
 
 ## What the scan reads
@@ -79,7 +79,7 @@ When the scan finds PII, usertrust forwards a copy of the request in which every
 - A tool call's JSON `arguments` string keeps its text: only the string values inside it that match are replaced, in place, so it is still valid JSON and every other character (keys, numbers of any size, whitespace) is sent as written. A string that is not JSON is replaced in full. Keys are never replaced.
 - To find those values, redaction reads the content as the SDK sends it: it decodes a tool call's JSON `arguments`, so it also replaces a value written with JSON escapes, and it reads a Google text part hidden from enumeration. `"block"` refuses what this read finds as well as what the scan finds.
 - **Every control field is sent as you wrote it**: MCP server credentials and headers, `httpOptions` headers, cache keys, safety identifiers, `metadata`, ids, and replayed reasoning, which the provider refuses if it is changed. They are not redacted even when the prompt beside them is.
-- **PII the scan finds in a value redaction leaves as written refuses the call**, as `"block"` does: an address in a message's `name` or in replayed reasoning, an object key or a number in a tool call's `arguments`, a value in a field inside the prompt fields that the content list does not name. `PolicyDeniedError` is thrown before anything is sent. `"redact"` never sends a value the scan detects.
+- **PII the scan finds in a value redaction leaves as written refuses the call**, as `"block"` does: an address in a message's `name` or in replayed reasoning, an object key or a number in a tool call's `arguments`, a value in a field inside the prompt fields that the content list does not name. `PolicyDeniedError` is thrown before the call goes to the AI company. `"redact"` never sends a value the scan detects.
 - PII in a field the scan does not read (a `tools` description, a `system` block array, a Google `config.systemInstruction`) goes to the provider as written.
 - Your own object is never changed; usertrust redacts a copy.
 

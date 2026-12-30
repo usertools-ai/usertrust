@@ -3,7 +3,7 @@
 
 # usertrust™
 
-Financial governance for AI agents. Every governed LLM call becomes a tamper-evident, auditable transaction.
+Financial governance for AI agents. Governed LLM calls become tamper-evident, auditable transactions.
 
 An open source TypeScript package that puts a budget limit on AI calls. Set a spending limit, wrap the Anthropic, OpenAI or Google SDK you already use, and usertrust estimates each call before it is sent. A call whose estimate is over what is left is refused and never reaches the provider. It runs inside your program, with no gateway between you and the provider.
 
@@ -26,7 +26,7 @@ const { response, receipt } = await client.messages.create({
 
 console.log(receipt);
 
-// REQUIRED — process hangs without this
+// Required cleanup. Without it the process may not exit.
 await client.destroy();
 ```
 
@@ -40,11 +40,11 @@ or `export ANTHROPIC_API_KEY=...` yourself first.
 
 To see usertrust work with no key and no money, run `npx usertrust demo` (the demo itself makes no network call). It runs in a temporary vault, never yours, with a pretend client: it makes three governed calls, then one the PII rule refuses and one the budget refuses, and checks the chain it wrote. Without `--json`, every line starts with `demo: no AI was called, no money was spent`.
 
-That's it. One function wraps any supported LLM client. Every governed call is metered, policy-checked and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time)).
+That's it. One function wraps any supported LLM client. Governed calls are checked against policy and budget, metered and recorded on the audit chain; a call whose record could not be written says so on its receipt (`auditDegraded`, see [LIMITATIONS.md, section 5](https://github.com/usertools-ai/usertrust/blob/master/LIMITATIONS.md#5-one-audit-writer-per-vault-one-process-at-a-time)).
 
 ### Expected Output
 
-The `receipt` returned from every governed call:
+Successful governed calls return a `receipt` like this one.
 
 ```jsonc
 // A real capture, not an illustration: scripts/capture-evidence.mts runs this
@@ -145,11 +145,13 @@ const client = await trust(new Anthropic(), {
 
 On a Google client `models.generateContent` and `models.generateContentStream` are governed. `generateContentStream` resolves to the stream itself, as the SDK's does, with the settled receipt on it: `const stream = await google.models.generateContentStream({ ... })`, then `for await (const chunk of stream)` and `await stream.receipt`. Every other Google method is refused unless it is free, as on the other providers (below): the billable ones (`models.embedContent`, the image and video methods, `chats.create`, `live.connect`, `batches.create`, `interactions.create`, `tunings.tune`, `caches.create` / `update`, the `fileSearchStores` uploads, imports and creates), every `*Internal` method, `authTokens.create`, `files.upload`, and the SDK's raw transport (`apiClient`, `getNextGenClient()`, a next-gen resource's `_client`, `live.auth`, `live.webSocketFactory`) reject with a `PolicyDeniedError` naming the method, and record a `policy_denied` audit event, before the SDK is called. `files.upload` sends the file's bytes with no PII scan: to upload a file and then pass it to `generateContent`, list it, `allowUngoverned: ["files.upload"]` (audited as `ungoverned_call`, and unredacted), or upload on the original client. With automatic function calling (a callable tool in `config.tools`, AFC not disabled), `generateContent` is metered per round: usertrust runs the loop itself, each round its own governed call, and the envelope carries `receipts`, one per round. `generateContentStream` with automatic function calling is refused the same way for now, because a streamed loop is not yet metered round by round: use `generateContent`, or set `config.automaticFunctionCalling.disable: true` and run the tool calls yourself. Reads, lists, deletes, `models.countTokens` and cancels run free (`@google/genai` 1.52.0 or later).
 
-On every client, every SDK method usertrust does not govern is refused unless it cannot start work: `embeddings.create`, `messages.batches.create`, `chat.completions.parse` and the like return a promise that rejects with a `PolicyDeniedError` (`ungoverned_method: <path>`) and write a `policy_denied` audit event, and the SDK is never called. Methods that cannot start work run as before: reads, lists and deletes (every GET or DELETE request) and a few named POSTs such as `messages.countTokens`, `moderations.create` and cancels. To run a refused method unmetered, list it: `trust(client, { allowUngoverned: ["embeddings.create"] })`; each such call is audited as `ungoverned_call`. `client.withOptions(...)` returns a client governed by the same controller, unless it changes where or how calls are sent (`baseURL`, `fetch`, `fetchOptions`, …), which is refused.
+By default, usertrust refuses ungoverned methods such as `embeddings.create`, `messages.batches.create` and `chat.completions.parse`. The promise rejects with `PolicyDeniedError` (`ungoverned_method: <path>`) before the SDK runs. usertrust tries to record `policy_denied`.
+
+Most GET and DELETE methods run unaudited. Six are refused by default because they can start work or remove spending controls. Named POSTs such as `messages.countTokens`, `moderations.create` and cancels also run unaudited. To run an eligible method unmetered, use `trust(client, { allowUngoverned: ["embeddings.create"] })`. usertrust logs these calls as `ungoverned_call`. `client.withOptions(...)` shares the same controller unless it changes the transport (`baseURL`, `fetch`, `fetchOptions`, …), which usertrust refuses.
 
 Clients in one process share their vault's audit writer. Separate processes cannot write to one vault: give each process its own vault (`vaultBase`), or send their calls through one `usertrust-server`.
 
-Every call returns `{ response, receipt }`:
+Governed `create()` and `generateContent()` calls return `{ response, receipt }`. Anthropic's `parse()` and `stream()` helpers and Google's `generateContentStream()` keep the SDK's return shape. Here's a sample receipt.
 
 ```typescript
 {
@@ -311,7 +313,7 @@ const config = await loadConfig({
 
 **Policy engine** — 12 field operators (`eq`, `gt`, `in`, `regex`, etc.) with soft/hard enforcement. Block specific models, cap costs. A rule's effect is `deny` or `warn`; there is no approval step.
 
-**PII detection** — a pattern scan of each request's prompt text for email, phone, SSN, Luhn-validated credit card, IPv4 and common secret formats (API keys, cloud and GitHub tokens, JWTs, private keys). Block, redact or warn before the prompt leaves your process. It reads the prompt (messages, input, contents), not tool definitions or other request fields, and never the response; see [what it does and does not cover](https://usertrust.ai/docs/policy/pii).
+**PII detection** — a pattern scan of each request's prompt text for email, phone, SSN, Luhn-validated credit card, IPv4 and common secret formats (API keys, cloud and GitHub tokens, JWTs, private keys). usertrust checks governed calls before they go to the AI company, and you choose whether to block, redact or warn. It reads the prompt (messages, input, contents), not tool definitions or other request fields, and never the response; see [what it does and does not cover](https://usertrust.ai/docs/policy/pii).
 
 **Circuit breakers** — Per-provider failure isolation. When a provider starts failing, the breaker opens and requests fail fast instead of cascading.
 
