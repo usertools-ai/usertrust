@@ -238,7 +238,7 @@ describe("all", () => {
 	// The markup as it was before the head became a part of its own, kept as a digest. What has changed since is
 	// undone before the comparison, so everything else is held byte for byte: the Budget fact's scope line is taken
 	// out, the Integrity fact is put back between Chain and Anchor file, and a past budget's line is given its old
-	// words.
+	// words. The logo's drawing is left out: `brand-mark.test.ts` pins that file byte for byte.
 	const SCOPE_LINE = `<span class="ut-sub" title="${NOW_COPY.scopeVault}">${NOW_COPY.scopeVault}</span>`;
 	const NOTE = at().budget.note.replaceAll("'", "&#x27;");
 	const FROM = at().budget.provenance;
@@ -246,6 +246,7 @@ describe("all", () => {
 		noIds(html)
 			.split(SCOPE_LINE)
 			.join("")
+			.replace(/(<img class="ut-logo" src=")data:image\/svg\+xml[^"]*"/, '$1the mark"')
 			.replace(
 				/(<div class="ut-fact"><b>Integrity<\/b>.*?<\/div>)(<button type="button" class="ut-more".*?<\/button>)(<div class="ut-fact detail" id="ut-fact-chain">.*?<\/div>)/,
 				"$2$3$1",
@@ -257,17 +258,17 @@ describe("all", () => {
 	const digest = (html: string): string =>
 		createHash("sha256").update(asBefore(html)).digest("hex");
 	it.each([
-		["live", {}, "1532d41fda26553e42a5f3f3cd0db57ffb9d805da2181f72103248c8c8d5ccfb"],
+		["live", {}, "c1d119548da46001af008393a5a0fb389b5e69a1ff56dbcf3b3f8f2755575831"],
 		// The bar's one change: the connection pill's text and name at a past position (nothing else in the strip moved).
 		[
 			"a past position",
 			{ at: at() },
-			"a2e93ca08b01365318d672a8be7cc9d3c1335f5ddc5bb75c7cc23475c9c7631a",
+			"815ddca42d08a70076c5d02e51d8c95ff187b2094cc018b02f9b97564542553b",
 		],
 		[
 			"a broken chain",
 			{ summary: BROKEN },
-			"e1280ecefec731475c27bd4840229eaf908e3652285d033e05de6479c29881be",
+			"ff59af15f7b165f7084255732292b543c6c108c667ed54cb45bdceacf028cc72",
 		],
 	] as [string, Partial<StripProps>, string][])(
 		"%s: every part in the order it had, nothing else moved",
