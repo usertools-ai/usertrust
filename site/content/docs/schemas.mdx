@@ -3,11 +3,11 @@ title: JSON Schemas
 description: Published JSON Schemas for trust receipts and audit chain events, with stable $ids.
 ---
 
-usertrust publishes JSON Schema (draft 2020-12) definitions for its two public interop shapes: the receipt returned by every governed call, and one persisted line of the hash-chained audit log. The `$id` URLs are stable — pin them in validators, CI checks, or any tool that consumes receipts or audit logs.
+usertrust publishes JSON Schema (draft 2020-12) definitions for its two public interop shapes: the receipt from a successful governed call, and one persisted line of the hash-chained audit log. The `$id` URLs are stable — pin them in validators, CI checks, or any tool that consumes receipts or audit logs.
 
 | Schema | `$id` | Describes |
 |--------|-------|-----------|
-| Trust Receipt v1 | [receipt.v1.schema.json](https://usertrust.ai/schemas/receipt.v1.schema.json) | The `TrustReceipt` returned by every governed call |
+| Trust Receipt v1 | [receipt.v1.schema.json](https://usertrust.ai/schemas/receipt.v1.schema.json) | The `TrustReceipt` from a successful governed call |
 | Trust Receipt v2 | [receipt.v2.schema.json](https://usertrust.ai/schemas/receipt.v2.schema.json) | v1 plus root-level additions: the four-tier `usage` split, `pricing` (`appliedRates`, `tableVersion`), `cacheWrite1h` (present only when the call wrote 1-hour cache), and `chargeFormula` (the arithmetic the cost was added up with: `exact-ceil-1`, `exact-ceil-1+tool-fees` on a receipt that carries a root `toolFees` list of provider tool fees, or absent on a receipt written before exact charges) — see [Pricing](/docs/api/pricing) |
 | Audit Event v1 | [audit-event.v1.schema.json](https://usertrust.ai/schemas/audit-event.v1.schema.json) | One line of the audit chain (`.usertrust/audit/*.jsonl`) |
 

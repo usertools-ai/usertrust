@@ -20,7 +20,7 @@ Choose one of two ways to run the server, then write the config below.
 
 **Try it (no ledger).** Add `"dryRun": true` to the config. dryRun skips TigerBeetle, so the server needs no ledger replica. The audit chain and the policy engine still run. This is the fastest way to try the API.
 
-**Full mode, locally (TigerBeetle).** Leave `dryRun` out or set it to `false`, which is the default. The server then needs a running TigerBeetle at `127.0.0.1:3001`, the default address. Run the TigerBeetle release that matches the ledger client your install resolved. usertrust depends on `tigerbeetle-node` `^0.17.9`, so a later install can resolve a newer 0.17.x client, and a replica evicts a client whose release it does not support (`client_release_too_high` for a client newer than the replica). `npm ls tigerbeetle-node` where you installed usertrust-server (`npm ls -g tigerbeetle-node` for a global install) shows the client's version (0.17.9 when this was written); set `TB_VERSION` below to it. These commands were run on Linux on arm64 with the 0.17.9 `tigerbeetle-aarch64-linux.zip` asset; for another platform, take the asset for your platform from the [release with that version](https://github.com/tigerbeetle/tigerbeetle/releases).
+**Full mode, locally (TigerBeetle).** Leave `dryRun` out or set it to `false`, which is the default. The server then needs a running TigerBeetle at `127.0.0.1:3001`, the default address. Run the TigerBeetle release that matches the ledger client your install resolved. usertrust pins `tigerbeetle-node` to `0.17.9`. A replica evicts a client whose release it does not support (`client_release_too_high` for a client newer than the replica). `npm ls tigerbeetle-node` where you installed usertrust-server (`npm ls -g tigerbeetle-node` for a global install) shows the client's version (0.17.9 when this was written); set `TB_VERSION` below to it. These commands were run on Linux on arm64 with the 0.17.9 `tigerbeetle-aarch64-linux.zip` asset; for another platform, take the asset for your platform from the [release with that version](https://github.com/tigerbeetle/tigerbeetle/releases).
 
 ```bash
 TB_VERSION=0.17.9   # the tigerbeetle-node version `npm ls tigerbeetle-node` shows
@@ -92,8 +92,9 @@ strips request keys it does not know, so it would accept a `principal` and silen
 nobody's. A server that honours it lists `"principal"`.
 
 `/v1/authorize` also accepts `estimatedCacheReadTokens` and `estimatedCacheWriteTokens` (optional,
-non-negative integers). With them, each cache tier is held at its own rate and `estimatedInputTokens`
-should be the fresh input only. Without them, all estimated input is held at the higher of the input
+non-negative integers). Supply only fresh input in `estimatedInputTokens`. The server estimates
+cache reads and writes separately and reserves writes at the higher applicable write rate.
+Without these fields, all estimated input is held at the higher of the input
 and cache-write rates. A server that honours them lists `"authorize-cache-tiers"` in `capabilities`.
 An older server strips them, so a client checks the list before relying on a smaller hold. Any other key, or an invalid field, is a `400`. Both are recorded on
 the call's audit records, and the principal's `id`/`unit`/`role` become TigerBeetle `user_data` tags
@@ -365,10 +366,12 @@ pending timeout returns its funds. An unknown id, another tenant's id, or a hold
 aborted or released is `404 { "error": "not_found", "reason": "unknown transferId" }`. An unknown ROUTE
 is `404` with `"reason": "unknown route"` instead, which is how a client that could not read
 `capabilities` tells an older server apart. The sweep and shutdown release, too: an expired hold is not a
-failure. The SSE stream announces each release as `released`, with the reason the chain recorded. A server
+failure. SSE reports TTL expiries as `pending_expired` and explicit releases and shutdown releases
+as `released`, with the release reason. A server
 stopped by SIGINT or SIGTERM ends each pending hold with the reason `server shutdown`, in ledger mode as in
 dry run, and waits for the void and the record before it exits, for at most 8 seconds. A hold whose void
-had not reached the ledger by then may stay reserved until the ledger's 300 s timeout, and its release may
+had not reached the ledger by then may stay reserved until the hold times out (five minutes by default,
+longer for extended holds), and its release may
 not be recorded on the chain; the server says so on stderr. The command line owns the process signals: the
 controllers it builds are created with `installSignalHandlers: false`. While `close()` runs, `POST /v1/authorize` answers `503 shutting_down`; settle, abort and release are
 still served. An embedder that runs `createUsertrustServer` itself owns the signals too, and calls `close()`. See the repository's
@@ -391,8 +394,9 @@ messages, params, or Authorization headers.
 
 In `evaluate_only` mode a denial is converted into a shadow allow: the client receives
 `200 { shadow: true, shadowId: "shadow_…", decision: "would_deny", reason }` and a
-`denied` event with `shadow: true` is emitted. No reservation is created — a `shadowId`
-is not a `transferId` and cannot be settled or aborted (those routes 404). This is the
+`denied` event with `shadow: true` is emitted. A `shadowId` has no reservation.
+Passing it as `transferId` to abort returns 404. Settle normally records an unheld
+settlement and returns 410 without charging. This is the
 server-layer semantic; other usertrust layers define their own evaluate-only behavior.
 
 ## Audit authority
@@ -417,4 +421,4 @@ neither sets nor checks permissions: the `stateDir` folder's
 inherited ACL decides who can read it, so keep it under the service account's own profile or
 give it an owner-only ACL (see the repository's `LIMITATIONS.md`). The SSE stream is
 best-effort operational telemetry, NOT an audit source — dropped subscribers lose events.
-Shadow denials produce no receipt and are not auditable or verifiable.
+Shadow denials have no settlement receipt. A policy or balance refusal can still appear in the audit log.

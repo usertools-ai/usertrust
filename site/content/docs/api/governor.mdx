@@ -133,7 +133,7 @@ The controller charges a provider's web search fee by the same rule as `trust()`
 
 The fee is one more term of the call's cost, rounded once with the tokens. The receipt and the `llm_call` event list it in `toolFees` and name `chargeFormula: "exact-ceil-1+tool-fees"`.
 
-- The fee follows the model's maker, read from the model id: a `claude-` id, or one of OpenAI's own (`gpt-` but not `gpt-oss-`, the o-series, `chatgpt-`, `codex-`, or a fine-tune of one). For any other id, and at a local endpoint, `webSearch` reserves nothing and `webSearches` charges nothing.
+- The fee follows the model's maker, read from the model id: a `claude-` id, or one of OpenAI's own (`gpt-` but not `gpt-oss-`, the o-series, `chatgpt-`, `codex-`, the `chat-latest` alias, or a fine-tune of one). For any other id, and at a local endpoint, `webSearch` reserves nothing and `webSearches` charges nothing.
 - It is charged only when the settle reports both `inputTokens` and `outputTokens`. A settle charged at its estimate carries no fee, and the estimate itself has no search part.
 - A `webSearches` that is not a whole number from 0 to 10,000 charges no fee and never throws. The tokens are priced as usual and a `usage_implausible` event records the figure with `toolFee: "none"`.
 - The bound of 10,000 is for one response. A settle that sums several states `responses`, and its `webSearches` is held to 10,000 times that many: two responses of 6,000 searches are charged as 12,000, and one response of 12,000 is refused. A `responses` that cannot be used counts as one. A count refused against the wider bound records it as `ceilingToolUses`.
@@ -146,12 +146,12 @@ With neither field, a call is held, charged and recorded exactly as before.
 
 ## Streaming
 
-The controller has no stream wrapper. Authorize before you open the stream, count the usage the provider reports at the end, then call `settle()` with those counts and `chunksDelivered`. If the stream fails, call `abort()`. If the reader stops it partway, call `settle()` with the counts you have: the provider still charges for them.
+The controller has no stream wrapper. Authorize before you open the stream, count the usage the provider reports at the end, then call `settle()` with those counts and `chunksDelivered`. If the stream fails, call `abort()`. If the reader stops early, call `settle()` with the counts you have. Incomplete usage costs the higher of the metering estimate and the cost of those counts.
 
 ## What needs TigerBeetle
 
 Without `dryRun`, `createGovernor()` connects to TigerBeetle, and throws `LedgerUnavailableError` when none answers. With `dryRun: true` there is no ledger: policy, PII checks, pricing and the audit chain still run, but no hold is placed at the ledger, a cost center is not debited, `budgetContext()` returns `[]` and `holdTimeoutMs` is absent.
 
 <Callout type="warn">
-Dry-run spend is saved. `settle()` writes the running total to `.usertrust/spend-ledger.json`, and a new controller on the same vault starts from it. After the example, `spend-ledger.json` held `{"budgetSpent":62,...}` and a second controller on that vault reported `99938` remaining. Use a temporary `vaultBase` for tests.
+`settle()` tries to save dry-run spend to `.usertrust/spend-ledger.json`. A new controller on the same vault starts from the saved total. A failed write warns on stderr. After the example, `spend-ledger.json` held `{"budgetSpent":62,...}` and a second controller on that vault reported `99938` remaining. Use a temporary `vaultBase` for tests.
 </Callout>

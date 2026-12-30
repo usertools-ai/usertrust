@@ -75,7 +75,7 @@ The policy engine supports 12 field operators for matching conditions. Each oper
 | `in` | Value is in array |
 | `not_in` | Value is not in array |
 | `contains` | String contains substring |
-| `regex` | Matches regular expression |
+| `regex` | Tests the first 4,096 UTF-16 code units against a regular expression |
 
 See [Policy Operators](/docs/policy/operators) for detailed usage and examples of each operator.
 
@@ -96,9 +96,9 @@ scopePatterns: ["development/**"]        # development and all nested scopes
 scopePatterns: ["*/billing"]             # billing scope in any environment
 ```
 
-If the operator sets no `scope`, a rule with `scopePatterns` never matches — adding a pattern does not "narrow a live rule"; it stays inert until the host declares a matching scope. A request body / `params.params.scope` cannot volunteer one.
+A nonempty `scopePatterns` list requires a matching operator scope. Without one, the rule cannot match. A request body or `params.params.scope` cannot supply it.
 
-If a rule has no `scopePatterns` field, it matches all calls.
+Omit `scopePatterns` or set it to `[]` to apply no scope restriction.
 
 ## Time Windows
 

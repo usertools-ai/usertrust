@@ -51,7 +51,7 @@ if (result.authorization) {
 }
 ```
 
-The adapter speaks AGT's decision vocabulary in both directions: a malformed policy verdict fails closed (deny) with a reserved `runtime_error:*` reason, and a ledger budget denial comes back as `budget_cost_usd_exceeded` — so the decision layer sees a coherent picture.
+The adapter denies a missing or unrecognized policy decision with `runtime_error:policy_output_invalid`. A balance refusal returns `budget_cost_usd_exceeded`, and a usertrust policy refusal returns `usertrust:policy_denied:<reason>`. Other reservation errors propagate.
 
 `settle()` also accepts `cacheReadTokens` and `cacheWriteTokens`, and all four tiers are summed into the ACS `budgets.token_count` counter — pass them on cache-heavy calls or the ledger under-meters. Constructing the evaluator with `mode: "evaluate_only"` returns policy verdicts without placing any hold (`authorization` is always `null`).
 
@@ -62,23 +62,23 @@ Every AGT-side statement below links to the exact line in AGT's own specs and de
 | Concern | AGT (decision layer) | usertrust (enforcement layer) |
 | --- | --- | --- |
 | Role | Stateless policy verdicts (allow / warn / deny / escalate / transform); enforcement is a documented host obligation | Stateful enforcement: ledger holds, settlement, audit, receipts |
-| Budget check timing | Post-action cost governance; its ADR accepts a one-action overshoot | Pre-spend `PENDING` hold; an over-budget call is denied before it executes |
+| Budget check timing | Post-action cost governance; its ADR accepts a one-action overshoot | Refuses a call whose estimate doesn't fit, before it runs. Provider charges can exceed the `PENDING` hold. |
 | Stream governance | Evaluates assembled snapshots; token/chunk-level enforcement is outside its model | Per-chunk hook can cut a stream off mid-flight on anomaly signals |
 | Audit | SHA-256 hash-linked entry chain; several decision-context fields sit outside the canonical hash in spec v1.0 | SHA-256 hash chain + RFC 6962 Merkle proofs + zero-dependency offline verifier |
 | Spend accounting | In-process budget tracking over host-supplied cost estimates and counters | Double-entry two-phase TigerBeetle ledger (`PENDING → POST / VOID`), nine usertoken transfer codes |
-| Local models | n/a in the materials cited on this page | Nominal metering for local endpoints (since v3.0.0) |
+| Local models | n/a in the materials cited on this page | Local models count at the rate you set. Each call costs at least 1 usertoken (local metering since v3.0.0). |
 
 ## Budget Timing: Post-Action vs Pre-Spend
 
 AGT's cost-governance ADR is candid about its post-action design. Among the tradeoffs it lists: "the action that crosses the hard cap still executes (one action overshoot)" ([ADR-0012, line 115](https://github.com/microsoft/agent-governance-toolkit/blob/179843b16eadd48bc9666c05f33a38f009542be1/docs/adr/0012-cost-governance-observability-policies.md#L115)). That is a reasonable tradeoff for an observability-first design — cost data is measured, not estimated — but it means the budget is a rearview mirror at the moment it matters most.
 
-usertrust checks before the money moves. `authorize()` evaluates the policy gate against `budget_remaining_after` — the balance as it would be *after* this call — and denies a single overshooting call pre-spend. If the policy gate passes, the `PENDING` hold itself is enforced by TigerBeetle: the holding account is created with `debits_must_not_exceed_credits`, so an over-budget reservation is rejected atomically by the ledger and surfaced as a hard deny, never forwarded to the provider. See [Two-Phase Spend](/docs/concepts/two-phase-spend).
+`authorize()` checks `budget_remaining_after`, the balance that would remain after reserving the estimate. In ledger mode, TigerBeetle atomically refuses a `PENDING` hold the wallet can't cover (`debits_must_not_exceed_credits`). Actual usage can cost more than the hold. See [Two-Phase Spend](/docs/concepts/two-phase-spend).
 
 ## Streams: Assemble-Then-Judge vs Mid-Stream Cutoff
 
 AGT's specification is explicit that it evaluates whole snapshots: a host must assemble streamed output before the post-call intervention point, and "Enforcement at the token or chunk level is outside this model" ([Agent Control Specification §18, line 406](https://github.com/microsoft/agent-governance-toolkit/blob/179843b16eadd48bc9666c05f33a38f009542be1/policy-engine/spec/SPECIFICATION.md#L406)). By the time the verdict lands, the stream has already been paid for.
 
-usertrust governs the stream while it is running. The streaming wrapper fires a hook on every chunk, and the anomaly detector (token-rate, spend-velocity, and injection-cascade signals) can throw from that hook to abort the stream mid-flight and trip the circuit breaker. The pending hold is then voided — a runaway stream stops costing you tokens at the chunk where it was caught, not at the end.
+With anomaly detection enabled, usertrust checks chunks for signals such as token rate, spend velocity and injection cascades. It can interrupt the stream and request a void. The provider may still charge for the work.
 
 ## Audit: What the Hash Actually Covers
 
@@ -88,13 +88,13 @@ AGT's audit spec (v1.0) keeps its canonical hash over a fixed field set for chai
 
 AGT's limitations doc also draws its own scope line: it is an "audit trail of actions", not an "audit trail of outcomes" ([LIMITATIONS.md, line 135](https://github.com/microsoft/agent-governance-toolkit/blob/179843b16eadd48bc9666c05f33a38f009542be1/docs/LIMITATIONS.md#L135)).
 
-usertrust's audit chain records settled outcomes — actual tokens, actual cost, `settled` status — because settlement is the event. Every event chains from the previous via deterministic canonicalization, Merkle roots follow RFC 6962 with inclusion and consistency proofs, and [`usertrust-verify`](/docs/verify) is a zero-dependency verifier: an auditor can check the whole vault offline, with no usertrust install and nothing to trust but the math.
+For each completed call, usertrust's chain records the cost and settlement status, and the token counts when the provider reports them in full. A non-streaming `llm_call` can say `settled: true` before the ledger confirms the POST. Check related events for the same `transferId`, especially `settlement_ambiguous` and `settlement_shortfall`. Every event chains from the previous via deterministic canonicalization, Merkle roots follow RFC 6962 with inclusion and consistency proofs, and [`usertrust-verify`](/docs/verify) is a zero-dependency verifier: an auditor can check the whole vault offline, with no usertrust install and nothing to trust but the math.
 
 ## Spend Accounting: Who Holds the Ledger
 
 AGT v5 removed a set of Public Preview surfaces precisely because they implied enforcement that did not exist — in its own words, "the ledger always admitted, slashing and quarantine recorded events but enforced nothing" ([BREAKING_CHANGES.md, lines 228–229](https://github.com/microsoft/agent-governance-toolkit/blob/179843b16eadd48bc9666c05f33a38f009542be1/BREAKING_CHANGES.md#L228-L229)). That cleanup is to AGT's credit, and it sharpened the architecture: the ledger is not AGT's job. Its SpendGuard integration guide makes the same point in table form, listing compliance evidence for its in-process `CostGuard` as "None" while pointing at an external cryptographically-audited ledger for that role ([spendguard-integration.md, line 27](https://github.com/microsoft/agent-governance-toolkit/blob/179843b16eadd48bc9666c05f33a38f009542be1/docs/integrations/spendguard-integration.md#L27)).
 
-usertrust is built as that ledger role, natively: real double-entry accounting in TigerBeetle, nine usertoken transfer codes, and a two-phase lifecycle where every token is either settled or voided — never lost in limbo. For local models, where there is no provider invoice, usertrust meters calls in nominal usertokens so the same ledger, anomaly signals, and receipts govern your fleet's local endpoints too.
+usertrust uses double-entry accounting in TigerBeetle with nine usertoken transfer codes. If a POST fails, the charge may already have gone through. Any hold still pending expires. Local endpoints use the same ledger, anomaly signals and receipts.
 
 ## Scope and Disclosure
 
