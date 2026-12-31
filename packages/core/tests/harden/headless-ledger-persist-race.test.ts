@@ -9,16 +9,14 @@
  * value. A regressed total is silently under-counted on restart → overspend.
  *
  * Reconciled fix (RECON #4, mirroring govern.ts): persistSpendLedger writes to a
- * UNIQUE tmp path (`spend-ledger.json.<pid>.<uuid>.tmp`) and refuses to write a
- * value lower than the total already on disk (monotonic guard reads the current
- * on-disk total before committing). The governor persists the LIVE cumulative
- * budgetSpent (not a stale snapshot), so concurrent settles converge on the max.
+ * UNIQUE tmp path (`spend-ledger.json.<pid>.<uuid>.tmp`) and adds what this governor
+ * spent since its last write to the total already on disk, which it reads in the same
+ * turn. The governor persists the LIVE cumulative budgetSpent (not a stale snapshot).
  *
- * The primary adversarial check is the monotonic guard: a lower persist that
- * races/lags behind a higher on-disk total must be dropped, not applied. We
- * simulate a writer that got ahead (another process / a prior run) by putting a
- * higher total on disk, then drive this governor's lower persist and assert the
- * on-disk total never regresses.
+ * The primary adversarial check: a governor whose own total lags behind a higher on-disk
+ * total must not put the lower one down. We simulate a writer that got ahead (another
+ * client / a prior run) by putting a higher total on disk, then drive this governor's
+ * next persist and assert the on-disk total grows by that settle alone.
  */
 
 import { randomUUID } from "node:crypto";
@@ -93,18 +91,17 @@ it("never regresses the on-disk cumulative spend below a higher persisted total"
 		"utf-8",
 	);
 
-	// This governor's LIVE cumulative spend is still tiny; a second settle persists
-	// a value far below `higher`. The monotonic guard must DROP that write so the
-	// on-disk total never regresses.
+	// This governor's LIVE cumulative spend is still tiny. Its second settle must neither
+	// put that lower number down nor be left out: it is added to what the file holds.
 	const a2 = await gov.authorize({
 		model: "claude-sonnet-4-6",
 		estimatedInputTokens: 100,
 		maxOutputTokens: 500,
 	});
-	await gov.settle(a2, { inputTokens: 100, outputTokens: 500 });
+	const second = await gov.settle(a2, { inputTokens: 100, outputTokens: 500 });
 
 	const afterOnDisk = JSON.parse(readFileSync(ledgerPath(), "utf-8")).budgetSpent as number;
-	expect(afterOnDisk).toBe(higher);
+	expect(afterOnDisk).toBe(higher + second.cost);
 
 	await gov.destroy();
 });

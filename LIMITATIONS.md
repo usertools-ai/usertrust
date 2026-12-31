@@ -468,6 +468,12 @@ record: a controller publishes its budget when it starts if none stands, so unti
 lock holder's first append they show the budget of whichever process started
 first.
 
+**Two processes on one vault can lose spending from `spend-ledger.json`.** The clients of
+one process take turns on that file, and each adds what it spent to what the file holds.
+Two processes do not wait for each other: when both write at the same moment, one write
+replaces the other's, and the next start counts less than was spent. Give each process its
+own vault.
+
 **Load ONE copy of usertrust per process, and use a vault from one thread.** The
 shared writer, and the registry that tells a live writer in this process from a
 crashed earlier one, live in the module. Two installed copies of usertrust (two
