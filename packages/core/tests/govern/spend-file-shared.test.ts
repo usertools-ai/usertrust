@@ -115,6 +115,22 @@ describe("several clients on one vault", () => {
 		expect(await next).toBe("ran");
 	});
 
+	it("a third turn waits for the second, also when it comes after the first is over", async () => {
+		let inside = 0;
+		let most = 0;
+		const turn = (ms: number) =>
+			inSpendFileTurn(root, async () => {
+				most = Math.max(most, ++inside);
+				await new Promise((r) => setTimeout(r, ms));
+				inside--;
+			});
+		const [first, second] = [turn(20), turn(300)];
+		await first;
+		await new Promise((r) => setTimeout(r, 20));
+		await Promise.all([second, turn(20)]);
+		expect(most).toBe(1);
+	});
+
 	it("a trust() client and a governor add up too", async () => {
 		const [a, g] = [await spender(), await controller()];
 		await a(60);

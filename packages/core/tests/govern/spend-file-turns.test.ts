@@ -165,6 +165,24 @@ describe("saves that overlap", () => {
 		);
 		expect(onDisk()).toBe(receipts.reduce((sum, r) => sum + r.cost, 0));
 	}, 30_000);
+
+	it("a trust() client and a createGovernor() controller at once", async () => {
+		const c = await client();
+		const gov = await createGovernor({ budget: 100_000, dryRun: true, vaultBase: root });
+		open.push(gov);
+		const auth = await gov.authorize({
+			model: MODEL,
+			estimatedInputTokens: 1000,
+			maxOutputTokens: 500,
+		});
+		slowDisk(1);
+		const [, receipt] = await Promise.all([
+			act(c),
+			gov.settle(auth, { inputTokens: 1000, outputTokens: 400 }),
+		]);
+		expect(receipt.cost).toBeGreaterThan(0);
+		expect(onDisk()).toBe(100 + receipt.cost);
+	}, 30_000);
 });
 
 describe("the limit after a restart", () => {
