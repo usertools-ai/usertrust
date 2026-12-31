@@ -28,3 +28,15 @@ export async function inSpendFileTurn<T>(vaultDir: string, write: () => Promise<
 		if (turns.get(key) === done) turns.delete(key);
 	}
 }
+
+/**
+ * `destroy()`'s one more try for spending no save has put in the file. It waits 2 s at most: behind
+ * a save that hangs it would wait for good, and `destroy()` still has the ledger client to close.
+ */
+export async function saveBeforeClose(save: () => Promise<void>): Promise<void> {
+	let timer: NodeJS.Timeout | undefined;
+	const limit = new Promise<void>((resolve) => {
+		timer = setTimeout(resolve, 2_000);
+	});
+	await Promise.race([save(), limit]).finally(() => clearTimeout(timer));
+}

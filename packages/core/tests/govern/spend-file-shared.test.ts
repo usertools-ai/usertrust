@@ -12,7 +12,7 @@ import { trust } from "../../src/govern.js";
 import { createGovernor } from "../../src/headless.js";
 import { inSpendFileTurn } from "../../src/shared/spend-file.js";
 
-const disk = vi.hoisted(() => ({ failures: 0 }));
+const disk = vi.hoisted(() => ({ failures: 0, held: undefined as Promise<void> | undefined }));
 vi.mock("node:fs/promises", async (original) => {
 	const real = await original<typeof import("node:fs/promises")>();
 	return {
@@ -22,6 +22,7 @@ vi.mock("node:fs/promises", async (original) => {
 				disk.failures--;
 				throw new Error("disk full");
 			}
+			if (to.endsWith("spend-ledger.json")) await disk.held;
 			return real.rename(from, to);
 		},
 	};
@@ -58,6 +59,7 @@ async function controller() {
 
 beforeEach(() => {
 	disk.failures = 0;
+	disk.held = undefined;
 	root = join(tmpdir(), `spend-file-${randomUUID()}`);
 	mkdirSync(join(root, ".usertrust"), { recursive: true });
 	vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -140,6 +142,60 @@ describe("one client", () => {
 		await other(5);
 		await spend(20);
 		expect(onDisk()).toBe(3 * one + 5);
+	});
+
+	it.each([
+		["trust()", spender],
+		["createGovernor()", controller],
+	])(
+		"%s: a last write that failed is tried once more when the client is closed",
+		async (_name, make) => {
+			const spend = await make();
+			await spend(20);
+			const one = onDisk();
+			expect(one).toBeGreaterThan(0);
+			disk.failures = 1;
+			await spend(20);
+			expect(onDisk()).toBe(one);
+			await open.at(-1)?.destroy();
+			expect(onDisk()).toBe(2 * one);
+		},
+	);
+
+	it.each([
+		["trust()", spender],
+		["createGovernor()", controller],
+	])(
+		"%s: closing it does not wait for good behind a write that hangs",
+		async (_name, make) => {
+			const spend = await make();
+			const mine = open.at(-1);
+			disk.failures = 1;
+			await spend(20);
+			const other = await spender();
+			let release = () => {};
+			disk.held = new Promise((r) => {
+				release = r;
+			});
+			const hanging = other(5);
+			await new Promise((r) => setTimeout(r, 200));
+			const closed = Promise.resolve(mine?.destroy()).then(() => "closed");
+			const late = new Promise((r) => setTimeout(r, 10_000, "still waiting"));
+			const how = await Promise.race([closed, late]);
+			release();
+			await hanging;
+			expect(how).toBe("closed");
+		},
+		30_000,
+	);
+
+	it.each([
+		["trust()", spender],
+		["createGovernor()", controller],
+	])("%s: closing it writes nothing when it spent nothing", async (_name, make) => {
+		await make();
+		await open.at(-1)?.destroy();
+		expect(existsSync(file())).toBe(false);
 	});
 
 	it.each([

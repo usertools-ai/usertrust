@@ -163,7 +163,7 @@ import { CircuitBreakerRegistry } from "./resilience/circuit.js";
 import { isRealAbortSignal } from "./shared/abort-signal.js";
 import { DEFAULT_BUDGET, LEDGER_HOLD_TIMEOUT_MS, VAULT_DIR } from "./shared/constants.js";
 import { mkdirPrivate, PRIVATE_FILE_MODE, securePrivateVault } from "./shared/private-fs.js";
-import { inSpendFileTurn } from "./shared/spend-file.js";
+import { inSpendFileTurn, saveBeforeClose } from "./shared/spend-file.js";
 import { isPersistableSpend } from "./shared/spend-guard.js";
 import { governorVaultBase } from "./shared/vault-base.js";
 
@@ -4739,6 +4739,11 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						process.removeListener("beforeExit", beforeExitHandler);
 						beforeExitHandler = null;
 					}
+				},
+				// The last save failed and no call came after it to make up for it.
+				async () => {
+					if (budgetSpent > Math.max(recordedSpent, loadedSpent))
+						await saveBeforeClose(persistSpend);
 				},
 				// Void any remaining pending transfers (best-effort).
 				// TigerBeetle auto-voids pending transfers after 300s, but

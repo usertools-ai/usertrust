@@ -472,7 +472,9 @@ first.
 one process take turns on that file, and each adds what it spent to what the file holds.
 Two processes do not wait for each other: when both write at the same moment, one write
 replaces the other's, and the next start counts less than was spent. Give each process its
-own vault.
+own vault. The turns have a cost: a save that hangs (a disk or network folder that stops
+answering) holds back every later call on that vault in the same process, whichever client
+makes it, until the save returns.
 
 **Load ONE copy of usertrust per process, and use a vault from one thread.** The
 shared writer, and the registry that tells a live writer in this process from a

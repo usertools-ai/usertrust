@@ -187,7 +187,7 @@ import {
 	principalLedgerTags,
 } from "./shared/principal.js";
 import { mkdirPrivate, PRIVATE_FILE_MODE, securePrivateVault } from "./shared/private-fs.js";
-import { inSpendFileTurn } from "./shared/spend-file.js";
+import { inSpendFileTurn, saveBeforeClose } from "./shared/spend-file.js";
 import { isPersistableSpend } from "./shared/spend-guard.js";
 import type { EndpointInfo, TrustConfig, TrustReceipt } from "./shared/types.js";
 import { TrustConfigSchema } from "./shared/types.js";
@@ -1835,6 +1835,10 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 		// rejects with what a step threw only once the last has run, so the TigerBeetle client
 		// is always closed.
 		await runTeardownSteps([
+			// The last save failed and no settle came after it to make up for it.
+			async () => {
+				if (budgetSpent > recordedSpent) await saveBeforeClose(persistSpend);
+			},
 			async () => {
 				// A terminal still in flight: its void is its own, or the engine sweep's below
 				// (which also reaches this hold: its engine entry goes only when its own void
