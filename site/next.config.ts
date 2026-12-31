@@ -18,6 +18,13 @@ const nextConfig: NextConfig = {
 				destination: "https://github.com/usertools-ai/usertrust",
 				permanent: false,
 			},
+			{
+				// Only the start page, and only on that host: its receipts, evidence and docs stay where they are.
+				source: "/",
+				has: [{ type: "host", value: "verify.usertrust.ai" }],
+				destination: "https://usertrust.ai/",
+				permanent: false,
+			},
 		];
 	},
 	/*
