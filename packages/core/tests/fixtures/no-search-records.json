@@ -34,7 +34,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 11
@@ -60,7 +60,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -114,7 +114,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 11
@@ -140,7 +140,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -194,7 +194,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 11
@@ -220,7 +220,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -275,7 +275,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 11
@@ -301,7 +301,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"chunksDelivered": 3,
 					"endpointClass": "cloud",
@@ -357,7 +357,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 11
@@ -383,7 +383,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"chunksDelivered": 3,
 					"endpointClass": "cloud",
@@ -438,7 +438,7 @@
 					"cacheReadPer1k": 0,
 					"cacheWritePer1k": 0
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1"
 		},
@@ -463,7 +463,7 @@
 						"cacheReadPer1k": 0,
 						"cacheWritePer1k": 0
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "local",
 					"costBasis": "nominal",
@@ -501,7 +501,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1"
 		},
@@ -520,7 +520,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -564,7 +564,7 @@
 					"cacheReadPer1k": 3,
 					"cacheWritePer1k": 37.5
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1"
 		},
@@ -589,7 +589,7 @@
 						"cacheReadPer1k": 3,
 						"cacheWritePer1k": 37.5
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -633,7 +633,7 @@
 					"cacheReadPer1k": 12.5,
 					"cacheWritePer1k": 25
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 7
@@ -659,7 +659,7 @@
 						"cacheReadPer1k": 12.5,
 						"cacheWritePer1k": 25
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -713,7 +713,7 @@
 					"cacheReadPer1k": 12.5,
 					"cacheWritePer1k": 25
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 7
@@ -739,7 +739,7 @@
 						"cacheReadPer1k": 12.5,
 						"cacheWritePer1k": 25
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",
@@ -794,7 +794,7 @@
 					"cacheReadPer1k": 12.5,
 					"cacheWritePer1k": 25
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 7
@@ -820,7 +820,7 @@
 						"cacheReadPer1k": 12.5,
 						"cacheWritePer1k": 25
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"chunksDelivered": 2,
 					"endpointClass": "cloud",
@@ -875,7 +875,7 @@
 					"cacheReadPer1k": 0,
 					"cacheWritePer1k": 0
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1"
 		},
@@ -900,7 +900,7 @@
 						"cacheReadPer1k": 0,
 						"cacheWritePer1k": 0
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "local",
 					"costBasis": "nominal",
@@ -944,7 +944,7 @@
 					"cacheReadPer1k": 12.5,
 					"cacheWritePer1k": 25
 				},
-				"tableVersion": "2026-12-28"
+				"tableVersion": "<table>"
 			},
 			"chargeFormula": "exact-ceil-1",
 			"postedCost": 7
@@ -970,7 +970,7 @@
 						"cacheReadPer1k": 12.5,
 						"cacheWritePer1k": 25
 					},
-					"pricingTableVersion": "2026-12-28",
+					"pricingTableVersion": "<table>",
 					"chargeFormula": "exact-ceil-1",
 					"endpointClass": "cloud",
 					"costBasis": "usd-proxy",

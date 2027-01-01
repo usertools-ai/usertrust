@@ -26,8 +26,8 @@ function makeCloudConfig(): TrustConfig {
 }
 
 describe("PRICING_TABLE", () => {
-	it("contains 88 models", () => {
-		expect(Object.keys(PRICING_TABLE)).toHaveLength(88);
+	it("contains 96 models", () => {
+		expect(Object.keys(PRICING_TABLE)).toHaveLength(96);
 	});
 
 	it("all rates are positive", () => {
@@ -422,7 +422,10 @@ describe("PRICING_TABLE_VERSION", () => {
 		// until then each was priced at the fallback rate.
 		// 2026-12-28: claude-opus-5-6 ($4 / $20 / $0.20 hit / $5 and $8 writes) and claude-sonnet-5-6 ($2 / $10 / $0.10 hit /
 		// $2.50 and $4 writes) added at their published rates; until then both ids were priced at the fallback rate.
-		expect(PRICING_TABLE_VERSION).toBe("2026-12-28");
+		// 2027-01-01: gemini-3.8-flash added and gemini-2.5-pro moved to it (15 / 75 / 1.5, Google's price from that day);
+		// gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon and gemini-helium added at their published rates; grok-4,
+		// grok-4-latest and grok-4-fast added at the rate xAI billed for them. The eight new ids were at the fallback rate.
+		expect(PRICING_TABLE_VERSION).toBe("2027-01-01");
 	});
 });
 
@@ -446,6 +449,10 @@ describe("xAI rows (published model pricing, retrieved 2026-11-02)", () => {
 		"grok-4-fast-reasoning": [1.25, 0.2, 2.5],
 		"grok-4-fast-non-reasoning": [1.25, 0.2, 2.5],
 		"grok-code-fast-1": [1.25, 0.2, 2.5],
+		// Not from a price page: what xAI's API billed for these ids on 2026-12-28. The long tier is grok-4.3's, not measured.
+		"grok-4": [1.25, 0.2, 2.5],
+		"grok-4-latest": [1.25, 0.2, 2.5],
+		"grok-4-fast": [1.25, 0.2, 2.5],
 	};
 
 	for (const [id, [inp, cached, out]] of Object.entries(PUBLISHED)) {
@@ -494,9 +501,32 @@ describe("xAI rows (published model pricing, retrieved 2026-11-02)", () => {
 		}
 	});
 
-	it("leaves grok-3-mini and bare grok-4 unpriced (not on xAI's retirement notice)", () => {
+	it("prices grok-4, grok-4-latest and grok-4-fast as the whole grok-4.3 row", () => {
+		for (const id of ["grok-4", "grok-4-latest", "grok-4-fast"]) {
+			expect(PRICING_TABLE[id], id).toStrictEqual(PRICING_TABLE["grok-4.3"]);
+		}
+	});
+
+	it("leaves grok-3-mini unpriced (not on xAI's retirement notice)", () => {
 		expect(PRICING_TABLE["grok-3-mini"]).toBeUndefined();
-		expect(PRICING_TABLE["grok-4"]).toBeUndefined();
+		expect(getModelRates("grok-3-mini")).toBe(FALLBACK_RATE);
+	});
+});
+
+describe("Gemini ids answered by a newer model carry that model's row", () => {
+	it("gemini-2.5-pro is priced as gemini-3.8-flash, gemini-2.5-flash as gemini-3.5-flash-lite", () => {
+		expect(PRICING_TABLE["gemini-2.5-pro"]).toStrictEqual(PRICING_TABLE["gemini-3.8-flash"]);
+		expect(PRICING_TABLE["gemini-2.5-flash"]).toStrictEqual(PRICING_TABLE["gemini-3.5-flash-lite"]);
+	});
+
+	it("a longer or neighbouring id does not take the new rows", () => {
+		for (const id of [
+			"gemini-3.8-flash-lite",
+			"gemini-3.8-flash-preview",
+			"gemini-4-hydrogen-latest",
+		]) {
+			expect(getModelRates(id), id).toBe(FALLBACK_RATE);
+		}
 	});
 });
 
@@ -746,7 +776,9 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	// ordinary input plus an hourly STORAGE charge, which this model does not carry
 	// (D6), so cacheWritePer1k is omitted rather than guessed.
 	"gemini-2.5-flash": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
-	"gemini-2.5-pro": { inputPer1k: 12.5, outputPer1k: 100, cacheReadPer1k: 1.25 },
+	// Answered by gemini-3.8-flash: $1.50 / $7.50 / $0.15 per MTok, Google's price for it from January 1, 2027.
+	"gemini-2.5-pro": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 1.5 },
+	"gemini-3.8-flash": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 1.5 },
 	"gemini-3.1-pro-preview": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
 
 	// Mistral Large 4 (docs.mistral.ai/models/mistral-large-4-0, retrieved 2026-12-21): the page lists
@@ -760,6 +792,34 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	// No published cache pricing for these models — both cache fields omitted.
 	"deepseek-chat": { inputPer1k: 2.8, outputPer1k: 4.2 },
 	"deepseek-reasoner": { inputPer1k: 2.8, outputPer1k: 4.2 },
+	// The rate xAI's API billed for these three ids on 2026-12-28; the long tier is the grok-4.3 row's.
+	"grok-4": {
+		inputPer1k: 12.5,
+		outputPer1k: 25,
+		cacheReadPer1k: 2,
+		longPrompt: {
+			thresholdTokens: 199_999,
+			rates: { inputPer1k: 25, outputPer1k: 50, cacheReadPer1k: 4 },
+		},
+	},
+	"grok-4-latest": {
+		inputPer1k: 12.5,
+		outputPer1k: 25,
+		cacheReadPer1k: 2,
+		longPrompt: {
+			thresholdTokens: 199_999,
+			rates: { inputPer1k: 25, outputPer1k: 50, cacheReadPer1k: 4 },
+		},
+	},
+	"grok-4-fast": {
+		inputPer1k: 12.5,
+		outputPer1k: 25,
+		cacheReadPer1k: 2,
+		longPrompt: {
+			thresholdTokens: 199_999,
+			rates: { inputPer1k: 25, outputPer1k: 50, cacheReadPer1k: 4 },
+		},
+	},
 	// Retired xAI slugs billed at grok-4.3 pricing (xAI retirement notice, May 15, 2026).
 	"grok-3": {
 		inputPer1k: 12.5,
@@ -935,6 +995,10 @@ const AUDITED_RATES: Record<string, ModelRates> = {
 	"gemini-3.5-flash-lite": { inputPer1k: 3, outputPer1k: 25, cacheReadPer1k: 0.3 },
 	"gemini-3.1-flash-lite": { inputPer1k: 2.5, outputPer1k: 15, cacheReadPer1k: 0.25 },
 	"gemini-3.1-pro-preview-customtools": { inputPer1k: 20, outputPer1k: 120, cacheReadPer1k: 2 },
+	"gemini-4-hydrogen": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 0.75 },
+	"gemini-4-neon": { inputPer1k: 30, outputPer1k: 150, cacheReadPer1k: 1.5 },
+	"gemini-4-carbon": { inputPer1k: 40, outputPer1k: 200, cacheReadPer1k: 2 },
+	"gemini-helium": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 0.75 },
 	"mistral-large-4": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 	"mistral-large-4-0": { inputPer1k: 7, outputPer1k: 21, cacheReadPer1k: 0.7 },
 };

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { trust } from "../../src/govern.js";
+import { PRICING_TABLE_VERSION } from "../../src/ledger/pricing.js";
 import type { TrustReceipt } from "../../src/shared/types.js";
 import {
 	anthropicClient,
@@ -185,6 +186,9 @@ function stable(value: unknown, vault: string): unknown {
 			if (key === "timestamp") return "<time>";
 			if (key === "auditHash") return "<hash>";
 			if (key === "chainPath" && typeof v === "string") return v.replace(vault, "<vault>");
+			// The table in use, by its version: that moves with every price change. Any other value stays and fails.
+			if ((key === "tableVersion" || key === "pricingTableVersion") && v === PRICING_TABLE_VERSION)
+				return "<table>";
 			return v;
 		}),
 	);

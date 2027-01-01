@@ -21,6 +21,7 @@ import {
 	type SettleParams,
 	type UnheldSettlementParams,
 } from "../../src/headless.js";
+import { PRICING_TABLE_VERSION } from "../../src/ledger/pricing.js";
 import { VAULT_DIR } from "../../src/shared/constants.js";
 import {
 	asEngine,
@@ -128,6 +129,9 @@ function stable(value: unknown): unknown {
 			if (key === "timestamp") return "<time>";
 			if (key === "createdAt") return "<time>";
 			if (key === "auditHash") return "<hash>";
+			// The table in use, by its version: that moves with every price change. Any other value stays and fails.
+			if ((key === "tableVersion" || key === "pricingTableVersion") && v === PRICING_TABLE_VERSION)
+				return "<table>";
 			return v;
 		}),
 	);

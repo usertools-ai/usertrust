@@ -10,12 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The usertrust logo is redrawn.** The name is larger, heavier and centred, and the shape is slightly longer. The dashboard's header, its opening animation, its browser tab icon and the README show the new drawing.
+- **`gemini-2.5-pro` is priced as `gemini-3.8-flash`, the model that now answers it: input costs more, output costs less.** Per million tokens, input goes up from $1.25 to $1.50, output goes down from $10 to $7.50, and cached input goes up from $0.125 to $0.15. On 2026-12-29 Google answered requests for `gemini-2.5-pro` with `gemini-3.8-flash`, and these are the prices Google publishes for that model starting January 1, 2027. The price is that of the model that answers, not one taken from a bill we measured. A call with a long prompt and a short answer now costs more, and a call with a long answer costs less. Receipts already written keep the rates and the cost they recorded, and still verify. `gemini-2.5-flash`, which `gemini-3.5-flash-lite` answered on the same day, does not change: the two already had the same price.
 
 ### Fixed
 
 - **Verifying a vault while a process writes to it no longer reports tampering.** A record is appended first and the head sidecar (`events.jsonl.meta`) is updated second, so a check that landed between the two, or that read a record appended after it had read the sidecar, reported `anchor mismatch` (truncation) on an honest log. `usertrust verify`, `usertrust-verify`, `health`, `inspect`, the markdown export and the dashboard now read the sidecar first and the log up to its size at that moment, and look again for a moment when the last record is not in the sidecar yet. If it still is not, the result is a state of its own, `NOT SEALED`: not verified (`valid: false`, and exit 1 from `usertrust verify` and `usertrust-verify`), with no error listed and the record named in `unsealedTail: { sequence }`. A script that takes an empty `errors` list for a pass must read `valid` instead. Two or more records ahead, a different hash, or a log shorter than its sidecar fail with the same errors as before. So does one extra record anywhere but at the end of `events.jsonl`, the only file the writer appends to. In this state `usertrust health` never reads `healthy`: its level is `not sealed yet` (a worse level found elsewhere is kept) and its score is at least 30, so a script that alerts only on `critical` must also read `chainIntegrity`, which is `false`. `usertrust report` stays UNVERIFIED (exit 2) and `usertrust export` stays BROKEN, and both give the reason. What the state cannot tell apart is in [LIMITATIONS.md](LIMITATIONS.md), section 8.
 
 - **A non-streamed Claude call with prompt caching was recorded with no cached tokens.** Since 3.3.0, `trust()` and the exported `fromProviderResponse()` read a reply that carries `output_tokens_details` as one from OpenAI's Responses API. Anthropic sends that field too, so such a reply lost its cache reads and cache writes. **What to look for: a receipt for a non-streamed Claude call that shows zero cached tokens although the reply reported some. Its recorded cost is too low, and the budget let more through than it should.** The receipt still verifies, because it records what was counted. Streamed calls are right. For example, a `claude-sonnet-5` reply with 2 input tokens, 500 output tokens, 418,007 cache reads and 1,703 one-hour cache writes was recorded at 51 usertokens and is now recorded at 955. Records already written are not changed. From this release on, the same calls cost more on the receipt and use up a budget sooner.
+- **Eight models are priced at their own rates, not at the unknown-model rate; `PRICING_TABLE_VERSION` is `2027-01-01`.** None of them had a row, so until now a call to one was counted at the unknown-model rate: $25 per million input tokens and $125 per million output tokens, with cached tokens counted as fresh input at $25. That is 6 to 20 times the input price and 6 to 50 times the output price, so a budget ran out far too early. **What a user sees: the same call now costs less, and a budget lasts longer.** Receipts already written keep the cost they recorded. Dollars per million tokens, old to new:
+
+  | Model | Input | Output | Cached input |
+  |---|---|---|---|
+  | `gemini-3.8-flash` | 25 to 1.50 | 125 to 7.50 | 25 to 0.15 |
+  | `gemini-4-hydrogen` | 25 to 1.50 | 125 to 7.50 | 25 to 0.075 |
+  | `gemini-4-neon` | 25 to 3.00 | 125 to 15.00 | 25 to 0.15 |
+  | `gemini-4-carbon` | 25 to 4.00 | 125 to 20.00 | 25 to 0.20 |
+  | `gemini-helium` | 25 to 1.50 | 125 to 7.50 | 25 to 0.075 |
+  | `grok-4` | 25 to 1.25 | 125 to 2.50 | 25 to 0.20 |
+  | `grok-4-latest` | 25 to 1.25 | 125 to 2.50 | 25 to 0.20 |
+  | `grok-4-fast` | 25 to 1.25 | 125 to 2.50 | 25 to 0.20 |
+
+  The Gemini rates are from Google's pricing page; the `gemini-3.8-flash` ones are those it lists starting January 1, 2027. The three Grok rates are what xAI's API billed for these ids on 2026-12-28, the same as `grok-4.3`, and are not taken from a price page. For a prompt of 200,000 tokens or more they double, as `grok-4.3`'s do; that step was not measured. Google says that from 2027-01-12 a cache write on Gemini 4 models costs 1.25 times the input price; the table does not carry that, so a cache write is counted at the input price. `grok-3-mini` still has no row. The Claude Code plugin's copy of the table has the same prices.
 
 ## [6.2.0] - 2026-12-29
 

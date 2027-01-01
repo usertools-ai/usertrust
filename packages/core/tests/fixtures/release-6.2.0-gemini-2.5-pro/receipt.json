@@ -1,0 +1,37 @@
+{
+	"transferId": "tx_my9ad5wb_80e88ebe",
+	"cost": 160,
+	"budgetRemaining": 999840,
+	"auditHash": "4df79481388908dddf4f25f34a988bb5957e3c89c5bc5b07ceb6e5541eb680f8",
+	"chainPath": ".usertrust/audit",
+	"receiptUrl": null,
+	"settled": true,
+	"model": "gemini-2.5-pro",
+	"provider": "google",
+	"timestamp": "2026-12-29T22:36:55.845Z",
+	"usageSource": "provider",
+	"usage": {
+		"inputTokens": 4000,
+		"outputTokens": 1000,
+		"cacheReadTokens": 8000,
+		"cacheWriteTokens": 0
+	},
+	"endpoint": {
+		"class": "cloud",
+		"runtime": "unknown"
+	},
+	"meter": {
+		"costBasis": "usd-proxy",
+		"rateSource": "table"
+	},
+	"pricing": {
+		"appliedRates": {
+			"inputPer1k": 12.5,
+			"outputPer1k": 100,
+			"cacheReadPer1k": 1.25,
+			"cacheWritePer1k": 12.5
+		},
+		"tableVersion": "2026-12-28"
+	},
+	"chargeFormula": "exact-ceil-1"
+}

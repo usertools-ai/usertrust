@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readLedgerEvents } from "usertrust";
+import { PRICING_TABLE_VERSION, readLedgerEvents } from "usertrust";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashKey } from "../src/config.js";
 import { createUsertrustServer, type UsertrustServer } from "../src/server.js";
@@ -39,6 +39,9 @@ function stable(value: unknown): unknown {
 			if (key === "transferIdHash" || key === "auditHash") return "<hash>";
 			if (key === "timestamp" || key === "createdAt") return "<time>";
 			if (key === "expiresInMs") return "<life>";
+			// The table in use, by its version: that moves with every price change. Any other value stays and fails.
+			if ((key === "tableVersion" || key === "pricingTableVersion") && v === PRICING_TABLE_VERSION)
+				return "<table>";
 			return v;
 		}),
 	);
