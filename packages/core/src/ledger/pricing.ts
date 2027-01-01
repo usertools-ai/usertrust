@@ -446,10 +446,10 @@ export const PRICING_TABLE: Record<string, ModelRates> = {
 	// so this row is that model's. It is the answering model's price, not a bill we measured for this id. Until table
 	// version 2027-01-01 it was 12.5 / 100 / 1.25, Gemini 2.5 Pro's own price.
 	"gemini-2.5-pro": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 1.5 },
-	// Google's pricing page (same address as below, read 2026-11-17), Standard tab, paid tier, per 1M tokens: $1.50 input,
+	// Google's pricing page (same address as below, read 2027-01-01), Standard tab, paid tier, per 1M tokens: $1.50 input,
 	// $7.50 output (thinking tokens included), $0.15 cached input, each "starting January 1, 2027"; no prompt-size step.
-	// The page gives only the date; we take it to be 2027-01-01T08:00Z, midnight Pacific time. Before that instant this
-	// row and `gemini-2.5-pro` are above the published price ($0.75 / $3.75 / $0.075 through December 31, 2026).
+	// The page gives only the date; we take it to be 2027-01-01T08:00Z, midnight Pacific time. Before that instant the
+	// published price was $0.75 / $3.75 / $0.075, and this row and `gemini-2.5-pro` were above it.
 	"gemini-3.8-flash": { inputPer1k: 15, outputPer1k: 75, cacheReadPer1k: 1.5 },
 	// Google publishes this model only as `gemini-3.1-pro-preview` ("Gemini 3.1 Pro
 	// Preview" on ai.google.dev/gemini-api/docs/pricing, retrieved 2026-10-28). Until
