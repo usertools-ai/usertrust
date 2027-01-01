@@ -78,34 +78,70 @@ export const KIT_SHA256: ReadonlyArray<{ sha256: string; kit: string }> = [
 	},
 	{
 		sha256: "875022ea41c74041947a74cd611d0d4e084975a71e534c681e146a4612a1f98f",
+		kit: "images/favicon.svg (retired)",
+	},
+	{
+		sha256: "15c4ac249f644c0a86aeab32483bd0f09e6d142ad929bed4be3bc52fa122c4bb",
+		kit: "images/favicon.svg (retired)",
+	},
+	{
+		sha256: "f76dd615d9763cb5ed2e75d7677d04df26e6aebc4fc66667d6b2084b0c29074f",
 		kit: "images/favicon.svg",
 	},
 	{
 		sha256: "653c4d87654b7aeaaedaef4c68aeef3cd7054f4fccab5483c1545c0d33ede3e9",
+		kit: "images/brand-mark-usertools-signature-4x.png (retired)",
+	},
+	{
+		sha256: "5f5319f0b7f53bd751d5bf131c64e6f9f4ff297eb200f81999317e1137fbceb5",
 		kit: "images/brand-mark-usertools-signature-4x.png",
 	},
 	{
 		sha256: "c29cd1b3eb7c50e2d188a62a3f053498a983cdcd5c1e7cca25e6f5ac915ca187",
+		kit: "images/brand-mark-usertools-signature-2x.png (retired)",
+	},
+	{
+		sha256: "43342c9eff811483b40d08748e841ebe0269d5fe2615b6b3667c64ae138f413f",
 		kit: "images/brand-mark-usertools-signature-2x.png",
 	},
 	{
 		sha256: "6110931e1bfaea749872b3d4cea5c17eea752bf8fe2757240cf39b89202d2e98",
+		kit: "images/brand-mark-usertrust-signature-4x.png (retired)",
+	},
+	{
+		sha256: "f1706525be10068b06fd0619fb2826ba599724f46c924cc1d304ae0dc7aaa95b",
 		kit: "images/brand-mark-usertrust-signature-4x.png",
 	},
 	{
 		sha256: "d297ac9f8df8cbef708cb979bbde35bee289efcb39e37d1372e151f43951d274",
+		kit: "images/brand-mark-userintel-signature-4x.png (retired)",
+	},
+	{
+		sha256: "94e69b3713ae847737cfe9d7ebcfbd38994516cdfc18b7cb41cce15d058e50c6",
 		kit: "images/brand-mark-userintel-signature-4x.png",
 	},
 	{
 		sha256: "4facc7e1f5bf02cfb8aeab453eb60ce04f15d15e4e9f0bc83fe41e8ac1390b3d",
+		kit: "images/brand-mark-usermemory-signature-4x.png (retired)",
+	},
+	{
+		sha256: "50d33929f146f5a2cb35027659f8f51edebc9e1d05593414ec1841b119a3a7e8",
 		kit: "images/brand-mark-usermemory-signature-4x.png",
 	},
 	{
 		sha256: "d6af6342077c38e93c6c1caab569cf5196327516d0d7cb85598c9e2cbb57b14d",
+		kit: "images/brand-mark-userbank-signature-4x.png (retired)",
+	},
+	{
+		sha256: "6604f001eec6e011f314cac64ed24bccf750bd7f81195eb1d6ff88b0b6504e7b",
 		kit: "images/brand-mark-userbank-signature-4x.png",
 	},
 	{
 		sha256: "9b9c964e71fc241482abc8c6d0aa3d887f9c9de30526d50a53ac24d0ded2c6e3",
+		kit: "images/brand-mark-usertokens-signature-4x.png (retired)",
+	},
+	{
+		sha256: "05ae58f48ac4c0ab5af5c708bd501599b6566f7c9fd26edcee91c861c2169e6c",
 		kit: "images/brand-mark-usertokens-signature-4x.png",
 	},
 	{
@@ -261,8 +297,8 @@ test("the brand exception is exactly the mark and its licence, and nothing besid
 });
 
 test("every denylist entry is a sha256 with a kit path, and the list holds the brand images", () => {
-	assert.equal(KIT_SHA256.length, 26, "the kit's 20 non-font files, plus six retired files");
-	assert.equal(new Set(KIT_SHA256.map((row) => row.sha256)).size, 26, "no hash listed twice");
+	assert.equal(KIT_SHA256.length, 35, "the kit's 20 non-font files, plus fifteen retired files");
+	assert.equal(new Set(KIT_SHA256.map((row) => row.sha256)).size, 35, "no hash listed twice");
 	for (const { sha256, kit } of KIT_SHA256) {
 		assert.match(sha256, /^[0-9a-f]{64}$/, `${kit}: a sha256 in hex`);
 		assert.ok(kit.length > 0 && !kit.startsWith("fonts/"), `${sha256}: a non-font kit path`);
@@ -294,7 +330,7 @@ test("every denylist entry is a sha256 with a kit path, and the list holds the b
 	const favicon = KIT_SHA256.find((row) => row.kit === "images/favicon.svg");
 	assert.equal(
 		favicon?.sha256,
-		"875022ea41c74041947a74cd611d0d4e084975a71e534c681e146a4612a1f98f",
+		"f76dd615d9763cb5ed2e75d7677d04df26e6aebc4fc66667d6b2084b0c29074f",
 		"the kit's current favicon is denylisted",
 	);
 });
@@ -321,15 +357,19 @@ test("no tracked file is an exact copy of a kit file, by its bytes", () => {
  * folder (say `site/public/logo.svg`) would pass the byte check. Pinned equal to the hash in
  * `packages/ui/tests/brand-mark.test.ts`.
  */
-export const MARK_SHA256 = "e1136ed9518bbc08d6d92259ac9575b536c28c88c6261698ee2e250962f5c2b7";
+export const MARK_SHA256 = "28e4f9e6db514c8a0c01ba832f7002f7bd1a844a99b50d5f51b7fc23b60585aa";
+/** The mark this repository held until December 2026: it is still a brand file, so a copy of it fails too. */
+const RETIRED_MARK_SHA256 = "e1136ed9518bbc08d6d92259ac9575b536c28c88c6261698ee2e250962f5c2b7";
 
-/** Each of `paths`, other than the allowed mark itself, whose bytes are the mark's. */
+/** Each of `paths`, other than the allowed mark itself, whose bytes are the mark's, or the retired mark's. */
 export function markCopies(
 	paths: readonly string[],
 	hashOf: (path: string) => string = sha256Of,
 ): string[] {
 	return paths.filter(
-		(path) => path !== "packages/ui/brand/usertrust-mark.svg" && hashOf(path) === MARK_SHA256,
+		(path) =>
+			path !== "packages/ui/brand/usertrust-mark.svg" &&
+			[MARK_SHA256, RETIRED_MARK_SHA256].includes(hashOf(path)),
 	);
 }
 
@@ -353,6 +393,10 @@ test("the usertrust mark exists exactly once: no tracked file elsewhere is a byt
 	assert.deepEqual(
 		markCopies(["site/public/logo.svg", "packages/ui/brand/usertrust-mark.svg"], () => MARK_SHA256),
 		["site/public/logo.svg"],
+	);
+	assert.deepEqual(
+		markCopies(["docs/old-logo.svg"], () => RETIRED_MARK_SHA256),
+		["docs/old-logo.svg"],
 	);
 });
 

@@ -27,15 +27,15 @@ describe("the dashboard's tab icon", () => {
 	it("is the mark cropped to its left square: only the root viewBox differs", () => {
 		const chip = cropMarkToChip(mark);
 		expect(chip).not.toBe(mark);
-		expect(chip.replace('viewBox="0 0 256 256"', 'viewBox="0 0 942 256"')).toBe(mark);
+		expect(chip.replace('viewBox="0 0 256 256"', 'viewBox="0 0 987 256"')).toBe(mark);
 		// the gold chip is the first path, and the name's pill starts at x = 276, outside the crop
 		expect(chip).toContain('fill="#E8B54B"');
-		expect(chip).toContain("M344.92 0H814");
+		expect(chip).toContain("M344.92 0H795");
 	});
 
 	it("refuses a mark whose box is not the one the crop was cut for", () => {
 		expect(() =>
-			cropMarkToChip(mark.replace('viewBox="0 0 942 256"', 'viewBox="0 0 900 256"')),
+			cropMarkToChip(mark.replace('viewBox="0 0 987 256"', 'viewBox="0 0 900 256"')),
 		).toThrow(/chip crop was cut for that box/);
 	});
 
