@@ -163,6 +163,7 @@ import { CircuitBreakerRegistry } from "./resilience/circuit.js";
 import { isRealAbortSignal } from "./shared/abort-signal.js";
 import { DEFAULT_BUDGET, LEDGER_HOLD_TIMEOUT_MS, VAULT_DIR } from "./shared/constants.js";
 import { mkdirPrivate, PRIVATE_FILE_MODE, securePrivateVault } from "./shared/private-fs.js";
+import { inSpendFileTurn, saveBeforeClose } from "./shared/spend-file.js";
 import { isPersistableSpend } from "./shared/spend-guard.js";
 import { governorVaultBase } from "./shared/vault-base.js";
 
@@ -1186,14 +1187,12 @@ async function loadSpendLedger(vaultBase: string): Promise<number> {
 	return value;
 }
 
-async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promise<void> {
-	// Never persist a value that would brick the vault (see `isPersistableSpend`): the counter stays in memory, loudly.
-	if (!isPersistableSpend(budgetSpent)) {
-		process.stderr.write(
-			`[usertrust] refusing to persist session spend ${String(budgetSpent)}: not a representable count; the vault's spend-ledger.json keeps its last value\n`,
-		);
-		return;
-	}
+/** Returns whether what was `added` is now in the vault; a failure is reported on stderr. */
+async function persistSpendLedger(
+	vaultBase: string,
+	budgetSpent: number,
+	added: number,
+): Promise<boolean> {
 	const dir = join(vaultBase, VAULT_DIR);
 	const ledgerPath = join(dir, "spend-ledger.json");
 	// Hardening (RECON #4): UNIQUE tmp path per write. A fixed
@@ -1206,16 +1205,19 @@ async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promi
 		if (!existsSync(dir)) {
 			mkdirPrivate(dir);
 		}
-		// MONOTONIC guard (RECON #4): cumulative spend must never regress on disk.
-		// A stale/racing writer carrying a lower budgetSpent must not "un-spend"
-		// money that another writer already recorded. Skip the write if the
-		// persisted value is already >= ours.
-		const existing = await loadSpendLedger(vaultBase);
-		if (existing > budgetSpent) {
-			return;
+		// Clients of one vault share this file, so each adds what IT spent since its last write to what
+		// the file holds, and the total never goes down. The caller holds the vault's turn
+		// (`inSpendFileTurn`). A file reset meanwhile gets this client's whole count back.
+		const total = Math.max((await loadSpendLedger(vaultBase)) + added, budgetSpent);
+		// Never persist a value that would brick the vault (see `isPersistableSpend`): the counter stays in memory, loudly.
+		if (!isPersistableSpend(total)) {
+			process.stderr.write(
+				`[usertrust] refusing to persist session spend ${String(total)}: not a representable count; the vault's spend-ledger.json keeps its last value\n`,
+			);
+			return false;
 		}
 		const data: SpendLedger = {
-			budgetSpent,
+			budgetSpent: total,
 			updatedAt: new Date().toISOString(),
 		};
 		// Atomic write: write UNIQUE tmp, FSYNC it, then rename over the target.
@@ -1277,6 +1279,7 @@ async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promi
 				);
 			}
 		}
+		return true;
 	} catch (err) {
 		// Still best-effort — a settled call must not fail over ledger persistence,
 		// because the money has already moved. But SILENT is the part that was
@@ -1288,6 +1291,7 @@ async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promi
 			`[usertrust] spend ledger write FAILED (${err instanceof Error ? err.message : String(err)}) — cumulative spend ${budgetSpent} was not persisted; the next start may under-count prior spend\n`,
 		);
 		await unlink(tmpPath).catch(() => {});
+		return false;
 	}
 }
 
@@ -1767,6 +1771,20 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 	let inFlightStreamCount = 0; // Track in-flight streams (consumed after interceptCall returns)
 	let inFlightHoldTotal = 0; // Track estimated cost of in-flight pending holds
 
+	// ── Session spend on disk, one writer at a time, over every client of the vault ──
+	// As in headless.ts. The live counter is read in this client's turn, never a caller's snapshot.
+	// `recordedSpent`: how much of it is in the file; it moves only when a write succeeded.
+	const loadedSpent = budgetSpent;
+	let recordedSpent = -1;
+	async function persistSpend(): Promise<void> {
+		await inSpendFileTurn(join(vaultBase, VAULT_DIR), async () => {
+			const current = budgetSpent;
+			if (current <= recordedSpent) return;
+			const added = current - Math.max(recordedSpent, loadedSpent);
+			if (await persistSpendLedger(vaultBase, current, added)) recordedSpent = current;
+		});
+	}
+
 	// Streaming anomaly detector — shared across calls so injection-cascade
 	// can track signals across the conversation. Disabled when config.anomaly.enabled=false.
 	// M2 seam fix: the injected costCalculator prices spend-velocity with the
@@ -2043,7 +2061,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 			/** Budget persistence, skipped when the session total did not move. */
 			const persistSessionSpend = async (): Promise<void> => {
 				if (envelopeDebited) return;
-				await persistSpendLedger(vaultBase, budgetSpent);
+				await persistSpend();
 			};
 
 			// What is forwarded is the parse of the one serialization made above (`serialized`).
@@ -4068,7 +4086,7 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 			const sessionShare = (amount: number): number => (envelopeDebited ? 0 : amount);
 			const persistSessionSpend = async (): Promise<void> => {
 				if (envelopeDebited) return;
-				await persistSpendLedger(vaultBase, budgetSpent);
+				await persistSpend();
 			};
 
 			const actor = action.actor ?? "local";
@@ -4721,6 +4739,11 @@ export async function trust<T>(client: T, opts?: TrustOpts): Promise<TrustedClie
 						process.removeListener("beforeExit", beforeExitHandler);
 						beforeExitHandler = null;
 					}
+				},
+				// The last save failed and no call came after it to make up for it.
+				async () => {
+					if (budgetSpent > Math.max(recordedSpent, loadedSpent))
+						await saveBeforeClose(persistSpend);
 				},
 				// Void any remaining pending transfers (best-effort).
 				// TigerBeetle auto-voids pending transfers after 300s, but

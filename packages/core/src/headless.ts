@@ -187,6 +187,7 @@ import {
 	principalLedgerTags,
 } from "./shared/principal.js";
 import { mkdirPrivate, PRIVATE_FILE_MODE, securePrivateVault } from "./shared/private-fs.js";
+import { inSpendFileTurn, saveBeforeClose } from "./shared/spend-file.js";
 import { isPersistableSpend } from "./shared/spend-guard.js";
 import type { EndpointInfo, TrustConfig, TrustReceipt } from "./shared/types.js";
 import { TrustConfigSchema } from "./shared/types.js";
@@ -1007,14 +1008,11 @@ async function loadSpendLedger(vaultBase: string): Promise<number> {
 	return value;
 }
 
-async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promise<void> {
-	// Never persist a value that would brick the vault (see `isPersistableSpend`): the counter stays in memory, loudly.
-	if (!isPersistableSpend(budgetSpent)) {
-		process.stderr.write(
-			`[usertrust] refusing to persist session spend ${String(budgetSpent)}: not a representable count; the vault's spend-ledger.json keeps its last value\n`,
-		);
-		return;
-	}
+async function persistSpendLedger(
+	vaultBase: string,
+	budgetSpent: number,
+	added: number,
+): Promise<boolean> {
 	const dir = join(vaultBase, VAULT_DIR);
 	const ledgerPath = join(dir, "spend-ledger.json");
 	// Hardening (RECON #4): UNIQUE tmp path per write. A fixed
@@ -1027,17 +1025,19 @@ async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promi
 		if (!existsSync(dir)) {
 			mkdirPrivate(dir);
 		}
-		// MONOTONIC guard (RECON #4): cumulative spend must never regress on disk.
-		// A stale/racing writer carrying a lower budgetSpent must not "un-spend"
-		// money that another writer (a concurrent settle, another process, or a
-		// prior run) already recorded. Skip the write if the persisted value is
-		// already >= ours.
-		const existing = await loadSpendLedger(vaultBase);
-		if (existing > budgetSpent) {
-			return;
+		// Clients of one vault share this file, so each adds what IT spent since its last write to what
+		// the file holds, and the total never goes down. The caller holds the vault's turn
+		// (`inSpendFileTurn`). A file reset meanwhile gets this client's whole count back.
+		const total = Math.max((await loadSpendLedger(vaultBase)) + added, budgetSpent);
+		// Never persist a value that would brick the vault (see `isPersistableSpend`): the counter stays in memory, loudly.
+		if (!isPersistableSpend(total)) {
+			process.stderr.write(
+				`[usertrust] refusing to persist session spend ${String(total)}: not a representable count; the vault's spend-ledger.json keeps its last value\n`,
+			);
+			return false;
 		}
 		const data: SpendLedger = {
-			budgetSpent,
+			budgetSpent: total,
 			updatedAt: new Date().toISOString(),
 		};
 		// Atomic write: write UNIQUE tmp, FSYNC it, then rename over the target.
@@ -1099,6 +1099,7 @@ async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promi
 				);
 			}
 		}
+		return true;
 	} catch (err) {
 		// Still best-effort — a settled call must not fail over ledger persistence,
 		// because the money has already moved. But SILENT is the part that was
@@ -1110,6 +1111,7 @@ async function persistSpendLedger(vaultBase: string, budgetSpent: number): Promi
 			`[usertrust] spend ledger write FAILED (${err instanceof Error ? err.message : String(err)}) — cumulative spend ${budgetSpent} was not persisted; the next start may under-count prior spend\n`,
 		);
 		await unlink(tmpPath).catch(() => {});
+		return false;
 	}
 }
 
@@ -1766,31 +1768,22 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 	// hold it takes from here, and that record must carry what the release stated.
 	const inFlight = new Map<string, AuthorizationCapture & { releaseClass?: ReleaseClass }>();
 
-	// Finding-2 (RECON #4): serialized, monotonic spend-ledger persistence.
-	// budgetSpent only ever increases (settle adds actualCost >= 0; authorize and
-	// abort never mutate it). Persisting OUTSIDE the budget mutex means two
-	// concurrent settles can race the read-check-write inside persistSpendLedger:
-	// a settle carrying a LOWER cumulative can rename its file AFTER a settle
-	// carrying a HIGHER one, regressing the on-disk total and silently
-	// under-counting spend on restart (→ overspend). Serializing persistence on a
-	// dedicated mutex and refusing to write a value that does not exceed the last
-	// value we persisted closes that same-instance race atomically. The disk-read
-	// guard + unique tmp inside persistSpendLedger remain as the cross-instance /
-	// prior-run defence.
-	const persistMutex = new AsyncMutex();
-	let lastPersistedSpent = budgetSpent;
+	// Finding-2 (RECON #4): serialized, monotonic spend-ledger persistence. Persisting OUTSIDE the
+	// budget mutex means two concurrent settles can race the read and the write inside
+	// persistSpendLedger, and the LOWER total can land last, under-counting spend on restart
+	// (→ overspend). So every write takes the vault's turn, shared with every other client of this
+	// process on the vault, and reads the LIVE counter in it, never a stale snapshot captured at an
+	// earlier call site. `recordedSpent` moves only when a write succeeded, so a failed one is made up
+	// for by the next. The unique tmp inside persistSpendLedger remains as the cross-process defence.
+	let recordedSpent = budgetSpent;
 	async function persistSpend(): Promise<void> {
-		const release = await persistMutex.acquire();
-		try {
-			// Read the LIVE cumulative under the persist mutex — never a stale
-			// snapshot captured at an earlier call site.
+		await inSpendFileTurn(join(vaultBase, VAULT_DIR), async () => {
 			const current = budgetSpent;
-			if (current <= lastPersistedSpent) return;
-			lastPersistedSpent = current;
-			await persistSpendLedger(vaultBase, current);
-		} finally {
-			release();
-		}
+			if (current <= recordedSpent) return;
+			if (await persistSpendLedger(vaultBase, current, current - recordedSpent)) {
+				recordedSpent = current;
+			}
+		});
 	}
 
 	// 6. Governor implementation
@@ -1842,6 +1835,10 @@ export async function createGovernor(opts?: GovernorOpts): Promise<Governor> {
 		// rejects with what a step threw only once the last has run, so the TigerBeetle client
 		// is always closed.
 		await runTeardownSteps([
+			// The last save failed and no settle came after it to make up for it.
+			async () => {
+				if (budgetSpent > recordedSpent) await saveBeforeClose(persistSpend);
+			},
 			async () => {
 				// A terminal still in flight: its void is its own, or the engine sweep's below
 				// (which also reaches this hold: its engine entry goes only when its own void
